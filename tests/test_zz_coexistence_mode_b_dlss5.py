@@ -243,3 +243,69 @@ def test_adapt_mode_a_stops_mfg_from_overriding_dlss5_sr_preset(tmp_path):
     assert cp.get("General", "EnableImGui") == "0"
     # Frame generation settings survive.
     assert cp.get("General", "Multiplier") == "3"
+
+
+def test_fh6_routes_mode_b_and_c_to_dbghelp_reserving_version_for_crash_patch(monkeypatch, tmp_path):
+    """Forza Horizon 6: dxgi=DLSS5, version+version_rne=fh6 crash patch, dbghelp=OptiScaler/sm86."""
+    from apps.app6_dlss5.engine.patches import install_file_patch, uninstall_file_patch, get_file_patch_status
+
+    game = tmp_path / "ForzaHorizon6"
+    game.mkdir()
+    exe = game / "forzahorizon6.exe"
+    exe.write_bytes(b"MZ" + b"\x00" * 64)
+    (game / "ForzaHorizon6.identity").write_bytes(b"")
+    (game / "bink2w64.dll").write_bytes(b"ORIGINAL_BINK")
+    (game / "Streamline").mkdir()
+    (game / "Streamline" / "nvngx_dlss.dll").write_bytes(b"game dlss")
+    (game / "Streamline" / "nvngx_dlssg.dll").write_bytes(b"game dlssg")
+    (game / "dxgi.dll").write_bytes(b"OptiScaler core" + b"\x00" * 32)
+    (game / "OptiScaler.ini").write_text("[Menu]\nOverlayMenu=true\n", encoding="utf-8")
+
+    # Mock PE imports to match real forzahorizon6.exe (version.dll, dbghelp.dll, bink2w64.dll - NO winmm.dll)
+    monkeypatch.setattr(coex, "read_pe_imports", lambda _p: ["dxgi.dll", "d3d12.dll", "version.dll", "dbghelp.dll", "bink2w64.dll"])
+
+    # 1. Mode B adapts onto dbghelp.dll (leaving version.dll free for fh6-reshade-crash)
+    ngx_source = tmp_path / "driver_store"
+    ngx_source.mkdir()
+    (ngx_source / "nvngx.dll").write_bytes(b"driver nvngx loader")
+    (ngx_source / "_nvngx.dll").write_bytes(b"driver nvngx core")
+    ok, msg = coex.adapt_mode_b_for_dlss5(game, exe, ngx_source_dir=ngx_source)
+    assert ok, msg
+    assert coex.detect_optiscaler_slot(game) == "dbghelp.dll"
+    assert not (game / "version.dll").exists()
+
+    # 2. Install FH6 ReShade crash patch -> occupies version.dll + version_rne.dll cleanly beside dbghelp.dll
+    ok_p, msg_p = install_file_patch(game, "fh6-reshade-crash")
+    assert ok_p, msg_p
+    assert get_file_patch_status(game, "fh6-reshade-crash") is True
+    assert coex.detect_optiscaler_slot(game) == "dbghelp.dll"
+    assert coex.classify_slot(game, "version.dll") == "foreign"
+
+    # 3. Even if OptiScaler had somehow been on version.dll first, installing crash patch migrates it to dbghelp.dll
+    (game / "dbghelp.dll").unlink()
+    (game / "version.dll").write_bytes(b"OptiScaler core" + b"\x00" * 32)
+    (game / "version_rne.dll").unlink(missing_ok=True)
+    (game / ".dm_patch_fh6_crash.json").unlink(missing_ok=True)
+    ok_p2, msg_p2 = install_file_patch(game, "fh6-reshade-crash")
+    assert ok_p2, msg_p2
+    assert coex.detect_optiscaler_slot(game) == "dbghelp.dll"
+    assert coex.classify_slot(game, "version.dll") == "foreign"
+    assert (game / "version_rne.dll").is_file()
+
+    # Uninstalling the crash patch must NEVER restore an OptiScaler binary over version.dll
+    ok_u, _ = uninstall_file_patch(game, "fh6-reshade-crash")
+    assert ok_u
+    assert not (game / "version.dll").exists()
+    assert not (game / "version_rne.dll").exists()
+
+    # 4. Mode C pick slot resolves dbghelp.dll, never clobbering fh6-reshade-crash
+    assert coex.pick_fg_proxy_slot(game, exe, backend="dlssg_sm86") == "dbghelp.dll"
+
+    # 5. Mode A migrates to bink2w64Hooked.dll + bink2w64.dll when version.dll is occupied and no winmm.dll exists
+    (game / "dbghelp.dll").unlink(missing_ok=True)
+    (game / "version.dll").write_bytes(b"MFGUnlocker proxy" + b"\x00" * 32)
+    ok_p3, _ = install_file_patch(game, "fh6-reshade-crash")
+    assert ok_p3
+    assert coex.is_dashdogy_binary(game / "bink2w64.dll")
+    assert (game / "bink2w64Hooked.dll").read_bytes() == b"ORIGINAL_BINK"
+    assert coex.classify_slot(game, "version.dll") == "foreign"

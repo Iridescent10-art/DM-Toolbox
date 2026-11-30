@@ -310,7 +310,7 @@ class PatchEngine:
 
         # Resolve selected proxy slot according to official standard:
         # Standalone: dxgi.dll (or user configured / PE imported slot)
-        # Coexistence with DLSS 5: version.dll (or winmm.dll), strictly leaving dxgi.dll to DLSS 5 ReShade 6.8
+        # Coexistence with DLSS 5: version.dll (or winmm.dll / bink2w64Hooked if version.dll reserved for FH6 crash fix)
         configured_proxy = str(preset_a.get("proxy_dll", "auto")).lower().strip()
         if configured_proxy in ["dxgi.dll", "version.dll", "winmm.dll", "dinput8.dll"]:
             if has_dlss5 and configured_proxy == "dxgi.dll":
@@ -320,8 +320,27 @@ class PatchEngine:
         else:
             selected_proxy = self._resolve_proxy_slot(game, is_coexisting_with_dlss5=has_dlss5, active_backend=BackendType.STANDALONE)
 
+        use_bink_hook = False
+        try:
+            from core.coexistence import is_fh6_environment, is_fh6_crash_patch_installed
+            _fh6_ver_reserved = is_fh6_environment(target_dir, game.exe_path) or is_fh6_crash_patch_installed(target_dir)
+        except Exception:
+            _fh6_ver_reserved = False
+
+        if (
+            (has_dlss5 or _fh6_ver_reserved)
+            and os.path.exists(orig_bink)
+            and "bink2w64.dll" in _game_imports
+            and (
+                (_fh6_ver_reserved and selected_proxy == "version.dll")
+                or (_game_imports and selected_proxy not in _game_imports)
+            )
+        ):
+            use_bink_hook = True
+            selected_proxy = "bink2w64.dll"
+
         # Clean old proxy candidates: strictly maintain only 1 proxy DLL slot for Mode A!
-        all_proxies = ["dxgi.dll", "version.dll", "winmm.dll", "dinput8.dll", "wininet.dll"]
+        all_proxies = ["dxgi.dll", "version.dll", "winmm.dll", "dbghelp.dll", "dinput8.dll", "wininet.dll"]
         for proxy_cand in all_proxies:
             if proxy_cand == selected_proxy:
                 continue
@@ -333,19 +352,39 @@ class PatchEngine:
                     safe_force_remove(p_p)
 
         dest_proxy_path = os.path.join(target_dir, selected_proxy)
-        if os.path.exists(dest_proxy_path):
-            if not self._is_dashdogy_dll(dest_proxy_path) and not self._is_optiscaler_dll(dest_proxy_path) and not self._is_reshade_dll(dest_proxy_path) and not self._is_dlssg_sm86_dll(dest_proxy_path):
-                dm_backup_dir = os.path.join(target_dir, ".dm_backup")
-                os.makedirs(dm_backup_dir, exist_ok=True)
-                dm_proxy_bak = os.path.join(dm_backup_dir, selected_proxy)
-                if not os.path.exists(dm_proxy_bak):
+        if use_bink_hook:
+            dm_backup_dir = os.path.join(target_dir, ".dm_backup")
+            os.makedirs(dm_backup_dir, exist_ok=True)
+            dm_bink_bak = os.path.join(dm_backup_dir, "bink2w64.dll")
+            if os.path.exists(orig_bink) and not self._is_dashdogy_dll(orig_bink):
+                if not os.path.exists(dm_bink_bak):
                     try:
-                        shutil.copy2(dest_proxy_path, dm_proxy_bak)
+                        shutil.copy2(orig_bink, dm_bink_bak)
                     except Exception:
                         pass
-            safe_force_remove(dest_proxy_path)
-        shutil.copy2(source_dll, dest_proxy_path)
-        manifest.created_files.append(selected_proxy)
+                safe_force_remove(hooked_bink)
+                try:
+                    os.rename(orig_bink, hooked_bink)
+                except Exception:
+                    shutil.copy2(orig_bink, hooked_bink)
+                    safe_force_remove(orig_bink)
+                manifest.renamed_backups.append({"original": "bink2w64.dll", "backup": "bink2w64Hooked.dll"})
+            shutil.copy2(source_dll, orig_bink)
+            manifest.created_files.append("bink2w64.dll")
+        else:
+            if os.path.exists(dest_proxy_path):
+                if not self._is_dashdogy_dll(dest_proxy_path) and not self._is_optiscaler_dll(dest_proxy_path) and not self._is_reshade_dll(dest_proxy_path) and not self._is_dlssg_sm86_dll(dest_proxy_path):
+                    dm_backup_dir = os.path.join(target_dir, ".dm_backup")
+                    os.makedirs(dm_backup_dir, exist_ok=True)
+                    dm_proxy_bak = os.path.join(dm_backup_dir, selected_proxy)
+                    if not os.path.exists(dm_proxy_bak):
+                        try:
+                            shutil.copy2(dest_proxy_path, dm_proxy_bak)
+                        except Exception:
+                            pass
+                safe_force_remove(dest_proxy_path)
+            shutil.copy2(source_dll, dest_proxy_path)
+            manifest.created_files.append(selected_proxy)
 
         # If DLSS 5 is active in Mode A, ensure ReShade is deployed as dxgi.dll and record coex marker
         if has_dlss5:
@@ -502,6 +541,12 @@ class PatchEngine:
         if active_backend == BackendType.RESHADE_ADDON:
             return "dxgi.dll"
         if active_backend == BackendType.DLSSG_SM86:
+            try:
+                from core.coexistence import is_fh6_environment, is_fh6_crash_patch_installed, pick_fg_proxy_slot
+                if is_fh6_environment(game.target_dir, game.exe_path) or is_fh6_crash_patch_installed(game.target_dir):
+                    return pick_fg_proxy_slot(game.target_dir, game.exe_path, backend="dlssg_sm86")
+            except Exception:
+                pass
             return "version.dll"
 
         # 1. Standalone Mode (WITHOUT DLSS 5):
@@ -525,7 +570,8 @@ class PatchEngine:
         # Pick the optimal non-dxgi proxy slot that the game's PE Import Table loads.
         try:
             from core.coexistence import pick_fg_proxy_slot
-            return pick_fg_proxy_slot(game.target_dir, game.exe_path)
+            backend_name = "dashdogy" if active_backend == BackendType.STANDALONE else "optiscaler"
+            return pick_fg_proxy_slot(game.target_dir, game.exe_path, backend=backend_name)
         except Exception:
             pass
         imported = self._get_pe_imported_proxies(game.exe_path)
@@ -589,7 +635,8 @@ class PatchEngine:
         if (td / "RTXMFG-UI.ini").exists() or (td / "mfg_unlocker.ini").exists() or (td / "bink2w64Hooked.dll").exists():
             return BackendType.STANDALONE.value
         for p in ["version.dll", "winmm.dll", "dinput8.dll"]:
-            if (td / p).exists():
+            fp = td / p
+            if fp.exists() and self._is_dashdogy_dll(str(fp)):
                 return BackendType.STANDALONE.value
         return None
 
@@ -824,7 +871,7 @@ class PatchEngine:
         has_dlss5 = is_dlss5_present(target_dir)
         selected_proxy = self._resolve_proxy_slot(game, is_coexisting_with_dlss5=has_dlss5, active_backend=BackendType.OPTISCALER_FSR)
 
-        for proxy_cand in ["dxgi.dll", "winmm.dll", "version.dll", "dinput8.dll", "wininet.dll"]:
+        for proxy_cand in ["dxgi.dll", "winmm.dll", "version.dll", "dbghelp.dll", "dinput8.dll", "wininet.dll"]:
             if proxy_cand == selected_proxy:
                 continue
             p_path = os.path.join(target_dir, proxy_cand)
@@ -1289,13 +1336,15 @@ class PatchEngine:
         pref = str(preset_c.get("proxy_dll", "version.dll")).strip().lower()
         if pref in valid_proxies:
             if has_dlss5 and pref == "dxgi.dll":
-                selected_proxy = "version.dll"
+                selected_proxy = self._resolve_proxy_slot(game, is_coexisting_with_dlss5=True, active_backend=BackendType.DLSSG_SM86)
+            elif pref == "version.dll":
+                selected_proxy = self._resolve_proxy_slot(game, is_coexisting_with_dlss5=has_dlss5, active_backend=BackendType.DLSSG_SM86)
             else:
                 selected_proxy = pref
         else:
-            selected_proxy = "version.dll"
+            selected_proxy = self._resolve_proxy_slot(game, is_coexisting_with_dlss5=has_dlss5, active_backend=BackendType.DLSSG_SM86)
 
-        # 严格执行: 代理任何时候只放一个！彻底清理所有其他代理槽位 (换，不是加)
+        # 严格执行: 代理任何时候只放一个！仅清理已注入的 MFG/ReShade 代理（绝不误删地平线6防闪退 version.dll 等外置补丁）
         for p_name in valid_proxies:
             if p_name.lower() == selected_proxy.lower():
                 continue
@@ -1304,7 +1353,8 @@ class PatchEngine:
                 # 仅当目标目录存在实体的 DLSS 5 addon 时保留 dxgi.dll (由 DLSS 5 独立管理)
                 if p_name.lower() == "dxgi.dll" and has_dlss5 and self._is_reshade_dll(cand_p):
                     continue
-                safe_force_remove(cand_p)
+                if self._is_dlssg_sm86_dll(cand_p) or self._is_optiscaler_dll(cand_p) or self._is_dashdogy_dll(cand_p) or (p_name.lower() != "dxgi.dll" and self._is_reshade_dll(cand_p)):
+                    safe_force_remove(cand_p)
 
         # 定位代理文件源 (version.dll 在根目录，备选在 alternatives/)
         source_proxy = os.path.join(source_dir, selected_proxy)

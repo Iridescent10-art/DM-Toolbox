@@ -39,7 +39,10 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Any
 
 # Proxy slots that may host a frame-generation core when dxgi.dll belongs to ReShade.
-FG_PROXY_SLOTS: List[str] = ["version.dll", "winmm.dll", "dinput8.dll", "wininet.dll"]
+# `dbghelp.dll` supports OptiScaler and dlssg_for_sm86 when `version.dll` is reserved
+# (e.g. Forza Horizon 6 ReShade crash patch `version.dll` + `version_rne.dll`).
+FG_PROXY_SLOTS: List[str] = ["version.dll", "winmm.dll", "dbghelp.dll", "dinput8.dll", "wininet.dll"]
+DASHD0GY_PROXY_SLOTS: List[str] = ["version.dll", "winmm.dll", "dinput8.dll", "wininet.dll"]
 
 # Every proxy DLL a game may import that we could have created.
 ALL_PROXY_SLOTS: List[str] = ["dxgi.dll"] + FG_PROXY_SLOTS
@@ -342,9 +345,33 @@ def expose_dlss_runtime(target_dir: os.PathLike | str) -> List[str]:
     return copied
 
 
+def is_fh6_environment(
+    target_dir: os.PathLike | str,
+    exe_path: Optional[os.PathLike | str] = None,
+) -> bool:
+    """Return True when target_dir / exe_path belongs to Forza Horizon 6."""
+    td = Path(target_dir)
+    if (td / "ForzaHorizon6.identity").is_file() or (td / "forzahorizon6.exe").is_file():
+        return True
+    if exe_path and "forzahorizon6" in Path(exe_path).name.lower():
+        return True
+    return False
+
+
+def is_fh6_crash_patch_installed(target_dir: os.PathLike | str) -> bool:
+    """Return True when the FH6 ReShade crash patch (`version.dll` + `version_rne.dll`) is present."""
+    td = Path(target_dir)
+    return (
+        (td / ".dm_patch_fh6_crash.json").is_file()
+        or ((td / "version_rne.dll").is_file() and (td / "version.dll").is_file())
+    )
+
+
 def pick_fg_proxy_slot(
     target_dir: os.PathLike | str,
     exe_path: Optional[os.PathLike | str] = None,
+    *,
+    backend: str = "optiscaler",
 ) -> str:
     """
     Choose the secondary proxy slot for a frame-generation core.
@@ -352,19 +379,61 @@ def pick_fg_proxy_slot(
     Priority follows the game's own import table (the earlier Windows resolves
     the DLL, the earlier the hook is installed). ``dxgi.dll`` is never returned:
     it is reserved for the ReShade host that DLSS 5 needs.
+
+    In Forza Horizon 6 (`forzahorizon6.exe`), ``version.dll`` is reserved for the
+    FH6 ReShade crash patch (`version.dll` + `version_rne.dll`), and the game does
+    not import `winmm.dll`. For OptiScaler / dlssg_sm86 we prefer ``dbghelp.dll``
+    (natively imported and 100% exported by both binaries) so DLSS 5, the crash
+    patch, and frame generation coexist cleanly in any installation order.
     """
     td = Path(target_dir)
     imported = read_pe_imports(exe_path or guess_game_executable(td))
+    b_low = (backend or "optiscaler").lower()
 
-    for slot in FG_PROXY_SLOTS:
+    if b_low in ("a", "dashdogy", "standalone"):
+        allowed_slots = DASHD0GY_PROXY_SLOTS
+        reusable = ("missing", "dashdogy")
+    elif b_low in ("c", "dlssg_sm86", "sm86"):
+        allowed_slots = FG_PROXY_SLOTS
+        reusable = ("missing", "dlssg_sm86")
+    else:
+        allowed_slots = FG_PROXY_SLOTS
+        reusable = ("missing", "optiscaler", "dashdogy", "dlssg_sm86")
+
+    reserve_version_for_fh6 = is_fh6_environment(td, exe_path) or is_fh6_crash_patch_installed(td)
+
+    if reserve_version_for_fh6 and "dbghelp.dll" in allowed_slots and "dbghelp.dll" in imported:
+        if classify_slot(td, "dbghelp.dll") in reusable or classify_slot(td, "dbghelp.dll") in ("optiscaler", "dlssg_sm86"):
+            return "dbghelp.dll"
+
+    for slot in allowed_slots:
+        if reserve_version_for_fh6 and slot == "version.dll":
+            continue
+        if slot in imported and classify_slot(td, slot) in reusable:
+            return slot
+
+    for slot in allowed_slots:
         if slot in imported and classify_slot(td, slot) in ("missing", "optiscaler", "dashdogy", "dlssg_sm86"):
+            if reserve_version_for_fh6 and slot == "version.dll":
+                continue
             return slot
-    # No import-table hit (packed launcher / dynamic load): version.dll is the
-    # safest default, every D3D12 title imports the version API.
-    for slot in ("version.dll", "winmm.dll", "dinput8.dll", "wininet.dll"):
-        if classify_slot(td, slot) in ("missing", "optiscaler", "dashdogy", "dlssg_sm86"):
-            return slot
-    return "version.dll"
+
+    # If the PE import table was readable (non-empty) and another slot in allowed_slots
+    # is imported, prefer an actually imported slot over blindly guessing winmm.dll.
+    if not imported:
+        for slot in allowed_slots:
+            if reserve_version_for_fh6 and slot == "version.dll":
+                continue
+            if classify_slot(td, slot) in ("missing", "optiscaler", "dashdogy", "dlssg_sm86"):
+                return slot
+    else:
+        for slot in allowed_slots:
+            if reserve_version_for_fh6 and slot == "version.dll":
+                continue
+            if classify_slot(td, slot) in ("missing", "optiscaler", "dashdogy", "dlssg_sm86"):
+                return slot
+
+    return "dbghelp.dll" if (reserve_version_for_fh6 and "dbghelp.dll" in allowed_slots) else "winmm.dll"
 
 
 def _remove(path: Path) -> bool:
@@ -549,6 +618,7 @@ def _find_optiscaler_source() -> Optional[str]:
 def ensure_optiscaler_proxy(
     target_dir: os.PathLike | str,
     exe_path: Optional[os.PathLike | str] = None,
+    force_slot: Optional[str] = None,
 ) -> Optional[str]:
     """
     Keep exactly one OptiScaler proxy in a game-imported secondary slot.
@@ -556,7 +626,7 @@ def ensure_optiscaler_proxy(
     Handles three situations:
 
     * OptiScaler sits on ``dxgi.dll`` (Mode C deployed standalone) and DLSS 5
-      now needs that slot -> move it to ``winmm/version/dinput8``;
+      now needs that slot -> move it to ``dbghelp/version/winmm/dinput8``;
     * OptiScaler sits on another secondary slot -> keep it, drop duplicates;
     * no OptiScaler proxy at all (older DLSS 5 build overwrote ``dxgi.dll``)
       -> re-deploy the core from the component cache.
@@ -566,7 +636,7 @@ def ensure_optiscaler_proxy(
         return None
 
     current = detect_optiscaler_slot(td)
-    slot = pick_fg_proxy_slot(td, exe_path)
+    slot = force_slot or pick_fg_proxy_slot(td, exe_path, backend="optiscaler")
     if slot == "dxgi.dll":  # defensive: never hand dxgi.dll to OptiScaler here
         slot = "version.dll"
 
@@ -625,12 +695,44 @@ def ensure_dashdogy_proxy(
     target_dir: os.PathLike | str,
     exe_path: Optional[os.PathLike | str] = None,
 ) -> Optional[str]:
-    """Ensure dashdogy proxy is deployed in a secondary proxy slot (version.dll)."""
+    """Ensure dashdogy proxy is deployed in a game-imported secondary slot (or bink2w64Hooked)."""
     td = Path(target_dir)
+    if (td / "bink2w64Hooked.dll").is_file() and (td / "bink2w64.dll").is_file() and is_dashdogy_binary(td / "bink2w64.dll"):
+        return "bink2w64.dll"
+
     current = detect_dashdogy_slot(td)
-    slot = pick_fg_proxy_slot(td, exe_path)
+    exe = exe_path or guess_game_executable(td)
+    imported = read_pe_imports(exe)
+    slot = pick_fg_proxy_slot(td, exe, backend="dashdogy")
     if slot == "dxgi.dll":
         slot = "version.dll"
+
+    # If chosen slot isn't imported (or FH6 reserves version.dll) and game imports bink2w64.dll,
+    # deploy MFGUnlocker via bink2w64Hooked forwarding!
+    reserve_ver = is_fh6_environment(td, exe) or is_fh6_crash_patch_installed(td)
+    need_bink = (
+        (slot not in imported and imported)
+        or (reserve_ver and slot == "version.dll")
+        or (reserve_ver and slot not in imported)
+    )
+    bink_orig = td / "bink2w64.dll"
+    if need_bink and "bink2w64.dll" in imported and bink_orig.is_file() and not is_dashdogy_binary(bink_orig):
+        source = _find_dashdogy_source()
+        bink_hook = td / "bink2w64Hooked.dll"
+        if source and Path(source).is_file():
+            try:
+                if not bink_hook.exists():
+                    shutil.copy2(bink_orig, bink_hook)
+                dm_bak_dir = td / ".dm_backup"
+                dm_bak_dir.mkdir(parents=True, exist_ok=True)
+                if not (dm_bak_dir / "bink2w64.dll").exists():
+                    shutil.copy2(bink_orig, dm_bak_dir / "bink2w64.dll")
+                shutil.copy2(source, bink_orig)
+                if current and current != "bink2w64.dll":
+                    _remove(td / current)
+                return "bink2w64.dll"
+            except Exception:
+                pass
 
     if current == slot:
         for other in OPTISCALER_SLOTS:
@@ -927,6 +1029,130 @@ def adapt_mode_a_for_dlss5(
     return True, f"模式 A 已自动回退适配为与 DLSS 5 双轨共存模式（MFG-Unlocker 迁移至 {slot}）"
 
 
+def _find_dlssg_sm86_proxy_source(slot_name: str) -> Optional[Path]:
+    """Locate a matching dlssg_for_sm86 proxy binary (`version.dll` or `alternatives/<slot>`)."""
+    candidates: List[Path] = []
+    try:
+        from core.updater import ComponentUpdater
+        from core.models import BackendType
+        cached = ComponentUpdater().get_latest_cached_dir(BackendType.DLSSG_SM86)
+        if cached:
+            candidates.append(Path(cached))
+    except Exception:
+        pass
+    root = Path(__file__).resolve().parent.parent.parent.parent
+    emb_root = root / "apps" / "app2_mfg" / "embedded_components" / "dlssg_sm86"
+    if emb_root.is_dir():
+        candidates.extend(sorted(emb_root.iterdir(), reverse=True))
+    low = slot_name.lower()
+    for base in candidates:
+        if not base.is_dir():
+            continue
+        p = base / slot_name if low == "version.dll" else base / "alternatives" / slot_name
+        if p.is_file():
+            return p
+    return None
+
+
+def _update_mfg_proxy_markers(td: Path, old_slot: str, new_slot: str, backend: str) -> None:
+    """Keep `.mfg_coex_backup.json` and `.mfg_patch_manifest.json` in sync after proxy migration."""
+    import json
+    coex_marker = td / ".mfg_coex_backup.json"
+    if coex_marker.is_file():
+        try:
+            data = json.loads(coex_marker.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                data["backend"] = backend
+                data["current_proxy"] = new_slot
+                data["adapted_for_dlss5"] = True
+                coex_marker.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+    patch_mf = td / ".mfg_patch_manifest.json"
+    if patch_mf.is_file():
+        try:
+            data = json.loads(patch_mf.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                created = list(data.get("created_files") or [])
+                created = [x for x in created if x.lower() != old_slot.lower()]
+                if new_slot not in created:
+                    created.append(new_slot)
+                data["created_files"] = created
+                patch_mf.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+
+def migrate_fg_proxy_off_version_dll(
+    target_dir: os.PathLike | str,
+    exe_path: Optional[os.PathLike | str] = None,
+) -> Optional[str]:
+    """Move any MFG proxy currently occupying `version.dll` to a safe alternative slot.
+
+    Called before installing the Forza Horizon 6 ReShade crash patch (`version.dll` +
+    `version_rne.dll`) so the crash fix never overwrites an active OptiScaler /
+    dlssg_for_sm86 / dashdogy proxy.
+    Returns the new slot name if migration succeeded, or None if no migration was needed.
+    """
+    td = Path(target_dir)
+    if not td.is_dir():
+        return None
+    ver_kind = classify_slot(td, "version.dll")
+    exe = exe_path or guess_game_executable(td)
+    imported = read_pe_imports(exe)
+
+    if ver_kind == "optiscaler":
+        # Pick an imported alternative (dbghelp.dll on FH6) rather than version.dll
+        target_slot = "dbghelp.dll" if ("dbghelp.dll" in imported or is_fh6_environment(td, exe)) else "winmm.dll"
+        new_slot = ensure_optiscaler_proxy(td, exe, force_slot=target_slot)
+        if new_slot and new_slot != "version.dll":
+            _update_mfg_proxy_markers(td, "version.dll", new_slot, "B")
+            return new_slot
+        return None
+
+    if ver_kind == "dlssg_sm86":
+        target_slot = "dbghelp.dll" if ("dbghelp.dll" in imported or is_fh6_environment(td, exe)) else "winmm.dll"
+        alt_src = _find_dlssg_sm86_proxy_source(target_slot)
+        if alt_src and alt_src.is_file():
+            try:
+                _remove(td / target_slot)
+                shutil.copy2(alt_src, td / target_slot)
+                _remove(td / "version.dll")
+                _update_mfg_proxy_markers(td, "version.dll", target_slot, "C")
+                return target_slot
+            except Exception:
+                pass
+        return None
+
+    if ver_kind == "dashdogy":
+        if "winmm.dll" in imported:
+            try:
+                _remove(td / "winmm.dll")
+                shutil.move(str(td / "version.dll"), str(td / "winmm.dll"))
+                _update_mfg_proxy_markers(td, "version.dll", "winmm.dll", "A")
+                return "winmm.dll"
+            except Exception:
+                pass
+        bink_orig = td / "bink2w64.dll"
+        if "bink2w64.dll" in imported and bink_orig.is_file():
+            try:
+                bink_hook = td / "bink2w64Hooked.dll"
+                if not bink_hook.exists() and not is_dashdogy_binary(bink_orig):
+                    shutil.copy2(bink_orig, bink_hook)
+                dm_bak_dir = td / ".dm_backup"
+                dm_bak_dir.mkdir(parents=True, exist_ok=True)
+                if not (dm_bak_dir / "bink2w64.dll").exists() and not is_dashdogy_binary(bink_orig):
+                    shutil.copy2(bink_orig, dm_bak_dir / "bink2w64.dll")
+                shutil.move(str(td / "version.dll"), str(bink_orig))
+                _update_mfg_proxy_markers(td, "version.dll", "bink2w64.dll", "A")
+                return "bink2w64.dll"
+            except Exception:
+                pass
+        return None
+
+    return None
+
+
 def restore_mode_a_from_dlss5(
     target_dir: os.PathLike | str,
     exe_path: Optional[os.PathLike | str] = None,
@@ -939,7 +1165,18 @@ def restore_mode_a_from_dlss5(
     if dxgi_dest.exists() and is_reshade_binary(dxgi_dest):
         _remove(dxgi_dest)
 
-    if current_slot and current_slot != "dxgi.dll":
+    bink_hook = td / "bink2w64Hooked.dll"
+    bink_orig = td / "bink2w64.dll"
+    if bink_hook.is_file():
+        try:
+            _remove(dxgi_dest)
+            if bink_orig.is_file() and is_dashdogy_binary(bink_orig):
+                shutil.move(str(bink_orig), str(dxgi_dest))
+            _remove(bink_orig)
+            shutil.move(str(bink_hook), str(bink_orig))
+        except Exception:
+            pass
+    elif current_slot and current_slot != "dxgi.dll":
         src_proxy = td / current_slot
         if src_proxy.exists():
             try:
@@ -965,9 +1202,19 @@ def restore_mode_a_from_dlss5(
     return True, "已自动将多帧生成模式 A 恢复至独立运行状态（MFG-Unlocker 重新挂载至 dxgi.dll）"
 
 
-def adapt_mode_c_for_dlss5(target_dir: os.PathLike | str) -> Tuple[bool, str]:
-    """Adapt Mode C (dlssg_for_sm86) for DLSS 5 coexistence by turning off internal SR."""
+def adapt_mode_c_for_dlss5(
+    target_dir: os.PathLike | str,
+    exe_path: Optional[os.PathLike | str] = None,
+) -> Tuple[bool, str]:
+    """Adapt Mode C (dlssg_for_sm86) for DLSS 5 coexistence by turning off internal SR and avoiding FH6 version.dll collision."""
     td = Path(target_dir)
+    current_slot = detect_dlssg_sm86_slot(td) or "version.dll"
+    exe = exe_path or guess_game_executable(td)
+    if (is_fh6_environment(td, exe) or is_fh6_crash_patch_installed(td)) and current_slot == "version.dll":
+        migrated = migrate_fg_proxy_off_version_dll(td, exe)
+        if migrated:
+            current_slot = migrated
+
     ini_path = td / "dlssg_sm86.ini"
     if ini_path.exists():
         try:
@@ -982,8 +1229,8 @@ def adapt_mode_c_for_dlss5(target_dir: os.PathLike | str) -> Tuple[bool, str]:
     coex_marker = td / ".mfg_coex_backup.json"
     marker_data = {
         "backend": "C",
-        "original_proxy": "version.dll",
-        "current_proxy": "version.dll",
+        "original_proxy": current_slot,
+        "current_proxy": current_slot,
         "adapted_for_dlss5": True
     }
     try:
@@ -992,7 +1239,7 @@ def adapt_mode_c_for_dlss5(target_dir: os.PathLike | str) -> Tuple[bool, str]:
             json.dump(marker_data, f, indent=2)
     except Exception:
         pass
-    return True, "模式 C 已自动适配为与 DLSS 5 共存模式（超分辨率托管已关闭，让位给 DLSS 5 神经重构）"
+    return True, f"模式 C 已自动适配为与 DLSS 5 共存模式（代理: {current_slot}，超分辨率托管已关闭）"
 
 
 def restore_mode_c_from_dlss5(target_dir: os.PathLike | str) -> Tuple[bool, str]:

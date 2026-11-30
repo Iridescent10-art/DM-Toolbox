@@ -19,7 +19,13 @@ if str(ROOT_DIR) not in sys.path:
 
 from core.models import GameInfo, PatchManifest
 from core.utils import is_process_running, kill_locking_processes, safe_force_remove, cleanup_pending_files
-from core.state_cleaner import is_optiscaler_dll_file, is_reshade_dll_file, is_dashdogy_dll_file, find_reshade_framework_dll
+from core.state_cleaner import (
+    is_optiscaler_dll_file,
+    is_reshade_dll_file,
+    is_dashdogy_dll_file,
+    is_dlssg_sm86_dll_file,
+    find_reshade_framework_dll,
+)
 
 class RollbackEngine:
     def __init__(self):
@@ -267,11 +273,16 @@ class RollbackEngine:
         # (G) Remove ReShade64.dll (always a secondary bridge)
         safe_force_remove(os.path.join(target_dir, "ReShade64.dll"))
 
-        # (H) Remove proxy DLLs if injected
-        for proxy in ["version.dll", "winmm.dll", "dinput8.dll", "wininet.dll"]:
+        # (H) Remove proxy DLLs if injected (including dbghelp.dll on FH6)
+        for proxy in ["version.dll", "winmm.dll", "dbghelp.dll", "dinput8.dll", "wininet.dll"]:
             pp = os.path.join(target_dir, proxy)
             if os.path.exists(pp) and proxy.lower() not in restored_originals:
-                if is_dashdogy_dll_file(pp) or is_optiscaler_dll_file(pp) or is_reshade_dll_file(pp):
+                if (
+                    is_dashdogy_dll_file(pp)
+                    or is_optiscaler_dll_file(pp)
+                    or is_dlssg_sm86_dll_file(pp)
+                    or is_reshade_dll_file(pp)
+                ):
                     safe_force_remove(pp)
                     restored_originals.discard(proxy.lower())
 
@@ -287,10 +298,16 @@ class RollbackEngine:
         # (J) Clean DLSS 5 files and dxgi.dll
         dxgi_p = os.path.join(target_dir, "dxgi.dll")
         if clean_all:
+            if (td_path / ".dm_patch_fh6_crash.json").is_file():
+                try:
+                    from apps.app6_dlss5.engine.patches import uninstall_file_patch
+                    uninstall_file_patch(td_path, "fh6-reshade-crash")
+                except Exception:
+                    pass
             for addon_file in (list(td_path.glob("*.addon64")) + list(td_path.glob("*.addon"))
                                + list(td_path.glob("*.addon64.bak")) + list(td_path.glob("*.addon.bak"))):
                 safe_force_remove(str(addon_file))
-            for proxy_f in ["version.dll", "winmm.dll", "dinput8.dll", "wininet.dll", "fakenvapi.dll", "fakenvapi.ini", "fakenvapi.log"]:
+            for proxy_f in ["version.dll", "winmm.dll", "dbghelp.dll", "dinput8.dll", "wininet.dll", "fakenvapi.dll", "fakenvapi.ini", "fakenvapi.log"]:
                 safe_force_remove(os.path.join(target_dir, proxy_f))
             safe_force_remove(os.path.join(target_dir, ".dlss5_manifest.json"))
             safe_force_remove(os.path.join(target_dir, ".mfg_patch_manifest.json"))

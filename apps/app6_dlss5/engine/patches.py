@@ -300,24 +300,41 @@ def install_file_patch(target_dir: str | Path, patch_id: str) -> Tuple[bool, str
         if not (src_dir / fn).is_file():
             return False, f"补丁资产缺失: {src_dir / fn}"
 
+    migrated_slot: Optional[str] = None
+    if patch_id == "fh6-reshade-crash":
+        try:
+            from apps.app2_mfg.core.coexistence import migrate_fg_proxy_off_version_dll
+            migrated_slot = migrate_fg_proxy_off_version_dll(td)
+        except Exception:
+            migrated_slot = None
+
     backup_dir = td / ".dlss5_backup" / f"patch_{patch_id}"
     backup_dir.mkdir(parents=True, exist_ok=True)
     backed_up: Dict[str, str] = {}
+
+    try:
+        from apps.app2_mfg.core.state_cleaner import is_injected_proxy_dll
+    except Exception:
+        def is_injected_proxy_dll(_p: str) -> bool:
+            return False
 
     try:
         for fn in spec["files"]:
             dst = td / fn
             src = src_dir / fn
             if dst.is_file() and calculate_sha256(dst) != calculate_sha256(src):
-                bak = backup_dir / fn
-                if not bak.exists():
-                    shutil.copy2(dst, bak)
-                backed_up[fn] = str(bak)
+                if not is_injected_proxy_dll(str(dst)):
+                    bak = backup_dir / fn
+                    if not bak.exists():
+                        shutil.copy2(dst, bak)
+                    backed_up[fn] = str(bak)
             shutil.copy2(src, dst)
         (td / spec["manifest"]).write_text(
             json.dumps({"patch_id": patch_id, "backed_up": backed_up}, indent=2, ensure_ascii=False),
             encoding="utf-8",
         )
+        if migrated_slot:
+            return True, f"已安装【{spec['title']}】！\n检测到多帧生成代理曾占用 version.dll，已自动无缝迁移至 {migrated_slot} 以避免冲突。"
         return True, f"已安装【{spec['title']}】！"
     except Exception as e:
         return False, f"安装补丁失败（请先关闭游戏）: {e}"

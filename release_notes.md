@@ -1,3 +1,21 @@
+# ⚡ DM-Toolbox (DM工具箱) v3.3.15 ·《极限竞速：地平线 6》多帧生成 + DLSS 5 共存协同修复
+
+**解决《极限竞速：地平线 6》同时使用多帧生成（模式 A / B / C）与 DLSS 5 + 防闪退补丁时代理槽位互相覆盖或未加载的问题。**
+
+---
+
+### 🛠️ 本次修复内容
+
+1. **新增 `dbghelp.dll` 代理槽位与《地平线 6》专属避让路由 (`apps/app2_mfg/core/coexistence.py`)**
+   - 经对 `forzahorizon6.exe` PE 导入表与组件导出表校验，游戏本体不导入 `winmm.dll` / `dinput8.dll`，而 `version.dll` 需留给地平线 6 共存防闪退补丁（`version.dll + version_rne.dll`）。
+   - `OptiScaler.dll`（模式 B）与 `dlssg_for_sm86/alternatives/dbghelp.dll`（模式 C）原生完整导出 `dbghelp.dll` 所需函数，现已将地平线 6 下的模式 B / C 自动路由至 **`dbghelp.dll`**，彻底避免回退到不加载的 `winmm.dll` 或与 `version.dll` 互踩。
+   - 多帧生成模式 A（`MFGUnlocker.dll`）在 `version.dll` 被防闪退补丁占用且无 `winmm` 时自动无缝使用 **`bink2w64Hooked.dll + bink2w64.dll`**（全量 79 个 Bink2 导出匹配）。
+2. **任意顺序防覆盖与自动随附防闪退补丁 (`patches.py` / `injector.py` / `patcher.py` / `rollback.py`)**
+   - 后装 `fh6-reshade-crash` 补丁前自动将仍占用 `version.dll` 的 MFG 代理无损迁移至 `dbghelp.dll`（或模式 A 的 `bink2w64.dll`），且不再把代理误备份为原版 `version.dll`。
+   - 一键注入 DLSS 5 到《地平线 6》时自动部署 `fh6-reshade-crash` 防闪退补丁（卸载时一并清理），并与模式 B / C / A 完美实现三通道并行共存（`dxgi.dll` + `version.dll/version_rne.dll` + `dbghelp.dll`/`bink2w64.dll`）。
+
+---
+
 # ⚡ DM-Toolbox (DM工具箱) v3.3.14 · 增量更新引擎与双模式选择修复
 
 **重点修复 `v3.3.12` / `v3.3.13` 增量更新在 GUI (`pythonw.exe`) 下无法拉起替换脚本、更新器按钮竞态导致同时触发全量下载的问题，并新增「增量更新」与「完整包安装」并列自由选择。**

@@ -2540,8 +2540,9 @@ class DLSS5Injector:
                 coex_slot = None
         elif has_mode_c:
             try:
-                from apps.app2_mfg.core.coexistence import adapt_mode_c_for_dlss5
-                adapt_mode_c_for_dlss5(td)
+                from apps.app2_mfg.core.coexistence import adapt_mode_c_for_dlss5, detect_dlssg_sm86_slot
+                adapt_mode_c_for_dlss5(td, _guess_game_exe(td))
+                coex_slot = detect_dlssg_sm86_slot(td)
             except Exception:
                 pass
 
@@ -2942,6 +2943,22 @@ class DLSS5Injector:
                 except Exception:
                     pass
 
+            # 6.7c 地平线 6 共存防闪退补丁自动装配（version.dll + version_rne.dll）
+            fh6_patch_installed = False
+            try:
+                from apps.app2_mfg.core.coexistence import is_fh6_environment
+                if is_fh6_environment(td, game_exe):
+                    from apps.app6_dlss5.engine.patches import get_file_patch_status, install_file_patch
+                    if not get_file_patch_status(td, "fh6-reshade-crash"):
+                        ok_fh6, _ = install_file_patch(td, "fh6-reshade-crash")
+                        if ok_fh6:
+                            manifest_data["auto_fh6_crash_patch"] = True
+                            fh6_patch_installed = True
+                    else:
+                        fh6_patch_installed = True
+            except Exception:
+                pass
+
             # 6.8 Write injection manifest
             manifest_file = td / DLSS5_MANIFEST_FILENAME
             with open(manifest_file, "w", encoding="utf-8") as f:
@@ -2951,21 +2968,32 @@ class DLSS5Injector:
             return False, f"复制插件文件到游戏目录失败:\n{e}"
 
         coex_lines = ""
-        if has_mode_c:
-            slot_text = coex_slot or "未检测到（请重新注入模式 B）"
+        if has_mode_b:
+            slot_text = coex_slot or "dbghelp.dll / 次级槽位"
             coex_lines = (
                 f"\n🛡️ 【与多帧生成共存】已自动完成双通道隔离：\n"
                 f"  • dxgi.dll 锁定为 DLSS 5 的 ReShade 底座，OptiScaler 插帧代理已迁移至 {slot_text}；\n"
-                f"  • DLSS 5 挂钩点默认为 Present(2) 呈现挂钩；\n"
-                f"  • 已清理 fakenvapi 与重复 ReShade 实例（二者会破坏 DLSS 5 的 NVAPI 查询导致闪退）；\n"
+                f"  • DLSS 5 挂钩点默认为 Upscaled(0) / Present(2)，已关闭 OptiScaler Hudless 与 fakenvapi 防闪退；\n"
                 f"  • 进游戏同时开启【DLSS 超分辨率】与【DLSS 帧生成】即可同时获得神经重构 + XeSS 多倍插帧。\n"
             )
+        elif has_mode_a:
+            slot_text = coex_slot or "次级槽位"
+            coex_lines = (
+                f"\n🛡️ 【与多帧生成模式 A 共存】已自动完成双通道隔离：\n"
+                f"  • dxgi.dll 锁定为 DLSS 5 的 ReShade 底座，MFGUnlocker 代理已挂载至 {slot_text}；\n"
+                f"  • 进游戏开启【DLSS 帧生成】即可与 DLSS 5 并行生效。\n"
+            )
         if (td / "dlssg_sm86.ini").exists():
+            c_slot = coex_slot or "独立槽位"
             coex_lines += (
-                f"\n🛡️ 【与 dlssg_for_sm86 原生插帧共存】已自动完成无缝协同：\n"
-                f"  • dxgi.dll 锁定为 DLSS 5 的 ReShade 6.8 渲染底座，dlssg_for_sm86 代理运行于独立通道；\n"
-                f"  • dlssg_sm86 超分已自动设为 Off（让位给 DLSS 5 神经网络全权重构）；\n"
+                f"\n🛡️ 【与 dlssg_for_sm86 原生插帧共存】已自动完成无缝协同（代理: {c_slot}）：\n"
+                f"  • dxgi.dll 锁定为 DLSS 5 的 ReShade 6.8 渲染底座，dlssg_for_sm86 超分已自动设为 Off；\n"
                 f"  • 原生 DLSS-G 插帧与 DLSS 5 神经重构双通道并行运作，零冲突流畅畅玩！\n"
+            )
+        if fh6_patch_installed:
+            coex_lines += (
+                "\n🏎️ 【地平线 6 共存防闪退补丁】已自动部署 version.dll + version_rne.dll"
+                "（已为多帧生成避让至 dbghelp.dll / bink2w64.dll 独立槽位，互不覆盖）。\n"
             )
 
         # Auto-heal any native game dependencies at injection finish as well
@@ -3031,6 +3059,13 @@ class DLSS5Injector:
         restored_items = []
         backup_dir = td / DLSS5_BACKUP_DIRNAME
         dm_backup_dir = td / ".dm_backup"
+        auto_fh6_crash_patch = False
+        manifest_p = td / DLSS5_MANIFEST_FILENAME
+        if manifest_p.is_file():
+            try:
+                auto_fh6_crash_patch = bool(json.loads(manifest_p.read_text(encoding="utf-8")).get("auto_fh6_crash_patch"))
+            except Exception:
+                pass
 
         # Layer 1.9: Restore any local *.mfg_bak files in game directory FIRST
         for bak_f in td.glob("*.mfg_bak"):
@@ -3169,6 +3204,16 @@ class DLSS5Injector:
                 for match_f in td.glob(pat):
                     safe_force_remove(str(match_f))
                     removed_items.append(match_f.name)
+
+            # 5b. Remove auto-installed FH6 crash patch when uninstalling DLSS 5
+            if auto_fh6_crash_patch and (td / ".dm_patch_fh6_crash.json").is_file():
+                try:
+                    from apps.app6_dlss5.engine.patches import uninstall_file_patch
+                    ok_u, _ = uninstall_file_patch(td, "fh6-reshade-crash")
+                    if ok_u:
+                        removed_items.append("version.dll + version_rne.dll (地平线6防闪退补丁)")
+                except Exception:
+                    pass
 
             # 6. Clean up DLSS 5 backup directory before restoring MFG so is_dlss5_present is cleared
             if backup_dir.exists():
@@ -3340,8 +3385,18 @@ class DLSS5Injector:
                 safe_force_remove(str(fp))
                 removed_items.append(fname)
 
+        # Clean up auto-installed or tracked FH6 crash patch during full Layer 3 purge
+        if (td / ".dm_patch_fh6_crash.json").is_file():
+            try:
+                from apps.app6_dlss5.engine.patches import uninstall_file_patch
+                ok_u, _ = uninstall_file_patch(td, "fh6-reshade-crash")
+                if ok_u:
+                    removed_items.append("version.dll + version_rne.dll (地平线6防闪退补丁)")
+            except Exception:
+                pass
+
         # Proxies (only delete if they are confirmed proxies and not native game files)
-        for proxy_name in ["version.dll", "winmm.dll", "dinput8.dll", "wininet.dll"]:
+        for proxy_name in ["version.dll", "winmm.dll", "dbghelp.dll", "dinput8.dll", "wininet.dll"]:
             pp = td / proxy_name
             if pp.exists() and (is_dashdogy_dll_file(str(pp)) or is_optiscaler_dll_file(str(pp)) or is_reshade_dll_file(str(pp))):
                 safe_force_remove(str(pp))
