@@ -1,22 +1,22 @@
 {
   "dashdogy": {
-    "latest_tag": "v1.7.1",
+    "latest_tag": "v1.7.2",
     "cached_versions": {
-      "v1.7.1": {
+      "v1.7.2": {
         "file": "MFGUnlocker.dll",
         "path": "",
-        "sha256": "5a389e6cad23b2b607e1dc224e9e86ee32d6ef46f0557b6c6f8137feadf0aa74"
+        "sha256": "a9b1c01727fa72763bef8f604e44ec165ce1c98272de00719572b766a11cf28f"
       }
     }
   },
   "optiscaler": {
-    "latest_tag": "nightly-20261023",
+    "latest_tag": "nightly-20261129",
     "cached_versions": {
-      "nightly-20261023": {
+      "nightly-20261129": {
         "file": "OptiScaler.dll",
         "path": "",
         "dir": "",
-        "sha256": "8f1c51c6532de6e113d43dd11b9d4ca867da7945362be326021687d6a7819b9b"
+        "sha256": "41714652dd165428f3ab52dd845abab6befda06287508d1d5e16def13986a098"
       }
     }
   },
@@ -44,12 +44,12 @@
     }
   },
   "mavismmg": {
-    "latest_tag": "1.10.1",
+    "latest_tag": "1.12.1",
     "cached_versions": {
-      "1.10.1": {
+      "1.12.1": {
         "file": "renodx-mfgunlock.addon64",
-        "dir": "mavismmg/1.10.1",
-        "sha256": "7a6cac051800f3f6b9830866183f049c5874d095b9153802ca8e6052c4c1ba8f"
+        "dir": "mavismmg/1.12.1",
+        "sha256": "fc5afd831c1fea5b6c0ecc7a47b0a14b37d78a0f0eecbbfba72459f14a061977"
       }
     }
   }

@@ -34,6 +34,11 @@ OPTISCALER_CHANNELS = {
 
 }
 
+MFG_ADDON_CHANNELS = {
+    "official": {"repo": "mavismmg/MFGAdaUnlock-RenoDx", "tag_prefix": None},
+    "zexpro_chs": {"repo": "zexprokk/zexpro-addons", "tag_prefix": "mfg-v"},
+}
+
 
 
 UPSTREAM_REPOS = {
@@ -240,7 +245,19 @@ class ComponentUpdater:
 
                                 target_f = target / rel
 
-                                if not target_f.exists():
+                                need_copy = not target_f.exists()
+
+                                if not need_copy and item.name == "tools":
+
+                                    try:
+
+                                        need_copy = target_f.stat().st_size != sub_f.stat().st_size
+
+                                    except Exception:
+
+                                        need_copy = False
+
+                                if need_copy:
 
                                     target_f.parent.mkdir(parents=True, exist_ok=True)
 
@@ -696,9 +713,30 @@ class ComponentUpdater:
 
 
 
+    def _repo_spec_for_backend(self, backend: BackendType, channel: Optional[str] = None) -> List[Tuple[str, Optional[str]]]:
+        """Return [(repo_slug, tag_prefix), ...] for a backend and optional channel."""
+        b_key = backend.value if hasattr(backend, "value") else str(backend)
+        if b_key == BackendType.STANDALONE.value:
+            return [("dashdogy/MFG-Unlocker", None), ("dashdogy/RTX40MFG-Unlock", None)]
+        if b_key == BackendType.RESHADE_ADDON.value:
+            if channel == "zexpro_chs":
+                return [("zexprokk/zexpro-addons", "mfg-v"), ("mavismmg/MFGAdaUnlock-RenoDx", None)]
+            return [("mavismmg/MFGAdaUnlock-RenoDx", None), ("zexprokk/zexpro-addons", "mfg-v")]
+        if b_key == BackendType.OPTISCALER_FSR.value:
+            if channel == "stable":
+                return [("optiscaler/OptiScaler", None)]
+            if channel == "nightly":
+                return [("optiscaler/OptiScaler-nightly", None)]
+            return [("optiscaler/OptiScaler-nightly", None), ("optiscaler/OptiScaler", None)]
+        if b_key == BackendType.DLSSG_SM86.value:
+            return [("sdli1995/dlssg_for_sm86", None)]
+        if b_key == BackendType.RHI.value:
+            return [("RankFTW/RHI", None)]
+        return []
+
     def fetch_latest_release_info(self, backend: BackendType, mirror_prefix: Optional[str] = None, channel: Optional[str] = None) -> Tuple[bool, Dict[str, Any], str]:
 
-        """Fetch latest GitHub release metadata (always direct API call)."""
+        """Fetch latest GitHub release metadata (with automatic Atom/HTML mirror fallback)."""
 
         urls = UPSTREAM_REPOS.get(backend, [])
 
@@ -707,6 +745,16 @@ class ComponentUpdater:
             if channel in OPTISCALER_CHANNELS:
 
                 urls = [OPTISCALER_CHANNELS[channel]]
+
+        elif (backend == BackendType.RESHADE_ADDON or str(backend) == BackendType.RESHADE_ADDON.value) and channel == "zexpro_chs":
+            # Use zexprokk/zexpro-addons mfg-v* first
+            try:
+                from common.addon_updater_core import fetch_github_releases
+                ok_z, rels_z, err_z = fetch_github_releases("zexprokk/zexpro-addons", tag_prefix="mfg-v", mirror_prefix=mirror_prefix, max_results=6)
+                if ok_z and rels_z:
+                    return True, rels_z[0], ""
+            except Exception:
+                pass
 
         last_error = ""
 
@@ -744,7 +792,207 @@ class ComponentUpdater:
 
             last_error = err or "Invalid response"
 
+        # 3. Atom + HTML mirror fallback when GitHub API is rate-limited or unreachable
+        try:
+            from common.addon_updater_core import fetch_github_releases
+            for repo_slug, tag_prefix in self._repo_spec_for_backend(backend, channel=channel):
+                ok_fb, rels_fb, err_fb = fetch_github_releases(
+                    repo=repo_slug,
+                    tag_prefix=tag_prefix,
+                    mirror_prefix=mirror_prefix,
+                    max_results=6,
+                )
+                if ok_fb and rels_fb:
+                    return True, rels_fb[0], ""
+                if err_fb:
+                    last_error = err_fb
+        except Exception:
+            pass
+
         return False, {}, last_error
+
+    def fetch_available_releases(
+        self,
+        backend: BackendType,
+        mirror_prefix: Optional[str] = None,
+        channel: Optional[str] = None,
+        max_results: int = 12,
+    ) -> Tuple[bool, List[Dict[str, Any]], str]:
+        """Fetch recent releases for `backend` (API + Atom/HTML fallback) annotated with local cache status."""
+        try:
+            from common.addon_updater_core import fetch_github_releases, is_newer_version
+        except Exception as e:
+            return False, [], str(e)
+
+        b_key = backend.value if hasattr(backend, "value") else str(backend)
+        reg = self.load_registry()
+        b_reg = reg.get(b_key, {})
+        cached_map = b_reg.get("cached_versions", {})
+        active_tag = b_reg.get("latest_tag")
+
+        specs = self._repo_spec_for_backend(backend, channel=channel)
+        if not specs:
+            return False, [], "未知组件类型"
+
+        last_err = ""
+        for repo_slug, tag_prefix in specs:
+            ok, rels, err = fetch_github_releases(
+                repo=repo_slug,
+                tag_prefix=tag_prefix,
+                mirror_prefix=mirror_prefix,
+                per_page=25,
+                max_results=max_results,
+            )
+            if ok and rels:
+                enriched: List[Dict[str, Any]] = []
+                for r in rels:
+                    tag = r.get("tag_name", "")
+                    assets = r.get("assets", [])
+                    # Pick representative asset
+                    picked_asset = None
+                    for a in assets:
+                        an = a.get("name", "").lower()
+                        if b_key == BackendType.STANDALONE.value and an.endswith(".zip"):
+                            picked_asset = a
+                            break
+                        if b_key == BackendType.RESHADE_ADDON.value and (an.endswith(".addon64") or "addon" in an):
+                            picked_asset = a
+                            break
+                        if b_key == BackendType.OPTISCALER_FSR.value and (an.endswith(".7z") or an.endswith(".zip")):
+                            picked_asset = a
+                            break
+                        if b_key == BackendType.DLSSG_SM86.value and an.endswith(".zip"):
+                            picked_asset = a
+                            break
+                        if b_key == BackendType.RHI.value and an.endswith(".exe"):
+                            picked_asset = a
+                            break
+                    if not picked_asset and assets:
+                        picked_asset = assets[0]
+                    enriched.append({
+                        "tag_name": tag,
+                        "version": r.get("version") or tag,
+                        "published_at": r.get("published_at", ""),
+                        "body": r.get("body", ""),
+                        "assets": assets,
+                        "primary_asset_name": picked_asset.get("name", "") if picked_asset else "",
+                        "primary_asset_size": picked_asset.get("size", 0) if picked_asset else 0,
+                        "primary_asset_sha256": picked_asset.get("sha256", "") if picked_asset else "",
+                        "is_cached": tag in cached_map,
+                        "is_active": tag == active_tag,
+                        "is_newer": is_newer_version(tag, active_tag) if active_tag else True,
+                        "repo": repo_slug,
+                    })
+                return True, enriched, ""
+            last_err = err or last_err
+
+        return False, [], last_err or "未获取到发布版本"
+
+    def get_cached_versions(self, backend: BackendType) -> Dict[str, Any]:
+        """Return {active_tag, versions: [{tag, file, path, dir, sha256, is_active}]} for a backend."""
+        b_key = backend.value if hasattr(backend, "value") else str(backend)
+        reg = self.load_registry()
+        b_reg = reg.get(b_key, {})
+        active_tag = b_reg.get("latest_tag")
+        cached = b_reg.get("cached_versions", {})
+        items: List[Dict[str, Any]] = []
+        for tag, info in cached.items():
+            p = info.get("path") or ""
+            d = info.get("dir") or ""
+            exists = (bool(p) and os.path.exists(p)) or (bool(d) and os.path.exists(d))
+            if not exists:
+                expected = self.cache_dir / b_key / tag / info.get("file", "")
+                if expected.exists():
+                    p = str(expected)
+                    exists = True
+            if exists:
+                items.append({
+                    "tag": tag,
+                    "file": info.get("file", ""),
+                    "path": p,
+                    "dir": d or (os.path.dirname(p) if p else ""),
+                    "sha256": info.get("sha256", ""),
+                    "is_active": tag == active_tag,
+                })
+        try:
+            from common.addon_updater_core import parse_version_key
+            items.sort(key=lambda x: parse_version_key(x["tag"]), reverse=True)
+        except Exception:
+            pass
+        return {"active_tag": active_tag, "versions": items}
+
+    def set_active_version(self, backend: BackendType, tag: str) -> Tuple[bool, str]:
+        """Switch active cached version (`latest_tag`) for `backend` to `tag`."""
+        b_key = backend.value if hasattr(backend, "value") else str(backend)
+        reg = self.load_registry()
+        b_reg = reg.get(b_key)
+        if not b_reg or tag not in b_reg.get("cached_versions", {}):
+            return False, f"本地缓存中未找到版本 {tag}"
+        info = b_reg["cached_versions"][tag]
+        p = info.get("path") or ""
+        d = info.get("dir") or ""
+        if not ((p and os.path.exists(p)) or (d and os.path.exists(d))):
+            expected = self.cache_dir / b_key / tag / info.get("file", "")
+            if expected.exists():
+                info["path"] = str(expected)
+            else:
+                return False, f"版本 {tag} 对应的本地文件已丢失，请重新下载"
+        b_reg["latest_tag"] = tag
+        self.save_registry(reg)
+        return True, f"已切换 {b_key} 当前使用版本为 {tag}"
+
+    def import_local_component(self, backend: BackendType, file_path: str) -> Tuple[bool, str]:
+        """Validate and import a local `.dll` / `.addon64` into app2 cache and activate it."""
+        try:
+            from common.addon_updater_core import inspect_local_pe_addon
+        except Exception as e:
+            return False, f"导入校验模块加载失败: {e}"
+
+        info = inspect_local_pe_addon(file_path)
+        if not info.get("ok"):
+            return False, info.get("error", "无效文件")
+
+        b_key = backend.value if hasattr(backend, "value") else str(backend)
+        detected = info.get("channel", "unknown")
+        if b_key == BackendType.STANDALONE.value:
+            if detected not in ("dashdogy", "unknown") or info["ext"] != ".dll":
+                return False, "请选择 dashdogy MFGUnlocker 的 .dll 文件"
+            target_filename = "MFGUnlocker.dll"
+        elif b_key == BackendType.RESHADE_ADDON.value:
+            if detected not in ("mavismmg", "unknown") or info["ext"] != ".addon64":
+                return False, "请选择 RenoDX MFGUnlock 的 .addon64 文件"
+            target_filename = "renodx-mfgunlock.addon64"
+        else:
+            return False, "当前模式仅支持导入 dashdogy (.dll) 或 RenoDX MFGUnlock (.addon64)"
+
+        reg = self.load_registry()
+        b_reg = reg.setdefault(b_key, {"latest_tag": None, "cached_versions": {}})
+        sha = info["sha256"]
+        for existing_tag, existing_info in b_reg.get("cached_versions", {}).items():
+            if existing_info.get("sha256", "").lower() == sha and existing_info.get("path") and os.path.exists(existing_info["path"]):
+                b_reg["latest_tag"] = existing_tag
+                self.save_registry(reg)
+                return True, f"本地已有相同文件（{existing_tag}），已直接切换激活"
+
+        ver = info["version"]
+        tag_name = f"local-{ver}"
+        if tag_name in b_reg.get("cached_versions", {}):
+            tag_name = f"local-{ver}-{sha[:6]}"
+
+        dest_dir = self.cache_dir / b_key / tag_name
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        dest_file = dest_dir / target_filename
+        shutil.copy2(file_path, dest_file)
+
+        b_reg["latest_tag"] = tag_name
+        b_reg["cached_versions"][tag_name] = {
+            "file": target_filename,
+            "path": str(dest_file),
+            "sha256": sha,
+            "source_name": info["file"],
+        }
+        self.save_registry(reg)
+        return True, f"已导入并激活本地版本 {tag_name} ({info['file']})"
 
 
 
@@ -866,9 +1114,13 @@ class ComponentUpdater:
 
             reg = self.load_registry()
 
-            reg[backend.value]["latest_tag"] = tag_name
+            b_key = backend.value if hasattr(backend, "value") else str(backend)
+            if b_key not in reg:
+                reg[b_key] = {"latest_tag": None, "cached_versions": {}}
 
-            reg[backend.value]["cached_versions"][tag_name] = {
+            reg[b_key]["latest_tag"] = tag_name
+
+            reg[b_key]["cached_versions"][tag_name] = {
 
                 "file": "MFGUnlocker.dll",
 
@@ -880,13 +1132,13 @@ class ComponentUpdater:
 
             self.save_registry(reg)
 
-            return True, f"Successfully cached {backend.value} {tag_name} ({sha256[:8]})"
+            return True, f"Successfully cached {b_key} {tag_name} ({sha256[:8]})"
 
 
 
-        elif backend == BackendType.RESHADE_ADDON:
+        elif backend == BackendType.RESHADE_ADDON or str(backend) == BackendType.RESHADE_ADDON.value or (hasattr(backend, "value") and backend.value == BackendType.RESHADE_ADDON.value):
 
-            # Look for renodx-mfgunlock.addon64
+            # Look for renodx-mfgunlock*.addon64
 
             addon_asset = None
 
@@ -924,21 +1176,89 @@ class ComponentUpdater:
 
             reg = self.load_registry()
 
-            reg[backend.value]["latest_tag"] = tag_name
+            b_key = BackendType.RESHADE_ADDON.value
+            if b_key not in reg:
+                reg[b_key] = {"latest_tag": None, "cached_versions": {}}
 
-            reg[backend.value]["cached_versions"][tag_name] = {
+            reg[b_key]["latest_tag"] = tag_name
+
+            reg[b_key]["cached_versions"][tag_name] = {
 
                 "file": "renodx-mfgunlock.addon64",
 
                 "path": str(final_addon),
 
-                "sha256": sha256
+                "sha256": sha256,
+                "source_name": addon_asset.get("name", "renodx-mfgunlock.addon64"),
 
             }
 
             self.save_registry(reg)
 
-            return True, f"Successfully cached {backend.value} {tag_name} ({sha256[:8]})"
+            return True, f"Successfully cached {b_key} {tag_name} ({sha256[:8]})"
+
+        elif backend == BackendType.DLSSG_SM86 or str(backend) == BackendType.DLSSG_SM86.value or (hasattr(backend, "value") and backend.value == BackendType.DLSSG_SM86.value):
+            zip_asset = None
+            for asset in assets:
+                name = asset.get("name", "").lower()
+                if name.endswith(".zip"):
+                    zip_asset = asset
+                    break
+            if not zip_asset:
+                return False, "未能找到 dlssg_for_sm86 发布资产 (.zip)。"
+
+            download_url = zip_asset.get("browser_download_url")
+            temp_zip = target_dir / zip_asset.get("name", "dlssg_sm86.zip")
+            ok, err = download_file(download_url, str(temp_zip), mirror_prefix=mirror_prefix, timeout=60, progress_cb=progress_cb)
+            if not ok:
+                return False, f"下载 dlssg_for_sm86 失败: {err}"
+
+            try:
+                with zipfile.ZipFile(temp_zip, "r") as zf:
+                    zf.extractall(target_dir)
+            except Exception as e:
+                return False, f"解压 dlssg_for_sm86 归档失败: {e}"
+            finally:
+                if temp_zip.exists():
+                    try:
+                        temp_zip.unlink()
+                    except Exception:
+                        pass
+
+            # Locate folder containing version.dll + dlssg_sm86
+            found_ver_dll = None
+            for root, _, files in os.walk(target_dir):
+                for f in files:
+                    if f.lower() == "version.dll":
+                        cand = Path(root) / f
+                        if (cand.parent / "dlssg_sm86").exists() or (cand.parent / "dlssg_sm86.ini").exists():
+                            found_ver_dll = cand
+                            break
+                if found_ver_dll:
+                    break
+
+            if not found_ver_dll:
+                for cand in target_dir.rglob("version.dll"):
+                    found_ver_dll = cand
+                    break
+
+            if not found_ver_dll or not found_ver_dll.exists():
+                return False, "dlssg_for_sm86 压缩包内未找到 version.dll！"
+
+            b_key = BackendType.DLSSG_SM86.value
+            sha256 = calculate_sha256(str(found_ver_dll))
+            reg = self.load_registry()
+            if b_key not in reg:
+                reg[b_key] = {"latest_tag": None, "cached_versions": {}}
+            reg[b_key]["latest_tag"] = tag_name
+            reg[b_key]["cached_versions"][tag_name] = {
+                "file": "version.dll",
+                "path": str(found_ver_dll),
+                "dir": str(found_ver_dll.parent),
+                "sha256": sha256,
+            }
+            self.save_registry(reg)
+            return True, f"成功缓存 dlssg_for_sm86 {tag_name} ({sha256[:8]})"
 
 
 
@@ -1345,7 +1665,30 @@ class ComponentUpdater:
         b_key = backend.value if hasattr(backend, "value") else str(backend)
 
         if b_key in (BackendType.DLSSG_SM86.value, "dlssg_sm86"):
+            # 1. Prefer active cached version in registry (e.g. online updated 0.4.2+ or switched version)
+            try:
+                reg = self.load_registry()
+                b_data = reg.get(BackendType.DLSSG_SM86.value, {})
+                active_tag = b_data.get("latest_tag")
+                cached_map = b_data.get("cached_versions", {})
+                if active_tag and active_tag in cached_map:
+                    v_info = cached_map[active_tag]
+                    cand_dir = v_info.get("dir")
+                    if cand_dir:
+                        cd = Path(cand_dir)
+                        if not cd.is_absolute():
+                            cd = self.cache_dir / cand_dir
+                        if cd.exists() and (cd / "dlssg_sm86").exists():
+                            return str(cd)
+                    cand_path = v_info.get("path")
+                    if cand_path and os.path.exists(cand_path):
+                        p = Path(cand_path).parent
+                        if (p / "dlssg_sm86").exists():
+                            return str(p)
+            except Exception:
+                pass
 
+            # 2. Fall back to embedded_components
             emb = self._find_embedded_dir()
             if emb:
                 for _v in ("v0.4.2", "v0.4.0"):
@@ -1353,7 +1696,7 @@ class ComponentUpdater:
                     if cand.exists():
                         return str(cand)
 
-            if emb.exists():
+            if emb and emb.exists():
 
                 return str(emb)
 

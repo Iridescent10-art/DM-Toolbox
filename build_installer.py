@@ -14,6 +14,7 @@ import shutil
 import subprocess
 from pathlib import Path
 from common.version import APP_VERSION
+from common.incremental_updater import build_manifest_and_packs
 
 ROOT_DIR = Path(__file__).resolve().parent
 PYTHON_SYS_DIR = Path(os.environ.get("LOCALAPPDATA")) / "Programs" / "Python" / "Python314"
@@ -251,6 +252,7 @@ def step3_validate_runtime():
             "import common.config_manager;"
             "import launcher.main;"
             "import common.wallpaper_manager; import apps.app2_mfg.gui_qt;"
+            "import common.addon_updater_core; import common.incremental_updater; import common.app_updater; import apps.app6_dlss5.engine.updater; import apps.app6_dlss5.engine.patches; import apps.app6_dlss5.app;"
             "import pefile; import ordlookup;"
                         "print('VERIFIED_OK');"
         )
@@ -263,9 +265,29 @@ def step3_validate_runtime():
             shutil.rmtree(temp_validate, ignore_errors=True)
 
 
+def step3b_build_incremental_artifacts():
+    print("[4/6] 正在生成增量更新清单 (update-manifest.json) 与分片补丁包 (*.zip)...")
+    SETUP_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    for old_f in list(SETUP_OUTPUT_DIR.glob("DM-BOX-*.zip")) + [SETUP_OUTPUT_DIR / "update-manifest.json"]:
+        if old_f.exists():
+            old_f.unlink()
+
+    manifest = build_manifest_and_packs(
+        dist_dir=DIST_DIR,
+        out_dir=SETUP_OUTPUT_DIR,
+        version=APP_VERSION,
+        min_delta_version="3.3.12",
+    )
+    packs = manifest.get("packs", {})
+    for p_key, p_info in packs.items():
+        mb = p_info["size"] / (1024 * 1024)
+        print(f" -> {p_info['name']}: {mb:.2f} MB ({p_info['file_count']} files)")
+    print(f" -> update-manifest.json 生成完成 (共索引 {len(manifest.get('files', []))} 个文件)")
+
+
 def step4_build_inno_installer():
     cpu_count = os.cpu_count() or 8
-    print(f"[4/5] 正在配置 Inno Setup 安装包制作脚本 (启用全部 {cpu_count} 核心多线程极速压缩)...")
+    print(f"[5/6] 正在配置 Inno Setup 安装包制作脚本 (启用全部 {cpu_count} 核心多线程极速压缩)...")
     SETUP_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     iss_file = ROOT_DIR / "dist" / "DMBOX_Setup.iss"
     icon_path = ROOT_DIR / "common" / "assets" / "app_icon.ico"
@@ -398,7 +420,7 @@ end;
     out_installer = SETUP_OUTPUT_DIR / "DM-BOX.exe"
     if out_installer.exists():
         mb = out_installer.stat().st_size / (1024 * 1024)
-        print(f"[5/5] [OK] 安装包打包成功！输出路径:\n{out_installer}\n安装包体积: {mb:.2f} MB (高密度 LZMA2 极速压缩)")
+        print(f"[6/6] [OK] 安装包打包成功！输出路径:\n{out_installer}\n安装包体积: {mb:.2f} MB (高密度 LZMA2 极速压缩)")
     else:
         print("[!] 未在输出目录检测到安装包文件，请检查编译输出。")
 
@@ -410,6 +432,7 @@ def main():
     step1_compile_native_launcher()
     step2_assemble_staging_tree()
     step3_validate_runtime()
+    step3b_build_incremental_artifacts()
     step4_build_inno_installer()
     print("==================================================")
     print("构建全部顺利完成！您可以直接将安装包分享给好友安装使用。")

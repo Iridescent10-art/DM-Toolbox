@@ -16,10 +16,12 @@ import sys
 import json
 import shutil
 import subprocess
+import threading
+import re
 from pathlib import Path
 from typing import Optional, List, Dict, Any
 
-from PySide6.QtCore import Qt, QTimer, Signal, QThread
+from PySide6.QtCore import Qt, QTimer, Signal, QThread, QObject
 from PySide6.QtGui import QIcon, QFont, QPixmap, QColor, QCursor, QGuiApplication
 from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
@@ -60,6 +62,17 @@ from apps.app6_dlss5.engine.injector import (
     detect_game_render_api, ALL_DLSS5_PROXY_NAMES,
     DLSS5DelayedInjector
 )
+from apps.app6_dlss5.engine.updater import (
+    DLSS5ModelUpdater, DLSS5_CHANNEL_SPECS,
+    check_lecram_fg_runtime_status, ensure_lecram_fg_runtime,
+)
+from apps.app6_dlss5.engine.patches import (
+    REFRAMEWORK_GAMES, detect_re_engine_game, get_reframework_status,
+    install_reframework, uninstall_reframework,
+    get_file_patch_status, install_file_patch, uninstall_file_patch,
+    get_ace_sign_status, sign_proxy_dlls_for_ace, restore_signed_proxy_dlls,
+)
+from common.app_updater import MIRROR_SOURCES, MirrorSpeedTestWorker
 from common.config_manager import get_real_gpu_info
 
 
@@ -70,6 +83,16 @@ def _soft_wrap_path(text: str) -> str:
     """
     return text.replace("\\", "\\\u200b")
 
+
+
+class DLSS5UpdaterSignals(QObject):
+    catalog_ready = Signal(str, bool, list, str)
+    download_progress = Signal(str, int, int)
+    download_done = Signal(str, bool, str)
+    lecram_rt_progress = Signal(str, int, int)
+    lecram_rt_done = Signal(bool, str)
+    refw_progress = Signal(int, int)
+    refw_done = Signal(bool, str)
 
 
 class DLSS5MonitorWorker(QThread):
@@ -119,11 +142,23 @@ class DLSS5MainWindow(DMBaseWindow):
         self.rhi = RHIInstaller()
         self.scanner = GameScanner()
         self.gpu_info = get_real_gpu_info()
+        self.model_updater = DLSS5ModelUpdater()
 
         self.games_list: List[GameInfo] = []
         self.selected_game: Optional[GameInfo] = None
         self.active_source_dir: Path = get_plugin_source_dir()
         self.monitor_worker: Optional[DLSS5MonitorWorker] = None
+        self._remote_catalogs: Dict[str, List[Dict[str, Any]]] = {}
+        self.best_mirror_id: str = "auto"
+        self.mirror_speed_results: Dict[str, Any] = {}
+        self.updater_signals = DLSS5UpdaterSignals(self)
+        self.updater_signals.catalog_ready.connect(self._on_dlss5_catalog_ready)
+        self.updater_signals.download_progress.connect(self._on_dlss5_download_progress)
+        self.updater_signals.download_done.connect(self._on_dlss5_download_done)
+        self.updater_signals.lecram_rt_progress.connect(self._on_lecram_rt_progress)
+        self.updater_signals.lecram_rt_done.connect(self._on_lecram_rt_done)
+        self.updater_signals.refw_progress.connect(self._on_refw_progress)
+        self.updater_signals.refw_done.connect(self._on_refw_done)
 
         # Build UI layout
         self._init_ui()
@@ -131,7 +166,15 @@ class DLSS5MainWindow(DMBaseWindow):
         # Initial data loading
         self._load_cached_games()
         self._refresh_plugin_assets()
+        self._refresh_addon_version_combo()
+        self._refresh_nr50_version_combo()
+        self._refresh_lecram_fg_runtime_ui()
+        self._refresh_patches_status_ui()
         self._update_all_states()
+
+        if os.environ.get("DM_DISABLE_AUTO_SCAN") != "1":
+            self.start_mirror_speed_test()
+            QTimer.singleShot(2000, self._check_all_dlss5_updates_silent)
 
         # Real-time game sync timer (syncs with App 2 mfg_game_cache.json every 1.2s)
         self.game_sync_timer = QTimer(self)
@@ -229,7 +272,7 @@ class DLSS5MainWindow(DMBaseWindow):
         lbl_head.setFont(QFont("Microsoft YaHei UI", 13, QFont.Weight.Bold))
         lbl_head.setWordWrap(True)
 
-        lbl_sub = QLabel("搭载 DLSS5 NR v15.1.0 扩展底座 (模式 B 默认) / SF PLUS 4.2.0 原生底座 (模式 A) / GITC Uplift 全 API 底座 (模式 C) · 共用二号软件游戏库与 RHI 底座 · 自动兼容多帧生成共存")
+        lbl_sub = QLabel("搭载 DLSS5 NR v15.3.0 扩展底座 (模式 B 默认) / SF PLUS 4.2.0 原生底座 (模式 A) / GITC Uplift 全 API 底座 (模式 C) · 共用二号软件游戏库与 RHI 底座 · 自动兼容多帧生成共存")
         lbl_sub.setObjectName("dlss5_sub_title")
         lbl_sub.setFont(QFont("Microsoft YaHei UI", 9))
         lbl_sub.setWordWrap(True)
@@ -478,14 +521,14 @@ class DLSS5MainWindow(DMBaseWindow):
             "MODE_A"
         )
         self.combo_dlss5_mode.addItem(
-            "⚡ 模式 B (默认推荐) — DLSS5 NR v15.1.0 [Lecram 新版 · 64 位宿主 · 预设库/对比/多 pass]",
+            "⚡ 模式 B (默认推荐) — DLSS5 NR v15.3.0 [Lecram 新版 · 64 位宿主 · 预设库/对比/多 pass]",
             "MODE_B"
         )
         self.combo_dlss5_mode.addItem(
-            "🧪 模式 C (全 API 通用) — gitc-uplift.addon64 [GITC Uplift 1.7.0 · DX9/10/11/12/Vulkan/OpenGL · 自带显存检查与中文界面]",
+            "🧪 模式 C (全 API 通用) — gitc-uplift.addon64 [GITC Uplift 2.1.0 · DX9/10/11/12/Vulkan/OpenGL · 自带显存检查与中文界面]",
             "MODE_C"
         )
-        self.combo_dlss5_mode.setCurrentIndex(1)  # 默认模式 B（DLSS5 NR v15.1.0）
+        self.combo_dlss5_mode.setCurrentIndex(1)  # 默认模式 B（DLSS5 NR v15.3.0）
         self.combo_dlss5_mode.currentIndexChanged.connect(self._on_mode_selection_changed)
         card_plugin_layout.addWidget(self.combo_dlss5_mode)
 
@@ -494,10 +537,10 @@ class DLSS5MainWindow(DMBaseWindow):
         self.combo_mode_b_variant.setFixedHeight(32)
         self.combo_mode_b_variant.setFont(QFont("Microsoft YaHei UI", 9))
         self.combo_mode_b_variant.addItem(
-            "🆕 模式 B · DLSS5 NR v15.1.0 Dev（唯一版本）— 18.0 MB · 64 位宿主", "v15.1"
+            "🆕 模式 B · DLSS5 NR v15.3.0（内置最新）— 18.9 MB · 64 位宿主", "v15.1"
         )
         self.combo_mode_b_variant.setToolTip(
-            "DLSS5 NR v15.1.0 Dev 为当前随包版本：64 位宿主 + 预设库/对比/多 pass；\n"
+            "DLSS5 NR v15.3.0 为当前随包版本：64 位宿主 + 预设库/对比/多 pass；\n"
             "默认注入面部（角色 / 皮肤）重构强度 50%。"
         )
         self.combo_mode_b_variant.setCurrentIndex(0)
@@ -511,12 +554,191 @@ class DLSS5MainWindow(DMBaseWindow):
         self._update_mode_hint("MODE_B")
         card_plugin_layout.addWidget(self.lbl_mode_hint)
 
+        # -------------------------------------------------------------
+        # 2.2b 在线升级、多版本切换与本地插件导入控制台 (来自 zeXPro 在线升级模型架构)
+        # -------------------------------------------------------------
+        self.online_update_frame = QFrame()
+        self.online_update_frame.setObjectName("DLSS5OnlineUpdateFrame")
+        self.online_update_frame.setStyleSheet("""
+            QFrame#DLSS5OnlineUpdateFrame {
+                background: rgba(125, 125, 125, 0.06);
+                border: 1px solid rgba(148, 163, 184, 0.25);
+                border-radius: 8px;
+            }
+        """)
+        ou_layout = QVBoxLayout(self.online_update_frame)
+        ou_layout.setContentsMargins(12, 10, 12, 10)
+        ou_layout.setSpacing(8)
+
+        # Row 1: Mirror selector + speed test
+        mirror_row = QHBoxLayout()
+        mirror_row.setSpacing(8)
+        lbl_m_tag = QLabel("🌐 云端加速节点:")
+        lbl_m_tag.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
+        mirror_row.addWidget(lbl_m_tag)
+
+        self.combo_mirror = QComboBox()
+        self.combo_mirror.setFixedHeight(30)
+        self.combo_mirror.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        for m in MIRROR_SOURCES:
+            self.combo_mirror.addItem(m["name"], m["id"])
+        self.combo_mirror.setCurrentIndex(0)
+        self.combo_mirror.currentIndexChanged.connect(self._on_mirror_selection_changed)
+        mirror_row.addWidget(self.combo_mirror, 1)
+
+        self.btn_speed_test = QPushButton("⚡ 测速")
+        self.btn_speed_test.setFixedHeight(30)
+        self.btn_speed_test.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_speed_test.setToolTip("并发测试所有 GitHub 镜像加速节点延迟并优选最快节点")
+        self.btn_speed_test.clicked.connect(self.start_mirror_speed_test)
+        mirror_row.addWidget(self.btn_speed_test)
+        ou_layout.addLayout(mirror_row)
+
+        self.lbl_mirror_status = QLabel("💡 支持 GitHub API + 网页镜像自动回退，断网或限流时自动切换通道")
+        self.lbl_mirror_status.setFont(QFont("Microsoft YaHei UI", 8))
+        self.lbl_mirror_status.setStyleSheet("color: #64748b;")
+        self.lbl_mirror_status.setWordWrap(True)
+        ou_layout.addWidget(self.lbl_mirror_status)
+
+        # Row 2: Active Mode Addon Online Upgrade & Version Switcher
+        addon_hdr = QHBoxLayout()
+        addon_hdr.setSpacing(8)
+        self.lbl_addon_upd_title = QLabel("☁️ 当前底座插件在线升级与版本切换:")
+        self.lbl_addon_upd_title.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
+        addon_hdr.addWidget(self.lbl_addon_upd_title)
+        addon_hdr.addStretch(1)
+
+        self.lbl_addon_upd_status = QLabel("随包内置就绪")
+        self.lbl_addon_upd_status.setFont(QFont("Microsoft YaHei UI", 8, QFont.Weight.Bold))
+        self.lbl_addon_upd_status.setStyleSheet("color: #059669;")
+        addon_hdr.addWidget(self.lbl_addon_upd_status)
+        ou_layout.addLayout(addon_hdr)
+
+        addon_ctrl = QHBoxLayout()
+        addon_ctrl.setSpacing(8)
+        self.combo_addon_version = QComboBox()
+        self.combo_addon_version.setFixedHeight(32)
+        self.combo_addon_version.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        addon_ctrl.addWidget(self.combo_addon_version, 1)
+
+        self.btn_check_addon_upd = QPushButton("⟳ 检查更新")
+        self.btn_check_addon_upd.setFixedHeight(32)
+        self.btn_check_addon_upd.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_check_addon_upd.clicked.connect(lambda: self._check_dlss5_channel_online(self._current_dlss5_mode(), silent=False))
+        addon_ctrl.addWidget(self.btn_check_addon_upd)
+
+        self.btn_apply_addon_upd = QPushButton("☁️ 下载/切换")
+        self.btn_apply_addon_upd.setFixedHeight(32)
+        self.btn_apply_addon_upd.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_apply_addon_upd.clicked.connect(self._apply_or_download_active_addon)
+        addon_ctrl.addWidget(self.btn_apply_addon_upd)
+
+        self.btn_import_local_addon = QPushButton("＋ 导入")
+        self.btn_import_local_addon.setFixedHeight(32)
+        self.btn_import_local_addon.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_import_local_addon.setToolTip("导入本地 .addon64 / .dll（自动识别 Lecram / ShortFuse / GITC Uplift / nvngx_dlssnr）")
+        self.btn_import_local_addon.clicked.connect(self._import_local_dlss5_action)
+        addon_ctrl.addWidget(self.btn_import_local_addon)
+
+        self.btn_reset_builtin_cache = QPushButton("↩️ 重置内置")
+        self.btn_reset_builtin_cache.setFixedHeight(32)
+        self.btn_reset_builtin_cache.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset_builtin_cache.setToolTip("清理在线下载/导入缓存，恢复使用整合包内置版本")
+        self.btn_reset_builtin_cache.clicked.connect(self._reset_dlss5_cache_action)
+        addon_ctrl.addWidget(self.btn_reset_builtin_cache)
+        ou_layout.addLayout(addon_ctrl)
+
+        # Row 3: Architecture-aware NR Runtime Online Upgrade (auto-tracks RTX 50 vs RTX 20/30/40)
+        nr_hdr = QHBoxLayout()
+        nr_hdr.setSpacing(8)
+        self.lbl_nr_upd_title = QLabel("🧠 神经重构运行库在线升级 (自动区分 50 系 / 20·30·40 系):")
+        self.lbl_nr_upd_title.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
+        nr_hdr.addWidget(self.lbl_nr_upd_title)
+        nr_hdr.addStretch(1)
+
+        self.lbl_nr50_upd_status = QLabel("随包内置 310.9.16")
+        self.lbl_nr50_upd_status.setFont(QFont("Microsoft YaHei UI", 8, QFont.Weight.Bold))
+        self.lbl_nr50_upd_status.setStyleSheet("color: #059669;")
+        nr_hdr.addWidget(self.lbl_nr50_upd_status)
+        ou_layout.addLayout(nr_hdr)
+
+        nr_ctrl = QHBoxLayout()
+        nr_ctrl.setSpacing(8)
+        self.combo_nr50_version = QComboBox()
+        self.combo_nr50_version.setFixedHeight(30)
+        self.combo_nr50_version.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        nr_ctrl.addWidget(self.combo_nr50_version, 1)
+
+        self.btn_check_nr50_upd = QPushButton("⟳ 检查")
+        self.btn_check_nr50_upd.setFixedHeight(30)
+        self.btn_check_nr50_upd.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_check_nr50_upd.clicked.connect(lambda: self._check_dlss5_channel_online(self._current_nr_channel(), silent=False))
+        nr_ctrl.addWidget(self.btn_check_nr50_upd)
+
+        self.btn_apply_nr50_upd = QPushButton("☁️ 下载/切换")
+        self.btn_apply_nr50_upd.setFixedHeight(30)
+        self.btn_apply_nr50_upd.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_apply_nr50_upd.clicked.connect(self._apply_or_download_nr50)
+        nr_ctrl.addWidget(self.btn_apply_nr50_upd)
+        ou_layout.addLayout(nr_ctrl)
+
+        card_plugin_layout.addWidget(self.online_update_frame)
+
+        # -------------------------------------------------------------
+        # 2.2c Lecram 内置多帧生成与 Streamline 2.14.16 运行库控制区 (仅模式 B 显示)
+        # -------------------------------------------------------------
+        self.lecram_fg_frame = QFrame()
+        self.lecram_fg_frame.setObjectName("DLSS5LecramFgFrame")
+        self.lecram_fg_frame.setStyleSheet("""
+            QFrame#DLSS5LecramFgFrame {
+                background: rgba(2, 132, 199, 0.06);
+                border: 1px solid rgba(2, 132, 199, 0.25);
+                border-radius: 8px;
+            }
+        """)
+        lfg_layout = QVBoxLayout(self.lecram_fg_frame)
+        lfg_layout.setContentsMargins(12, 10, 12, 10)
+        lfg_layout.setSpacing(6)
+
+        lfg_top = QHBoxLayout()
+        lfg_top.setSpacing(8)
+        self.chk_lecram_builtin_fg = QCheckBox("⚡ 启用 Lecram 插件内置多帧生成 (NRFrameGen · 与外部 MFG 插件二选一)")
+        self.chk_lecram_builtin_fg.setChecked(True)
+        self.chk_lecram_builtin_fg.setToolTip(
+            "启用后自动部署完整 dlss5-nr-host 宿主并开启 NRFrameGen=1；\n"
+            "若游戏已安装 2 号软件「多帧生成(app2_mfg)」，注入时会自动关闭 Lecram 内置 FG 防冲突！\n"
+            "提示：进游戏按 Home 打开 NR 面板，按 Shift + Home 打开 ReShade 原生菜单。"
+        )
+        lfg_top.addWidget(self.chk_lecram_builtin_fg, 1)
+        lfg_layout.addLayout(lfg_top)
+
+        lfg_rt_row = QHBoxLayout()
+        lfg_rt_row.setSpacing(8)
+        self.lbl_lecram_fg_rt_status = QLabel("检测中...")
+        self.lbl_lecram_fg_rt_status.setFont(QFont("Microsoft YaHei UI", 8, QFont.Weight.Bold))
+        self.lbl_lecram_fg_rt_status.setWordWrap(True)
+        lfg_rt_row.addWidget(self.lbl_lecram_fg_rt_status, 1)
+
+        self.btn_prepare_lecram_fg_rt = QPushButton("⬇️ 一键补齐 Streamline 2.14.16 + DLSS-G")
+        self.btn_prepare_lecram_fg_rt.setFixedHeight(28)
+        self.btn_prepare_lecram_fg_rt.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_prepare_lecram_fg_rt.setToolTip(
+            "自动将 Streamline 2.14.16 + nvngx_dlssg 310.9.16 + nvngx_dlss 310.9.16 部署至\n"
+            "%LOCALAPPDATA%\\DLSS5-NR\\runtime，彻底解决 Lecram 内置多帧生成不生效问题。"
+        )
+        self.btn_prepare_lecram_fg_rt.clicked.connect(self._prepare_lecram_fg_runtime_action)
+        lfg_rt_row.addWidget(self.btn_prepare_lecram_fg_rt)
+        lfg_layout.addLayout(lfg_rt_row)
+
+        card_plugin_layout.addWidget(self.lecram_fg_frame)
+
         # Architecture model selection radios
         lbl_model_tag = QLabel("⚡ 神经重构模型版本 (nvngx_dlssnr.dll):")
         lbl_model_tag.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
         card_plugin_layout.addWidget(lbl_model_tag)
 
         self.radio_group_arch = QButtonGroup(self)
+        self.radio_group_arch.buttonClicked.connect(lambda *_: self._refresh_nr50_version_combo())
         arch_row = QVBoxLayout()
         arch_row.setSpacing(8)
 
@@ -642,6 +864,131 @@ class DLSS5MainWindow(DMBaseWindow):
         card_hook_layout.addWidget(lbl_hook_explain)
 
         self.content_layout.addWidget(self.card_hook)
+
+        # -------------------------------------------------------------
+        # Card 4b: 🧰 扩展兼容补丁与 REFramework 工具 (RE引擎 / GTA5红字 / ACE签名 / 地平线6)
+        # -------------------------------------------------------------
+        self.card_patches = DMCardFrame()
+        card_patches_layout = self.card_patches.card_layout
+        card_patches_layout.setContentsMargins(18, 16, 18, 16)
+        card_patches_layout.setSpacing(10)
+
+        p_title = QLabel("🧰 扩展兼容补丁与引擎助手 (REFramework / GTA5 红字 / 反作弊签名 / 地平线 6)")
+        p_title.setFont(QFont("Microsoft YaHei UI", 11, QFont.Weight.Bold))
+        card_patches_layout.addWidget(p_title)
+
+        # Sub-block A: REFramework (Capcom RE Engine)
+        self.refw_box = QFrame()
+        self.refw_box.setObjectName("DLSS5RefwBox")
+        self.refw_box.setStyleSheet("QFrame#DLSS5RefwBox { background: rgba(125, 125, 125, 0.06); border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 8px; }")
+        refw_l = QVBoxLayout(self.refw_box)
+        refw_l.setContentsMargins(12, 10, 12, 10)
+        refw_l.setSpacing(8)
+
+        refw_hdr = QHBoxLayout()
+        lbl_refw_t = QLabel("🧩 一键安装 REFramework（仅卡普空 RE 引擎游戏必装 · 20+ 款游戏）")
+        lbl_refw_t.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
+        refw_hdr.addWidget(lbl_refw_t)
+        refw_hdr.addStretch(1)
+        self.lbl_refw_status = QLabel("未安装")
+        self.lbl_refw_status.setFont(QFont("Microsoft YaHei UI", 8, QFont.Weight.Bold))
+        self.lbl_refw_status.setStyleSheet("color: #64748b;")
+        refw_hdr.addWidget(self.lbl_refw_status)
+        refw_l.addLayout(refw_hdr)
+
+        self.lbl_refw_hint = QLabel("卡普空 RE 引擎游戏（生化危机、怪猎荒野/崛起、龙之信条2、鬼泣5、街霸6等）请先装 RE 框架并确认可进游戏，再注入 DLSS 5。")
+        self.lbl_refw_hint.setFont(QFont("Microsoft YaHei UI", 8))
+        self.lbl_refw_hint.setStyleSheet("color: #d97706;")
+        self.lbl_refw_hint.setWordWrap(True)
+        refw_l.addWidget(self.lbl_refw_hint)
+
+        refw_ctrl = QHBoxLayout()
+        refw_ctrl.setSpacing(8)
+        self.combo_refw_game = QComboBox()
+        self.combo_refw_game.setFixedHeight(32)
+        self.combo_refw_game.addItem("— 请选择卡普空 RE 引擎游戏（共 %d 款）—" % len(REFRAMEWORK_GAMES), "")
+        for g in REFRAMEWORK_GAMES:
+            self.combo_refw_game.addItem(g["name"], g["id"])
+        refw_ctrl.addWidget(self.combo_refw_game, 1)
+
+        self.btn_refw_install = QPushButton("⬇️ 安装 REFramework")
+        self.btn_refw_install.setFixedHeight(32)
+        self.btn_refw_install.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_refw_install.clicked.connect(self._install_reframework_action)
+        refw_ctrl.addWidget(self.btn_refw_install)
+
+        self.btn_refw_uninstall = QPushButton("🗑️ 卸载")
+        self.btn_refw_uninstall.setFixedHeight(32)
+        self.btn_refw_uninstall.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_refw_uninstall.clicked.connect(self._uninstall_reframework_action)
+        refw_ctrl.addWidget(self.btn_refw_uninstall)
+        refw_l.addLayout(refw_ctrl)
+        card_patches_layout.addWidget(self.refw_box)
+
+        # Sub-block B: Individual Compatibility Patches
+        patch_rows_spec = [
+            (
+                "gta5",
+                "🔧 GTA5 增强版注入后 ReShade 红字补丁",
+                "解决游戏目录权限受限改不了 ini、插件报红字、配置存不下来的问题",
+                "btn_patch_gta5",
+                "lbl_patch_gta5",
+                self._toggle_gta5_patch_action,
+            ),
+            (
+                "ace",
+                "🛡️ 反作弊代理 DLL 数字签名补丁（蓝色星原等 ACE 游戏）",
+                "为当前游戏目录代理 DLL 补全本机受信任自签数字签名，绕过 ACE 模块校验（卸载可还原未签名原文件）",
+                "btn_patch_ace",
+                "lbl_patch_ace",
+                self._toggle_ace_sign_action,
+            ),
+            (
+                "fh6",
+                "🏎️ 极限竞速：地平线 6 共存防闪退补丁",
+                "解决地平线 6 注入 ReShade 版 DLSS 5 后启动闪退问题 (version.dll + version_rne.dll)",
+                "btn_patch_fh6",
+                "lbl_patch_fh6",
+                self._toggle_fh6_patch_action,
+            ),
+        ]
+
+        for _pid, p_name, p_desc, btn_attr, lbl_attr, handler in patch_rows_spec:
+            p_row = QFrame()
+            p_row.setStyleSheet("QFrame { border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 8px; }")
+            pr_h = QHBoxLayout(p_row)
+            pr_h.setContentsMargins(12, 8, 12, 8)
+            pr_h.setSpacing(10)
+
+            pr_txt = QVBoxLayout()
+            pr_txt.setSpacing(2)
+            l1 = QLabel(p_name)
+            l1.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
+            l2 = QLabel(p_desc)
+            l2.setFont(QFont("Microsoft YaHei UI", 8))
+            l2.setStyleSheet("color: #64748b;")
+            l2.setWordWrap(True)
+            pr_txt.addWidget(l1)
+            pr_txt.addWidget(l2)
+            pr_h.addLayout(pr_txt, 1)
+
+            lbl_st = QLabel("未安装")
+            lbl_st.setFont(QFont("Microsoft YaHei UI", 8, QFont.Weight.Bold))
+            lbl_st.setStyleSheet("color: #64748b;")
+            setattr(self, lbl_attr, lbl_st)
+            pr_h.addWidget(lbl_st)
+
+            btn_act = QPushButton("安装")
+            btn_act.setFixedHeight(30)
+            btn_act.setMinimumWidth(90)
+            btn_act.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_act.clicked.connect(handler)
+            setattr(self, btn_attr, btn_act)
+            pr_h.addWidget(btn_act)
+
+            card_patches_layout.addWidget(p_row)
+
+        self.content_layout.addWidget(self.card_patches)
 
         # -------------------------------------------------------------
         # Card 5: 📊 当前游戏 DLSS 5 注入状态
@@ -901,6 +1248,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self.lbl_game_path.setText(_soft_wrap_path(f"游戏主程序: {self.selected_game.exe_path}"))
         self.lbl_target_dir.setText(_soft_wrap_path(f"注入目标目录: {self.selected_game.target_dir}"))
         self._update_inject_button_text()
+        self._refresh_patches_status_ui()
 
     def _open_game_dir_action(self):
         if self.selected_game and os.path.exists(self.selected_game.target_dir):
@@ -918,7 +1266,7 @@ class DLSS5MainWindow(DMBaseWindow):
         """Updates the dynamic mode hint text and style for Mode A and Mode B."""
         if mode == "MODE_C":
             self.lbl_mode_hint.setText(
-                "模式 C：GITC Uplift 1.7.0 · 全 API 通用 · 自动部署 addon / helper / NR 运行库 / 着色器 · "
+                "模式 C：GITC Uplift 2.1.0 · 全 API 通用 · 自动部署 addon / helper / NR 运行库 / 着色器 · "
                 "进游戏按 Home → GITC Uplift → 勾选 Enable"
             )
             self.lbl_mode_hint.setStyleSheet("""
@@ -931,7 +1279,7 @@ class DLSS5MainWindow(DMBaseWindow):
                 }
             """)
         elif mode == "MODE_B":
-            self.lbl_mode_hint.setText("模式 B：DLSS5 NR v15.1.0 Dev（Lecram 新版）· 自动部署 dlss5-nr.addon64 + dlss5-nr-host 宿主 · 默认面部重构 50% · 进游戏按 Home 打开 NR 面板")
+            self.lbl_mode_hint.setText("模式 B：DLSS5 NR v15.3.0（Lecram 新版）· 自动部署 dlss5-nr.addon64 + dlss5-nr-host 宿主 · 默认面部重构 50% · 进游戏按 Home 打开 NR 面板")
             self.lbl_mode_hint.setStyleSheet("""
                 QLabel {
                     color: #0284c7;
@@ -958,8 +1306,11 @@ class DLSS5MainWindow(DMBaseWindow):
         mode = self.combo_dlss5_mode.itemData(idx) or "MODE_B"
         if hasattr(self, "combo_mode_b_variant"):
             self.combo_mode_b_variant.setVisible(False)
+        if hasattr(self, "lecram_fg_frame"):
+            self.lecram_fg_frame.setVisible(mode == "MODE_B")
         self._update_mode_hint(mode)
         self._refresh_plugin_assets()
+        self._refresh_addon_version_combo()
 
     def _sync_mode_selector(self, mode: str):
         """
@@ -973,6 +1324,8 @@ class DLSS5MainWindow(DMBaseWindow):
                 self.combo_dlss5_mode.setCurrentIndex(target_idx)
                 self.combo_dlss5_mode.blockSignals(False)
             self._update_mode_hint(mode if mode in ("MODE_A", "MODE_B", "MODE_C") else "MODE_B")
+        if hasattr(self, "lecram_fg_frame"):
+            self.lecram_fg_frame.setVisible(target_idx == 1)
         if hasattr(self, "combo_mode_b_variant"):
             self.combo_mode_b_variant.setVisible(False)
             if target_idx != 1:
@@ -1163,26 +1516,30 @@ class DLSS5MainWindow(DMBaseWindow):
         # Mode A addon status
         if assets.get("mode_a_path"):
             act_tag = " [当前激活]" if cur_mode == "MODE_A" else ""
-            details.append(f"• 模式 A 底座: renodx-dlss.addon64 ({assets['mode_a_size_mb']} MB · SF PLUS 4.2.0 原生底座{act_tag})")
+            ver_a = assets.get("mode_a_version", "SF PLUS 4.2.0")
+            a_name = Path(assets["mode_a_path"]).name
+            details.append(f"• 模式 A 底座: {a_name} ({assets['mode_a_size_mb']} MB · {ver_a}{act_tag})")
         else:
             details.append("• 模式 A 底座: <span style='color: #ef4444;'>❌ 缺失 renodx-dlss.addon64</span>")
 
         if assets.get("mode_a_panel_path"):
             details.append(f"• 模式 A 控制面板: ShortFusePlus-Panel.addon64 ({assets['mode_a_panel_size_mb']} MB)")
-        else:
+        elif cur_mode == "MODE_A" and assets.get("mode_a_version") in ("SF PLUS 4.2.0 (内置)", ""):
             details.append("• 模式 A 控制面板: <span style='color: #ef4444;'>❌ 缺失 ShortFusePlus-Panel.addon64</span>")
 
         if assets.get("nr_proxy_path"):
             details.append(f"• SF PLUS 面板代理: nvngx_dlssnr.dll ({assets['nr_proxy_size_mb']} MB · 加载 nvngx_dlssnr_real.dll)")
-        else:
-            details.append("• SF PLUS 面板代理: <span style='color: #f59e0b;'>⚠️ 未检测到（模式 A 将改为直接部署真实运行库）</span>")
+        elif cur_mode == "MODE_A":
+            details.append("• SF PLUS 面板代理: <span style='color: #64748b;'>ℹ️ 标准 ShortFuse 单底座模式（直接部署真实运行库）</span>")
 
         # Mode C addon status (GITC Uplift)
         if assets.get("mode_c_exists"):
             act_tag = " [当前激活]" if cur_mode == "MODE_C" else ""
+            ver_c = assets.get("mode_c_version", "2.1.0")
+            c_name = Path(assets["mode_c_path"]).name
             details.append(
-                f"• 模式 C 底座: gitc-uplift.addon64 ({assets['mode_c_size_mb']} MB · "
-                f"GITC Uplift 1.7.0 [全 API 通用]{act_tag})"
+                f"• 模式 C 底座: {c_name} ({assets['mode_c_size_mb']} MB · "
+                f"GITC Uplift {ver_c} [全 API 通用]{act_tag})"
             )
         else:
             details.append("• 模式 C 底座: <span style='color: #ef4444;'>❌ 缺失 gitc-uplift.addon64</span>")
@@ -1191,18 +1548,20 @@ class DLSS5MainWindow(DMBaseWindow):
         if assets.get("mode_b_path"):
             act_tag = " [当前激活]" if cur_mode == "MODE_B" else ""
             v_name = Path(assets["mode_b_path"]).name
-            v_label = "DLSS5 NR v15.1.0 扩展版"
-            details.append(f"• 模式 B 底座: {v_name} ({assets['mode_b_size_mb']} MB · {v_label} [默认推荐]{act_tag})")
+            ver_b = assets.get("mode_b_version", "v15.3.0")
+            details.append(f"• 模式 B 底座: {v_name} ({assets['mode_b_size_mb']} MB · Lecram {ver_b} [默认推荐]{act_tag})")
         else:
             details.append("• 模式 B 底座: <span style='color: #ef4444;'>❌ 缺失 Lecram 底座</span>")
 
         if assets["nr_50_path"]:
-            details.append(f"• RTX 50 真实模型: nvngx_dlssnr_real.dll ({assets['nr_50_size_mb']} MB)")
+            ver_50 = assets.get("nr_50_version", "310.9.16")
+            details.append(f"• RTX 50 真实模型: nvngx_dlssnr_real.dll ({assets['nr_50_size_mb']} MB · {ver_50})")
         else:
             details.append("• RTX 50 模型: <span style='color: #ef4444;'>❌ 未检测到</span>")
 
         if assets["nr_20_30_40_path"]:
-            details.append(f"• RTX 20/30/40 真实模型: nvngx_dlssnr_real.dll ({assets['nr_20_30_40_size_mb']} MB)")
+            ver_40 = assets.get("nr_20_30_40_version", "310.9.16")
+            details.append(f"• RTX 20/30/40 真实模型: nvngx_dlssnr_real.dll ({assets['nr_20_30_40_size_mb']} MB · {ver_40})")
         else:
             details.append("• RTX 20/30/40 模型: <span style='color: #ef4444;'>❌ 未检测到</span>")
 
@@ -1444,6 +1803,10 @@ class DLSS5MainWindow(DMBaseWindow):
             return
 
         nr_guard, nr_margin = self._nr_vram_values()
+        lecram_fg_opt = None
+        if chosen_mode == "MODE_B" and hasattr(self, "chk_lecram_builtin_fg"):
+            lecram_fg_opt = bool(self.chk_lecram_builtin_fg.isChecked())
+
         ok, msg = DLSS5Injector.inject(
             target_dir=self.selected_game.target_dir,
             source_dir=str(self.active_source_dir),
@@ -1457,17 +1820,29 @@ class DLSS5MainWindow(DMBaseWindow):
                 self.combo_mode_b_variant.currentData() or "v15.1"
                 if hasattr(self, "combo_mode_b_variant") else "v15.1"
             ),
+            lecram_builtin_fg=lecram_fg_opt,
         )
 
         self._update_status_card()
+        self._refresh_patches_status_ui()
         if not ok:
             self.set_status("注入失败")
             ModernDialog.error(self, "注入遇到问题", msg)
             return
 
+        if chosen_mode == "MODE_B" and lecram_fg_opt and not check_lecram_fg_runtime_status().get("ready"):
+            if ModernDialog.confirm(
+                self,
+                "需要补齐 Lecram 内置多帧生成运行库",
+                "检测到您开启了 Lecram 内置多帧生成，但本机尚未安装 Streamline 2.14.16 + DLSS-G 310.9.16 运行库。\n\n"
+                "若不补齐，进游戏后 Lecram 内置多帧生成将无法生效！\n"
+                "是否立即自动下载并部署到系统运行目录？",
+            ):
+                self._prepare_lecram_fg_runtime_action()
+
         mode_tag = {
             "MODE_A": "模式 A: SF PLUS 4.2.0 (renodx-dlss.addon64)",
-            "MODE_B": "模式 B: DLSS5 NR v15.1.0",
+            "MODE_B": "模式 B: DLSS5 NR v15.3.0",
             "MODE_C": "模式 C: GITC Uplift",
         }.get(chosen_mode, chosen_mode)
 
@@ -1557,12 +1932,521 @@ class DLSS5MainWindow(DMBaseWindow):
         self._sync_proxy_selector("auto")
         self._update_status_card()
         self._refresh_plugin_assets()
+        self._refresh_addon_version_combo()
         self.set_status("还原完成" if ok else "还原遇到问题")
 
         if ok:
             ModernDialog.info(self, "卸载与还原完成", msg)
         else:
             ModernDialog.warning(self, "还原遇到问题", msg)
+
+    # -----------------------------------------------------------------
+    # Online Model / Addon Upgrade, Version Switching & Local Import
+    # -----------------------------------------------------------------
+    def _current_dlss5_mode(self) -> str:
+        if hasattr(self, "combo_dlss5_mode"):
+            return self.combo_dlss5_mode.currentData() or "MODE_B"
+        return "MODE_B"
+
+    def _get_mirror_short_name(self, mirror_id: str) -> str:
+        for m in MIRROR_SOURCES:
+            if m["id"] == mirror_id:
+                return re.sub(r"\s*\(.*?\)", "", m["name"]).strip()
+        return mirror_id
+
+    def get_effective_mirror_prefix(self) -> str:
+        cur_id = self.combo_mirror.currentData() if hasattr(self, "combo_mirror") else "auto"
+        target_id = self.best_mirror_id if cur_id == "auto" else cur_id
+        for m in MIRROR_SOURCES:
+            if m["id"] == target_id:
+                return m["prefix"]
+        return ""
+
+    def start_mirror_speed_test(self):
+        if getattr(self, "speed_test_worker", None) and self.speed_test_worker.isRunning():
+            return
+        test_url = "https://github.com/RankFTW/RHI/releases/download/RHI-2.8.7/RHI-Setup.exe"
+        if hasattr(self, "btn_speed_test"):
+            self.btn_speed_test.setEnabled(False)
+        if hasattr(self, "lbl_mirror_status"):
+            self.lbl_mirror_status.setText("⏳ 正在并发测试各镜像节点延迟并自动优选...")
+        self.speed_test_worker = MirrorSpeedTestWorker(MIRROR_SOURCES, test_url)
+        self.speed_test_worker.node_tested.connect(self._on_speed_test_node_tested)
+        self.speed_test_worker.finished.connect(self._on_speed_test_finished)
+        self.speed_test_worker.start()
+
+    def _on_speed_test_node_tested(self, mirror_id: str, latency: int, ok: bool):
+        if not hasattr(self, "combo_mirror"):
+            return
+        idx = self.combo_mirror.findData(mirror_id)
+        if idx >= 0:
+            base_m = next((m for m in MIRROR_SOURCES if m["id"] == mirror_id), None)
+            if base_m:
+                clean_name = re.sub(r"\s*\(.*?\)", "", base_m["name"]).strip()
+                if ok:
+                    tag = "极速" if latency <= 600 else "良好" if latency <= 1500 else "较慢"
+                    self.combo_mirror.setItemText(idx, f"{clean_name} ({latency}ms · {tag})")
+                else:
+                    self.combo_mirror.setItemText(idx, f"{clean_name} (超时/不可用)")
+
+    def _on_speed_test_finished(self, results: dict, best_id: str):
+        self.mirror_speed_results = results
+        self.best_mirror_id = best_id
+        if hasattr(self, "btn_speed_test"):
+            self.btn_speed_test.setEnabled(True)
+        best_lat = results.get(best_id, {}).get("latency", 0)
+        if hasattr(self, "combo_mirror"):
+            idx_auto = self.combo_mirror.findData("auto")
+            if idx_auto >= 0:
+                self.combo_mirror.setItemText(
+                    idx_auto, f"⚡ 智能测速优选 (已选: {self._get_mirror_short_name(best_id)} · {best_lat}ms)"
+                )
+        self._on_mirror_selection_changed()
+
+    def _on_mirror_selection_changed(self):
+        if not hasattr(self, "combo_mirror") or not hasattr(self, "lbl_mirror_status"):
+            return
+        cur_id = self.combo_mirror.currentData()
+        if cur_id == "auto":
+            best_lat = self.mirror_speed_results.get(self.best_mirror_id, {}).get("latency", 0)
+            if best_lat:
+                self.lbl_mirror_status.setText(
+                    f"✅ 已优选最快节点: [{self._get_mirror_short_name(self.best_mirror_id)}] (延迟 {best_lat}ms)"
+                )
+                self.lbl_mirror_status.setStyleSheet("color: #059669;")
+        elif cur_id in self.mirror_speed_results:
+            info = self.mirror_speed_results[cur_id]
+            if info.get("ok"):
+                self.lbl_mirror_status.setText(
+                    f"🟢 手动节点 [{self._get_mirror_short_name(cur_id)}] 正常 (延迟 {info['latency']}ms)"
+                )
+                self.lbl_mirror_status.setStyleSheet("color: #059669;")
+            else:
+                self.lbl_mirror_status.setText("⚠️ 当前手动节点不可用，下载时将自动故障转移至可用镜像")
+                self.lbl_mirror_status.setStyleSheet("color: #d97706;")
+
+    def _populate_channel_combo(self, channel: str, combo: QComboBox):
+        local_data = self.model_updater.get_local_versions(channel)
+        local_items = local_data.get("versions", [])
+        active_tag = local_data.get("active_tag", "builtin")
+        local_tags = {it["tag"] for it in local_items}
+        local_shas = {it.get("sha256", "").lower() for it in local_items if it.get("sha256")}
+        remote_items = self._remote_catalogs.get(channel, [])
+
+        combo.blockSignals(True)
+        combo.clear()
+        for it in local_items:
+            mark = " [当前激活]" if it.get("is_active") else ""
+            combo.addItem(f"[本地] {it['label']}{mark}", {"kind": "local", "tag": it["tag"]})
+
+        for rel in remote_items:
+            tag = rel.get("tag_name", "")
+            sha = (rel.get("sha256") or "").lower()
+            if tag in local_tags or (sha and sha in local_shas):
+                continue
+            sz_mb = rel.get("size", 0) / (1024 * 1024)
+            sz_str = f" ({sz_mb:.1f} MB)" if sz_mb > 0 else ""
+            new_mark = " 🆕" if rel.get("is_newer") else ""
+            warn_mark = f" ⚠️ {rel['warning']}" if rel.get("warning") else ""
+            combo.addItem(f"[云端·可下载] {tag}{sz_str}{new_mark}{warn_mark}", {"kind": "remote", "tag": tag, "release": rel})
+
+        target_idx = 0
+        for idx in range(combo.count()):
+            d = combo.itemData(idx)
+            if isinstance(d, dict) and d.get("tag") == active_tag:
+                target_idx = idx
+                break
+        combo.setCurrentIndex(target_idx)
+        combo.blockSignals(False)
+
+    def _refresh_addon_version_combo(self):
+        if not hasattr(self, "combo_addon_version"):
+            return
+        mode = self._current_dlss5_mode()
+        self._populate_channel_combo(mode, self.combo_addon_version)
+        self._update_channel_status_badge(mode, self.lbl_addon_upd_status)
+
+    def _current_nr_channel(self) -> str:
+        """Resolve active NR runtime channel ('NR_RTX50' vs 'NR_RTX20_30_40') from GPU / radio selection."""
+        if hasattr(self, "rb_50") and self.rb_50.isChecked():
+            return "NR_RTX50"
+        if hasattr(self, "rb_40") and self.rb_40.isChecked():
+            return "NR_RTX20_30_40"
+        return "NR_RTX50" if self.gpu_info.get("arch") == "rtx50" else "NR_RTX20_30_40"
+
+    def _refresh_nr50_version_combo(self):
+        if not hasattr(self, "combo_nr50_version"):
+            return
+        nr_ch = self._current_nr_channel()
+        if hasattr(self, "lbl_nr_upd_title"):
+            if nr_ch == "NR_RTX50":
+                self.lbl_nr_upd_title.setText("🧠 RTX 50 神经重构运行库 (nvngx_dlssnr.dll · 自动匹配当前硬件):")
+            else:
+                self.lbl_nr_upd_title.setText("🧠 RTX 20/30/40 神经重构运行库 (nvngx_dlssnr.dll · 自动匹配当前硬件):")
+        self._populate_channel_combo(nr_ch, self.combo_nr50_version)
+        self._update_channel_status_badge(nr_ch, self.lbl_nr50_upd_status)
+
+    def _update_channel_status_badge(self, channel: str, label: QLabel):
+        remote_items = self._remote_catalogs.get(channel)
+        local_data = self.model_updater.get_local_versions(channel)
+        active_ver = local_data.get("active_version", "")
+        if remote_items is None:
+            label.setText(f"当前: {active_ver or '内置'}")
+            label.setStyleSheet("color: #059669;")
+            return
+        if not remote_items:
+            label.setText(f"当前: {active_ver or '内置'}")
+            label.setStyleSheet("color: #64748b;")
+            return
+        newer_list = [r for r in remote_items if r.get("is_newer") and not r.get("is_cached")]
+        if newer_list:
+            label.setText(f"🆕 发现新版本: {newer_list[0].get('tag_name')}")
+            label.setStyleSheet("color: #d97706;")
+        else:
+            label.setText(f"✅ 已是最新 ({active_ver or '内置'})")
+            label.setStyleSheet("color: #059669;")
+
+    def _check_all_dlss5_updates_silent(self):
+        for ch in ("MODE_B", "MODE_A", "MODE_C", "NR_RTX50", "NR_RTX20_30_40"):
+            self._check_dlss5_channel_online(ch, silent=True)
+
+    def _check_dlss5_channel_online(self, channel: str, silent: bool = False):
+        if channel == self._current_dlss5_mode() and hasattr(self, "lbl_addon_upd_status"):
+            self.lbl_addon_upd_status.setText("检查中…")
+            self.lbl_addon_upd_status.setStyleSheet("color: #0284c7;")
+            self.btn_check_addon_upd.setEnabled(False)
+        elif channel == self._current_nr_channel() and hasattr(self, "lbl_nr50_upd_status"):
+            self.lbl_nr50_upd_status.setText("检查中…")
+            self.lbl_nr50_upd_status.setStyleSheet("color: #0284c7;")
+            self.btn_check_nr50_upd.setEnabled(False)
+
+        mirror_prefix = self.get_effective_mirror_prefix()
+
+        def _worker():
+            ok, rels, err = self.model_updater.fetch_available_releases(
+                channel, mirror_prefix=mirror_prefix, max_results=12
+            )
+            self.updater_signals.catalog_ready.emit(channel, ok, rels, "" if silent else err)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_dlss5_catalog_ready(self, channel: str, ok: bool, releases: list, err: str):
+        if channel == self._current_dlss5_mode() and hasattr(self, "btn_check_addon_upd"):
+            self.btn_check_addon_upd.setEnabled(True)
+        if channel == self._current_nr_channel() and hasattr(self, "btn_check_nr50_upd"):
+            self.btn_check_nr50_upd.setEnabled(True)
+
+        if ok:
+            self._remote_catalogs[channel] = releases
+            if channel == self._current_dlss5_mode():
+                self._refresh_addon_version_combo()
+            elif channel == self._current_nr_channel():
+                self._refresh_nr50_version_combo()
+        else:
+            if channel == self._current_dlss5_mode() and hasattr(self, "lbl_addon_upd_status"):
+                self.lbl_addon_upd_status.setText("⚠️ 检查失败" if err else "离线 (使用本地)")
+                self.lbl_addon_upd_status.setStyleSheet("color: #64748b;")
+                self.lbl_addon_upd_status.setToolTip("检查一下网络，或切换加速节点后重试")
+            elif channel == self._current_nr_channel() and hasattr(self, "lbl_nr50_upd_status"):
+                self.lbl_nr50_upd_status.setText("⚠️ 检查失败" if err else "离线 (使用本地)")
+                self.lbl_nr50_upd_status.setStyleSheet("color: #64748b;")
+                self.lbl_nr50_upd_status.setToolTip("检查一下网络，或切换加速节点后重试")
+
+    def _apply_or_download_active_addon(self):
+        mode = self._current_dlss5_mode()
+        self._apply_or_download_dlss5_channel(mode, self.combo_addon_version, self.btn_apply_addon_upd, self.lbl_addon_upd_status)
+
+    def _apply_or_download_nr50(self):
+        self._apply_or_download_dlss5_channel(self._current_nr_channel(), self.combo_nr50_version, self.btn_apply_nr50_upd, self.lbl_nr50_upd_status)
+
+    def _apply_or_download_dlss5_channel(self, channel: str, combo: QComboBox, btn: QPushButton, lbl: QLabel):
+        data = combo.currentData()
+        if not isinstance(data, dict):
+            self._check_dlss5_channel_online(channel, silent=False)
+            return
+        if data.get("kind") == "local":
+            ok, msg = self.model_updater.set_active_version(channel, data["tag"])
+            self._refresh_plugin_assets()
+            self._refresh_addon_version_combo()
+            self._refresh_nr50_version_combo()
+            if ok:
+                extra = "\n\n注意：若当前游戏已注入旧版插件，请重新点击【一键注入 DLSS 5】以将新版写入游戏目录。" if self.selected_game else ""
+                ModernDialog.info(self, "版本切换成功", msg + extra)
+            else:
+                ModernDialog.warning(self, "版本切换失败", msg)
+            return
+
+        rel = data.get("release") or {}
+        tag = rel.get("tag_name", "")
+        mirror_prefix = self.get_effective_mirror_prefix()
+        btn.setEnabled(False)
+        lbl.setText(f"⬇️ 下载 {tag}...")
+        lbl.setStyleSheet("color: #0284c7;")
+
+        def _dl_worker():
+            def _prog(dl, total):
+                self.updater_signals.download_progress.emit(channel, dl, total)
+            ok, msg = self.model_updater.download_and_activate(
+                channel, rel, mirror_prefix=mirror_prefix, progress_cb=_prog
+            )
+            self.updater_signals.download_done.emit(channel, ok, msg)
+
+        threading.Thread(target=_dl_worker, daemon=True).start()
+
+    def _on_dlss5_download_progress(self, channel: str, dl: int, total: int):
+        pct_text = f"{int(min(100, dl * 100 / total))}%" if total > 0 else f"{dl / (1024 * 1024):.1f} MB"
+        if channel == self._current_dlss5_mode() and hasattr(self, "lbl_addon_upd_status"):
+            self.lbl_addon_upd_status.setText(f"⬇️ 下载中 {pct_text}")
+        elif channel == self._current_nr_channel() and hasattr(self, "lbl_nr50_upd_status"):
+            self.lbl_nr50_upd_status.setText(f"⬇️ 下载中 {pct_text}")
+        self.set_status(f"正在下载 {channel} 模型/底座: {pct_text}")
+
+    def _on_dlss5_download_done(self, channel: str, ok: bool, msg: str):
+        if hasattr(self, "btn_apply_addon_upd"):
+            self.btn_apply_addon_upd.setEnabled(True)
+        if hasattr(self, "btn_apply_nr50_upd"):
+            self.btn_apply_nr50_upd.setEnabled(True)
+        self._refresh_plugin_assets()
+        self._refresh_addon_version_combo()
+        self._refresh_nr50_version_combo()
+        if ok:
+            self.set_status(f"模型/底座更新成功: {msg}")
+            extra = "\n\n提示：请点击底部【一键注入 DLSS 5】将新版本写入当前游戏目录。"
+            ModernDialog.info(self, "在线升级成功", msg + extra)
+        else:
+            self.set_status("模型/底座下载失败")
+            ModernDialog.warning(self, "下载失败", msg + "\n\n请检查网络或切换镜像加速节点后重试。")
+
+    def _import_local_dlss5_action(self):
+        file_path, _ = QFileDialog.getOpenFileName(
+            self,
+            "导入本地 DLSS 5 插件或运行库 (.addon64 / .dll)",
+            "",
+            "DLSS 5 插件/运行库 (*.addon64 *.addon32 *.dll)"
+        )
+        if not file_path:
+            return
+        ok, ch, msg = self.model_updater.import_local_file(file_path, preferred_channel=self._current_nr_channel() if file_path.lower().endswith(".dll") else self._current_dlss5_mode())
+        if ok:
+            if ch in ("MODE_A", "MODE_B", "MODE_C") and ch != self._current_dlss5_mode():
+                self._sync_mode_selector(ch)
+            self._refresh_plugin_assets()
+            self._refresh_addon_version_combo()
+            self._refresh_nr50_version_combo()
+            ModernDialog.info(self, "本地导入成功", msg)
+        else:
+            ModernDialog.warning(self, "导入失败", msg)
+
+    def _reset_dlss5_cache_action(self):
+        if not ModernDialog.confirm(
+            self,
+            "恢复随包内置版本",
+            "确定要清空在线下载/本地导入的模型与底座缓存，恢复为整合包随包内置版本吗？"
+        ):
+            return
+        ok, msg = self.model_updater.clear_downloaded_cache()
+        self._refresh_plugin_assets()
+        self._refresh_addon_version_combo()
+        self._refresh_nr50_version_combo()
+        if ok:
+            ModernDialog.info(self, "重置完成", msg)
+        else:
+            ModernDialog.warning(self, "重置失败", msg)
+
+    # -----------------------------------------------------------------
+    # Lecram Built-in Frame Generation Runtime & Compatibility Patches
+    # -----------------------------------------------------------------
+    def _refresh_lecram_fg_runtime_ui(self):
+        if not hasattr(self, "lbl_lecram_fg_rt_status"):
+            return
+        st = check_lecram_fg_runtime_status()
+        if st.get("ready"):
+            self.lbl_lecram_fg_rt_status.setText("🟢 内置帧生成运行库已就绪 (Streamline + DLSS-G + DLSS)")
+            self.lbl_lecram_fg_rt_status.setStyleSheet("color: #059669;")
+        else:
+            miss = ", ".join(st.get("missing_streamline", [])[:3])
+            if not st.get("has_dlss"):
+                miss = (miss + ", nvngx_dlss.dll").strip(", ")
+            self.lbl_lecram_fg_rt_status.setText(f"⚠️ 缺少内置帧生成依赖 ({miss})，点击右侧一键补齐")
+            self.lbl_lecram_fg_rt_status.setStyleSheet("color: #d97706;")
+
+    def _prepare_lecram_fg_runtime_action(self):
+        if hasattr(self, "btn_prepare_lecram_fg_rt"):
+            self.btn_prepare_lecram_fg_rt.setEnabled(False)
+        if hasattr(self, "lbl_lecram_fg_rt_status"):
+            self.lbl_lecram_fg_rt_status.setText("⬇️ 正在下载并部署 Streamline 2.14.16 + DLSS-G 310.9.16...")
+            self.lbl_lecram_fg_rt_status.setStyleSheet("color: #0284c7;")
+        mirror_prefix = self.get_effective_mirror_prefix()
+
+        def _worker():
+            def _prog(lbl: str, dl: int, total: int):
+                self.updater_signals.lecram_rt_progress.emit(lbl, dl, total)
+            ok, msg = ensure_lecram_fg_runtime(mirror_prefix=mirror_prefix, progress_cb=_prog)
+            self.updater_signals.lecram_rt_done.emit(ok, msg)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_lecram_rt_progress(self, label: str, dl: int, total: int):
+        pct = f"{int(min(100, dl * 100 / total))}%" if total > 0 else f"{dl / (1024 * 1024):.1f} MB"
+        if hasattr(self, "lbl_lecram_fg_rt_status"):
+            self.lbl_lecram_fg_rt_status.setText(f"⬇️ 正在下载 {label}: {pct}")
+        self.set_status(f"正在补齐 Lecram 内置多帧生成运行库 ({label}): {pct}")
+
+    def _on_lecram_rt_done(self, ok: bool, msg: str):
+        if hasattr(self, "btn_prepare_lecram_fg_rt"):
+            self.btn_prepare_lecram_fg_rt.setEnabled(True)
+        self._refresh_lecram_fg_runtime_ui()
+        if ok:
+            self.set_status("Lecram 内置多帧生成运行库已就绪！")
+            ModernDialog.info(self, "Lecram 运行库部署成功", msg + "\n\n进游戏后按 Home 打开 NR 面板即可启用内置多帧生成（按 Shift + Home 打开 ReShade 菜单）。")
+        else:
+            self.set_status("Lecram 运行库下载失败")
+            ModernDialog.warning(self, "运行库补齐失败", msg + "\n\n请检查网络或切换镜像加速节点后重试。")
+
+    def _refresh_patches_status_ui(self):
+        if not hasattr(self, "lbl_refw_status"):
+            return
+        td = self.selected_game.target_dir if self.selected_game else ""
+        exe = self.selected_game.exe_name if self.selected_game else ""
+
+        # 1. REFramework status + game auto-detection
+        if td and os.path.isdir(td):
+            det = detect_re_engine_game(td, exe)
+            st_ref = get_reframework_status(td)
+            if det.get("game_id") and hasattr(self, "combo_refw_game"):
+                idx = self.combo_refw_game.findData(det["game_id"])
+                if idx >= 0:
+                    self.combo_refw_game.setCurrentIndex(idx)
+            if st_ref.get("installed"):
+                self.lbl_refw_status.setText(f"🟢 已安装 ({st_ref.get('game_name') or 'dinput8.dll'})")
+                self.lbl_refw_status.setStyleSheet("color: #059669;")
+                self.btn_refw_uninstall.setEnabled(True)
+            else:
+                self.lbl_refw_status.setText("未安装")
+                self.lbl_refw_status.setStyleSheet("color: #64748b;")
+                self.btn_refw_uninstall.setEnabled(False)
+            if det.get("is_re_engine") and det.get("supported"):
+                self.lbl_refw_hint.setText(f"⚡ 检测到卡普空 RE 引擎游戏！建议先安装 REFramework ({det.get('game_name') or '请确认型号'})，启动正常后再注入 DLSS 5。")
+            else:
+                self.lbl_refw_hint.setText("仅卡普空 RE 引擎游戏必装（若未自动识别游戏，可在下方下拉框手动选择对应游戏）。")
+
+            # 2. GTA5 Red-Text Patch
+            has_gta5 = get_file_patch_status(td, "gta5-reshade-redtext")
+            self.lbl_patch_gta5.setText("🟢 已安装" if has_gta5 else "未安装")
+            self.lbl_patch_gta5.setStyleSheet("color: #059669;" if has_gta5 else "color: #64748b;")
+            self.btn_patch_gta5.setText("卸载还原" if has_gta5 else "一键安装")
+
+            # 3. ACE Proxy Signing Patch
+            st_ace = get_ace_sign_status(td)
+            has_ace = bool(st_ace.get("signed"))
+            self.lbl_patch_ace.setText("🟢 已签名" if has_ace else "未签名")
+            self.lbl_patch_ace.setStyleSheet("color: #059669;" if has_ace else "color: #64748b;")
+            self.btn_patch_ace.setText("还原未签名" if has_ace else "立即签名")
+
+            # 4. FH6 Crash Patch
+            has_fh6 = get_file_patch_status(td, "fh6-reshade-crash")
+            self.lbl_patch_fh6.setText("🟢 已安装" if has_fh6 else "未安装")
+            self.lbl_patch_fh6.setStyleSheet("color: #059669;" if has_fh6 else "color: #64748b;")
+            self.btn_patch_fh6.setText("卸载还原" if has_fh6 else "一键安装")
+        else:
+            self.lbl_refw_status.setText("未选择游戏")
+            self.btn_refw_uninstall.setEnabled(False)
+            for lbl, btn, txt in (
+                (self.lbl_patch_gta5, self.btn_patch_gta5, "一键安装"),
+                (self.lbl_patch_ace, self.btn_patch_ace, "立即签名"),
+                (self.lbl_patch_fh6, self.btn_patch_fh6, "一键安装"),
+            ):
+                lbl.setText("未选择游戏")
+                lbl.setStyleSheet("color: #64748b;")
+                btn.setText(txt)
+
+    def _install_reframework_action(self):
+        if not self.selected_game:
+            ModernDialog.warning(self, "未选择游戏", "请先在顶部选择目标游戏目录！")
+            return
+        game_id = self.combo_refw_game.currentData() if hasattr(self, "combo_refw_game") else ""
+        if not game_id:
+            ModernDialog.warning(self, "请选择卡普空游戏", "请先在 REFramework 下拉框中选择对应的卡普空游戏型号！")
+            return
+        self.btn_refw_install.setEnabled(False)
+        self.lbl_refw_status.setText("⬇️ 准备中...")
+        self.lbl_refw_status.setStyleSheet("color: #0284c7;")
+        mirror_prefix = self.get_effective_mirror_prefix()
+        target_dir = self.selected_game.target_dir
+
+        def _worker():
+            ok, msg = install_reframework(
+                target_dir,
+                game_id,
+                mirror_prefix=mirror_prefix,
+                progress_cb=lambda dl, total: self.updater_signals.refw_progress.emit(dl, total),
+            )
+            self.updater_signals.refw_done.emit(ok, msg)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_refw_progress(self, dl: int, total: int):
+        pct = f"{int(min(100, dl * 100 / total))}%" if total > 0 else f"{dl / (1024 * 1024):.1f} MB"
+        if hasattr(self, "lbl_refw_status"):
+            self.lbl_refw_status.setText(f"⬇️ 下载中 {pct}")
+        self.set_status(f"正在下载 REFramework: {pct}")
+
+    def _on_refw_done(self, ok: bool, msg: str):
+        if hasattr(self, "btn_refw_install"):
+            self.btn_refw_install.setEnabled(True)
+        self._refresh_patches_status_ui()
+        if ok:
+            self.set_status("REFramework 安装成功")
+            ModernDialog.info(self, "REFramework 安装成功", msg)
+        else:
+            self.set_status("REFramework 安装失败")
+            ModernDialog.warning(self, "REFramework 安装失败", msg)
+
+    def _uninstall_reframework_action(self):
+        if not self.selected_game:
+            return
+        ok, msg = uninstall_reframework(self.selected_game.target_dir)
+        self._refresh_patches_status_ui()
+        if ok:
+            ModernDialog.info(self, "REFramework 已卸载", msg)
+        else:
+            ModernDialog.warning(self, "卸载失败", msg)
+
+    def _toggle_gta5_patch_action(self):
+        if not self.selected_game:
+            ModernDialog.warning(self, "未选择游戏", "请先在顶部选择目标游戏！")
+            return
+        td = self.selected_game.target_dir
+        if get_file_patch_status(td, "gta5-reshade-redtext"):
+            ok, msg = uninstall_file_patch(td, "gta5-reshade-redtext")
+        else:
+            ok, msg = install_file_patch(td, "gta5-reshade-redtext")
+        self._refresh_patches_status_ui()
+        ModernDialog.info(self, "GTA5 增强版红字补丁", msg) if ok else ModernDialog.warning(self, "操作失败", msg)
+
+    def _toggle_fh6_patch_action(self):
+        if not self.selected_game:
+            ModernDialog.warning(self, "未选择游戏", "请先在顶部选择目标游戏！")
+            return
+        td = self.selected_game.target_dir
+        if get_file_patch_status(td, "fh6-reshade-crash"):
+            ok, msg = uninstall_file_patch(td, "fh6-reshade-crash")
+        else:
+            ok, msg = install_file_patch(td, "fh6-reshade-crash")
+        self._refresh_patches_status_ui()
+        ModernDialog.info(self, "地平线 6 共存补丁", msg) if ok else ModernDialog.warning(self, "操作失败", msg)
+
+    def _toggle_ace_sign_action(self):
+        if not self.selected_game:
+            ModernDialog.warning(self, "未选择游戏", "请先在顶部选择目标游戏！")
+            return
+        td = self.selected_game.target_dir
+        if get_ace_sign_status(td).get("signed"):
+            ok, msg = restore_signed_proxy_dlls(td, remove_cert=False)
+        else:
+            ok, msg = sign_proxy_dlls_for_ace(td)
+        self._refresh_patches_status_ui()
+        ModernDialog.info(self, "代理 DLL 数字签名补丁", msg) if ok else ModernDialog.warning(self, "签名操作未通过", msg)
 
     # -----------------------------------------------------------------
     # Theme Switching
@@ -1587,6 +2471,8 @@ class DLSS5MainWindow(DMBaseWindow):
             self.card_plugin.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
         if hasattr(self, "card_hook"):
             self.card_hook.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
+        if hasattr(self, "card_patches"):
+            self.card_patches.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
         if hasattr(self, "card_status"):
             self.card_status.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
 
@@ -1611,6 +2497,33 @@ class DLSS5MainWindow(DMBaseWindow):
                 QFrame {{
                     background: {'rgba(255, 255, 255, 0.08)' if is_dark else 'rgba(0, 0, 0, 0.04)'};
                     border: 1px solid {border_color};
+                    border-radius: 8px;
+                }}
+            """)
+
+        if hasattr(self, "online_update_frame"):
+            self.online_update_frame.setStyleSheet(f"""
+                QFrame#DLSS5OnlineUpdateFrame {{
+                    background: {'rgba(255, 255, 255, 0.05)' if is_dark else 'rgba(0, 0, 0, 0.03)'};
+                    border: 1px solid {border_color};
+                    border-radius: 8px;
+                }}
+            """)
+
+        if hasattr(self, "refw_box"):
+            self.refw_box.setStyleSheet(f"""
+                QFrame#DLSS5RefwBox {{
+                    background: {'rgba(255, 255, 255, 0.05)' if is_dark else 'rgba(0, 0, 0, 0.03)'};
+                    border: 1px solid {border_color};
+                    border-radius: 8px;
+                }}
+            """)
+
+        if hasattr(self, "lecram_fg_frame"):
+            self.lecram_fg_frame.setStyleSheet(f"""
+                QFrame#DLSS5LecramFgFrame {{
+                    background: {'rgba(2, 132, 199, 0.12)' if is_dark else 'rgba(2, 132, 199, 0.06)'};
+                    border: 1px solid rgba(2, 132, 199, 0.30);
                     border-radius: 8px;
                 }}
             """)
@@ -1658,7 +2571,7 @@ class DLSS5MainWindow(DMBaseWindow):
             QPushButton:hover {{
                 background-color: {'#3f3f46' if is_dark else '#f1f5f9'};
             }}
-            QRadioButton {{
+            QRadioButton, QCheckBox {{
                 color: {text_color};
                 spacing: 6px;
             }}

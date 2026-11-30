@@ -1,3 +1,30 @@
+# ⚡ DM-Toolbox (DM工具箱) v3.3.12 · 软件增量更新引擎 + 全线模型升级至最新
+
+**从本版起，DM 工具箱本体支持「分片增量更新」（改代码/修 Bug 仅需下载 ~2 MB）；同时将多帧生成与 DLSS 5 所有随包内置模型、底座及工具更新至当前最新版本。**
+
+---
+
+### 🔄 1. 软件本体升级为增量更新 (`common/incremental_updater.py`)
+
+- **无状态分片清单**：构建时自动生成 `update-manifest.json`（含每个文件的 SHA-256 与 `runtime/` 运行时指纹），并将资源拆分为 `DM-BOX-code.zip`、`DM-BOX-ui-media.zip`、`DM-BOX-app-bins.zip`、`DM-BOX-app2-models.zip`、`DM-BOX-app6-addons.zip`、`DM-BOX-app6-runtimes.zip` 随 Release 发布。
+- **自动按需下载**：更新对话窗会自动对比本地 SHA-256，只下载发生变更的分片包（日常代码/界面更新仅 ~2 MB，跳过 ~770 MB 未变动的运行库与大模型）。
+- **原子替换与回滚 + 全量兜底**：每份文件均经 SHA-256 校验后再执行后台原子替换（失败自动回滚并保留 `%APPDATA%\ToolboxMaster\` 配置与缓存）；遇到 `runtime/` 变化、源码环境或 `<= v3.3.11` 旧版时自动使用完整安装包 `DM-BOX.exe`。
+
+### 📦 2. 全线随包模型与在线升级通道更新至最新
+
+- **DLSS 5 注入 (`app6_dlss5`)**：
+  - 模式 B 底座升级为 **DLSS5 NR v15.3.0 (Lecram Chs)** + 新版 64 位宿主 `nr-host64.exe`（`15.3.0.3000` / `ReShade 6.8.0.19`），新增 Lecram 内置多帧生成运行库一键补齐（`Streamline 2.14.16 + DLSS-G 310.9.16 + DLSS 310.9.16`）与和外置多帧生成互斥控制（`NRFrameGen=0`）。
+  - 模式 C 底座升级为 **GITC Uplift 2.1.0**（修复 Streamline 启动崩溃、Before Framegen 抖动与 Vulkan 问题并完善简体中文）。
+  - 模式 A 保持 **SF PLUS 4.2.0**（RTX 50 / RTX 20-30-40 真实重构运行库均严格按显卡架构隔离部署，均为 `310.9.16`）；所有底座与模型支持独立在线检查升级、版本切换与本地 PE 导入。
+  - 新增扩展补丁：Capcom REFramework（24 款 RE 引擎游戏）、GTA5 增强版 ReShade 红字修复、地平线 6 防崩溃补丁、ACE 代理 DLL 本地自签。
+- **多帧生成 (`app2_mfg`)**：
+  - 独立后端 `dashdogy/MFG-Unlocker` 升级至 **v1.7.2**。
+  - ReShade 插件 `mavismmg/MFGAdaUnlock-RenoDx` 升级至 **1.12.1**（支持 `zexprokk/zexpro-addons` 汉化通道在线更新）。
+  - `OptiScaler` 升级至 **nightly-20261129**；`dlssg_sm86` 为 **0.4.2**；`ReShade` 为 **6.8.0**。
+  - 公共 `RHI-Setup.exe` 双端同步升级至 **RHI-2.9.6.2**，并支持在版本同步时自动刷新旧版 `tools/` 文件。
+
+---
+
 # 🧠 DM-Toolbox (DM工具箱) v3.3.11 · DLSS 5 双底座升级（SF PLUS 4.2.0 / DLSS5 NR v15.1.0）+ 默认面部参数 50%
 
 **DLSS 5 注入器的 A / B 两套底座全部替换为新版本；从本版起，一键注入默认写入的面部（角色 / 皮肤）

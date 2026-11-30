@@ -133,7 +133,7 @@ def test_phase3_mode_a_and_mode_b_injection_lifecycle():
         stat_b = check_game_dlss5_status(str(game_dir))
         assert stat_b["is_injected"] is True
         assert stat_b["detected_mode"] == "MODE_B"
-        assert "模式 B · DLSS5 NR v15.1.0 扩展底座" in stat_b["mode_status_display"]
+        assert "模式 B · DLSS5 NR v15.3.0 扩展底座" in stat_b["mode_status_display"]
 
         # Step 3: Test legacy detection
         (game_dir / "dlss5-nr.addon64").unlink()
@@ -166,7 +166,7 @@ def test_phase4_ui_elements_and_default_behavior():
     # 2.1 Banner subtitle check
     sub_title_label = win.findChild(object, "dlss5_sub_title")
     assert sub_title_label is not None
-    assert "DLSS5 NR v15.1.0 扩展底座 (模式 B 默认)" in sub_title_label.text()
+    assert "DLSS5 NR v15.3.0 扩展底座 (模式 B 默认)" in sub_title_label.text()
     assert "GITC Uplift 全 API 底座 (模式 C)" in sub_title_label.text()
     assert "共用二号软件游戏库与 RHI 底座 · 自动兼容多帧生成共存" in sub_title_label.text()
 
@@ -176,19 +176,19 @@ def test_phase4_ui_elements_and_default_behavior():
     assert win.combo_dlss5_mode.count() == 3
     assert win.combo_dlss5_mode.currentIndex() == 1, "Default must be Mode B (index 1)"
     assert win.combo_dlss5_mode.currentData() == "MODE_B"
-    assert "模式 B：DLSS5 NR v15.1.0" in win.lbl_mode_hint.text()
+    assert "模式 B：DLSS5 NR v15.3.0" in win.lbl_mode_hint.text()
 
     # Switch to Mode B in UI
     win.combo_dlss5_mode.setCurrentIndex(1)
     assert win.combo_dlss5_mode.currentData() == "MODE_B"
-    assert "模式 B：DLSS5 NR v15.1.0" in win.lbl_mode_hint.text()
-    assert "DLSS5 NR v15.1.0" in win.lbl_mode_hint.text()
-    assert "DLSS5 NR v15.1.0" in win.combo_dlss5_mode.currentText()
+    assert "模式 B：DLSS5 NR v15.3.0" in win.lbl_mode_hint.text()
+    assert "DLSS5 NR v15.3.0" in win.lbl_mode_hint.text()
+    assert "DLSS5 NR v15.3.0" in win.combo_dlss5_mode.currentText()
 
     # Switch to Mode C (GITC Uplift)
     win.combo_dlss5_mode.setCurrentIndex(2)
     assert win.combo_dlss5_mode.currentData() == "MODE_C"
-    assert "模式 C：GITC Uplift 1.7.0" in win.lbl_mode_hint.text()
+    assert "模式 C：GITC Uplift 2.1.0" in win.lbl_mode_hint.text()
     assert "GITC Uplift" in win.combo_dlss5_mode.currentText()
 
     # Switch back to Mode A
@@ -199,7 +199,7 @@ def test_phase4_ui_elements_and_default_behavior():
     # Sync mode selector test
     win._sync_mode_selector("MODE_B")
     assert win.combo_dlss5_mode.currentIndex() == 1
-    assert "模式 B：DLSS5 NR v15.1.0" in win.lbl_mode_hint.text()
+    assert "模式 B：DLSS5 NR v15.3.0" in win.lbl_mode_hint.text()
 
     win._sync_mode_selector("MODE_A")
     assert win.combo_dlss5_mode.currentIndex() == 0

@@ -155,6 +155,23 @@ class PatchEngine:
             with open(manifest_path, "w", encoding="utf-8") as f:
                 f.write(manifest.to_json())
 
+            # Mutual exclusion with Lecram built-in FG: when app2_mfg is installed beside DLSS 5,
+            # turn off Lecram's built-in NRFrameGen so the two frame generators never collide.
+            if has_dlss5:
+                try:
+                    reshade_ini_p = Path(game.target_dir) / "ReShade.ini"
+                    if reshade_ini_p.exists():
+                        from apps.app6_dlss5.engine.injector import update_ini_file_sections
+                        update_ini_file_sections(
+                            reshade_ini_p,
+                            {
+                                "RenoDX.DLSS5": {"NRFrameGen": "0", "NRAutoFgFallback": "0"},
+                                "DLSSNR": {"NRFrameGen": "0", "NRAutoFgFallback": "0"},
+                            },
+                        )
+                except Exception:
+                    pass
+
             game.is_patched = True
             game.patched_backend = backend_str
 
@@ -357,7 +374,18 @@ class PatchEngine:
         # Deploy Intel XeSS Frame Generation runtimes for dashdogy standalone XeMFG support
         # dashdogy 1.7.0 checks TargetExeDir / "RTXMFG-XeSS" folder first for libxess_fg.dll and libxell.dll,
         # or beside the game's executable in target_dir.
-        xess_src_dir = ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "optiscaler" / "nightly-20261023" / "OptiScaler"
+        cached_opti_dir = self.updater.get_latest_cached_dir(BackendType.OPTISCALER_FSR)
+        xess_src_dir = None
+        if cached_opti_dir:
+            cand_sub = Path(cached_opti_dir) / "OptiScaler"
+            if cand_sub.exists() and (cand_sub / "libxess_fg.dll").exists():
+                xess_src_dir = cand_sub
+            elif (Path(cached_opti_dir) / "libxess_fg.dll").exists():
+                xess_src_dir = Path(cached_opti_dir)
+        if xess_src_dir is None:
+            opti_emb_root = ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "optiscaler"
+            cand_optis = sorted(opti_emb_root.glob("*/OptiScaler"), reverse=True) if opti_emb_root.is_dir() else []
+            xess_src_dir = cand_optis[0] if cand_optis else (opti_emb_root / "nightly-20261129" / "OptiScaler")
         if xess_src_dir.exists():
             xemfg_sub = os.path.join(target_dir, "RTXMFG-XeSS")
             os.makedirs(xemfg_sub, exist_ok=True)

@@ -95,6 +95,8 @@ class WorkerSignals(QObject):
     rhi_finished = Signal(bool, str)
     status_updated = Signal(str)
     progress_updated = Signal(int, str, str)  # val (0-100), text, detail
+    component_catalog_ready = Signal(str, bool, list, str)  # backend_key, ok, releases, err
+    single_component_done = Signal(str, bool, str)  # backend_key, ok, msg
 
 # ----------------- CUSTOM THEMED MODAL DIALOG -----------------
 # ModernDialog is now globally centralized in common.dm_ui_core for 100% unified design system.
@@ -1986,7 +1988,7 @@ class OptiScalerPresetDialog(QDialog):
         layout.addWidget(title)
 
         intro = QLabel(
-            "使用 renodx-mfgunlock.addon64（mavismmg/MFGAdaUnlock-RenoDx 1.10.1）。\n"
+            "使用 renodx-mfgunlock.addon64（mavismmg/MFGAdaUnlock-RenoDx 1.12.1）。\n"
             "· RTX 40 系解锁 3x / 4x / 5x / 6x，RTX 20/30 系实验性；\n"
             "· 与 DLSS 5 共用同一个 ReShade 底座，两个 addon 可同时加载；\n"
             "· 进游戏按 Home → ReShade 的 Add-ons → MFG Unlock 面板；\n"
@@ -3458,6 +3460,11 @@ class ModernMFGGUI(QMainWindow):
         self.signals.rhi_finished.connect(self._on_rhi_finished)
         self.signals.status_updated.connect(self._on_status_updated)
         self.signals.progress_updated.connect(self._on_progress_updated)
+        self.signals.component_catalog_ready.connect(self._on_component_catalog_ready)
+        self.signals.single_component_done.connect(self._on_single_component_done)
+
+        self._component_ui_rows: Dict[str, Dict[str, Any]] = {}
+        self._remote_releases_cache: Dict[str, List[Dict[str, Any]]] = {}
 
         self._active_progress_dlg: Optional[ModernProgressDialog] = None
         self.games: List[GameInfo] = []
@@ -3501,6 +3508,7 @@ class ModernMFGGUI(QMainWindow):
         if os.environ.get("DM_DISABLE_AUTO_SCAN") != "1":
             self.trigger_background_scan()
             self.start_mirror_speed_test()
+            QTimer.singleShot(2500, self.check_all_components_silent)
 
         # 实时监听全局主题切换，实现全软件毫秒级无感同步
         self.theme_sync_timer = QTimer(self)
@@ -4763,6 +4771,113 @@ class ModernMFGGUI(QMainWindow):
         c_layout.addLayout(btn_row)
         layout.addWidget(self.card_cache_info)
 
+        # Per-component Online Upgrade & Multi-Version Switcher Card
+        self.card_component_versions = self._create_card(
+            "🧩", "#e0f2fe", "#0284c7",
+            "各插帧引擎模型在线升级与多版本切换",
+            "支持单独检查更新、切换本地已缓存版本、下载历史/新版 Release（API 限流时自动走网页镜像通道）及本地导入"
+        )
+        cv_layout = self.card_component_versions.layout()
+
+        cv_top_row = QHBoxLayout()
+        cv_top_row.setSpacing(10)
+        self.lbl_comp_check_summary = QLabel("提示：可点击右侧按钮检查全部引擎模型的云端可用版本")
+        self.lbl_comp_check_summary.setStyleSheet("font-size: 12px; color: #64748b;")
+        self.lbl_comp_check_summary.setWordWrap(True)
+        cv_top_row.addWidget(self.lbl_comp_check_summary, 1)
+
+        self.btn_check_all_components = QPushButton("⟳ 检查全部组件云端版本")
+        self.btn_check_all_components.setProperty("class", "secondary-btn")
+        self.btn_check_all_components.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_check_all_components.clicked.connect(lambda: self.check_all_components_online(silent=False))
+        cv_top_row.addWidget(self.btn_check_all_components)
+        cv_layout.addLayout(cv_top_row)
+
+        component_specs = [
+            (BackendType.STANDALONE, "模式 A · dashdogy/MFG-Unlocker", "RTX 20/30/40/50 + AMD/Intel 通用多帧解锁器", True, None),
+            (BackendType.OPTISCALER_FSR, "模式 B · OptiScaler 跨架构转译", "XeSS 2.0 (XeFG) / AMD FSR 3.1 转译桥接", False, "optiscaler"),
+            (BackendType.DLSSG_SM86, "模式 C · dlssg_for_sm86 原生插帧", "RTX 20/30 系原生 DLSS-G 加速内核", False, None),
+            (BackendType.RESHADE_ADDON, "模式 D · RenoDX MFGUnlock 插件", "ReShade Addon (支持官方原版 / zeXPro 汉化通道)", True, "mfg_addon"),
+            (BackendType.RHI, "RHI · ReShade HDR Installer", "RankFTW/RHI 模组底座安装工具", False, None),
+        ]
+
+        for b_enum, b_title, b_sub, allow_import, channel_kind in component_specs:
+            b_key = b_enum.value
+            row_box = QFrame()
+            row_box.setStyleSheet("QFrame { border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 8px; padding: 8px; }")
+            rb_v = QVBoxLayout(row_box)
+            rb_v.setContentsMargins(10, 8, 10, 8)
+            rb_v.setSpacing(6)
+
+            head_h = QHBoxLayout()
+            head_h.setSpacing(8)
+            lbl_n = QLabel(f"<b>{b_title}</b> <span style='color:#64748b; font-size:11px;'>— {b_sub}</span>")
+            lbl_n.setTextFormat(Qt.TextFormat.RichText)
+            lbl_n.setWordWrap(True)
+            head_h.addWidget(lbl_n, 1)
+
+            lbl_badge = QLabel("本地就绪")
+            lbl_badge.setStyleSheet("font-size: 11px; font-weight: 700; color: #059669;")
+            head_h.addWidget(lbl_badge)
+            rb_v.addLayout(head_h)
+
+            ctrl_h = QHBoxLayout()
+            ctrl_h.setSpacing(8)
+
+            combo_ch = None
+            if channel_kind == "optiscaler":
+                combo_ch = QComboBox()
+                combo_ch.addItem("Nightly 预览", "nightly")
+                combo_ch.addItem("Stable 稳定", "stable")
+                combo_ch.setMinimumWidth(115)
+                ctrl_h.addWidget(combo_ch)
+            elif channel_kind == "mfg_addon":
+                combo_ch = QComboBox()
+                combo_ch.addItem("zeXPro 汉化版", "zexpro_chs")
+                combo_ch.addItem("官方原版", "official")
+                combo_ch.setMinimumWidth(125)
+                ctrl_h.addWidget(combo_ch)
+
+            combo_ver = QComboBox()
+            combo_ver.setMinimumHeight(30)
+            combo_ver.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            ctrl_h.addWidget(combo_ver, 1)
+
+            btn_chk = QPushButton("⟳ 检查")
+            btn_chk.setProperty("class", "secondary-btn")
+            btn_chk.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_chk.clicked.connect(lambda _=False, bk=b_key: self._check_single_component(bk, silent=False))
+            ctrl_h.addWidget(btn_chk)
+
+            btn_apply = QPushButton("☁️ 应用/下载")
+            btn_apply.setProperty("class", "primary-btn")
+            btn_apply.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_apply.clicked.connect(lambda _=False, bk=b_key: self._apply_or_download_component_version(bk))
+            ctrl_h.addWidget(btn_apply)
+
+            if allow_import:
+                btn_imp = QPushButton("＋ 导入")
+                btn_imp.setProperty("class", "secondary-btn")
+                btn_imp.setToolTip("从本地导入 .dll / .addon64 文件到组件库并激活")
+                btn_imp.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn_imp.clicked.connect(lambda _=False, bk=b_key: self._import_local_component_action(bk))
+                ctrl_h.addWidget(btn_imp)
+
+            rb_v.addLayout(ctrl_h)
+            cv_layout.addWidget(row_box)
+
+            self._component_ui_rows[b_key] = {
+                "backend": b_enum,
+                "title": b_title,
+                "badge": lbl_badge,
+                "combo_ver": combo_ver,
+                "combo_ch": combo_ch,
+                "btn_chk": btn_chk,
+                "btn_apply": btn_apply,
+            }
+
+        layout.addWidget(self.card_component_versions)
+
         layout.addStretch()
         return self._wrap_scroll(page)
 
@@ -5378,7 +5493,7 @@ class ModernMFGGUI(QMainWindow):
         dash_tag = reg.get(BackendType.STANDALONE.value, {}).get("latest_tag", "未下载")
         mavis_tag = reg.get(BackendType.RESHADE_ADDON.value, {}).get("latest_tag", "未下载")
         opti_tag = reg.get(BackendType.OPTISCALER_FSR.value, {}).get("latest_tag", "未下载")
-        sm86_tag = reg.get(BackendType.DLSSG_SM86.value, {}).get("latest_tag", "v0.4.0")
+        sm86_tag = reg.get(BackendType.DLSSG_SM86.value, {}).get("latest_tag", "0.4.2")
         rhi_tag = reg.get(BackendType.RHI.value, {}).get("latest_tag")
         rhi_found, rhi_path = self.rhi.is_installed_or_cached()
         if not rhi_tag:
@@ -5386,7 +5501,7 @@ class ModernMFGGUI(QMainWindow):
         rhi_str = f"已就绪 ({os.path.basename(rhi_path)})" if rhi_found else "未下载"
         size_mb = self.updater.get_cache_size_bytes() / (1024 * 1024)
 
-        self.lbl_cache_summary.setText(f"本地缓存: Standalone [{dash_tag}] | ReShade [{mavis_tag}] | OptiScaler [{opti_tag}] | RHI [{rhi_tag}] (占用: {size_mb:.2f} MB)")
+        self.lbl_cache_summary.setText(f"本地缓存: Standalone [{dash_tag}] | ReShade [{mavis_tag}] | OptiScaler [{opti_tag}] | dlssg_sm86 [{sm86_tag}] | RHI [{rhi_tag}] (占用: {size_mb:.2f} MB)")
         self.lbl_side_ver.setText(f"当前版本: {dash_tag}")
 
         cache_dir_display = str(self.updater.cache_dir)
@@ -5395,9 +5510,11 @@ class ModernMFGGUI(QMainWindow):
             f"💾 缓存占用空间: {size_mb:.2f} MB （安全存放于系统 AppData，不在软件根目录）\n\n"
             f"• 模式 A · dashdogy/MFG-Unlocker (Standalone): {dash_tag}\n"
             f"• 模式 B · optiscaler/OptiScaler (XeSS 2.0 / FSR 3.1): {opti_tag}\n"
-            f"• ReShade 底座运行库: {mavis_tag}\n"
+            f"• 模式 C · dlssg_for_sm86 原生插帧 (RTX 20/30 首选): {sm86_tag}\n"
+            f"• 模式 D · RenoDX MFGUnlock 插件: {mavis_tag}\n"
             f"• RankFTW/RHI 模组工具: {rhi_tag} ({rhi_str})"
         )
+        self._refresh_component_version_rows()
 
     def on_open_cache_dir_click(self):
         cache_dir = str(self.updater.cache_dir)
@@ -6114,23 +6231,35 @@ class ModernMFGGUI(QMainWindow):
 
         def update_thread():
             results = []
+            mfg_row = self._component_ui_rows.get(BackendType.RESHADE_ADDON.value, {})
+            mfg_ch_combo = mfg_row.get("combo_ch")
+            mfg_channel = mfg_ch_combo.currentData() if mfg_ch_combo else "zexpro_chs"
             backends = [
-                (BackendType.STANDALONE, "模式 A (dashdogy 原生通用解锁)", 0, 25),
-                (BackendType.OPTISCALER_FSR, "模式 B (OptiScaler 跨架构转译)", 25, 50),
-                (BackendType.DLSSG_SM86, "模式 C (dlssg_for_sm86 原生插帧)", 50, 75),
-                (BackendType.RHI, "ReShade HDR (RHI 模组生态)", 75, 100)
+                (BackendType.STANDALONE, "模式 A (dashdogy 原生通用解锁)", 0, 20),
+                (BackendType.OPTISCALER_FSR, "模式 B (OptiScaler 跨架构转译)", 20, 40),
+                (BackendType.DLSSG_SM86, "模式 C (dlssg_for_sm86 原生插帧)", 40, 60),
+                (BackendType.RESHADE_ADDON, "模式 D (RenoDX MFGUnlock 插件)", 60, 80),
+                (BackendType.RHI, "ReShade HDR (RHI 模组生态)", 80, 100)
             ]
             opti_channel = self.combo_opti_channel.currentData() if hasattr(self, "combo_opti_channel") else "nightly"
+            reg = self.updater.load_registry()
             for b, name, base_pct, end_pct in backends:
                 self.signals.progress_updated.emit(
                     base_pct,
                     f"正在检查 {name} 最新版本...",
                     "查询云端 Release 资产"
                 )
-                channel_arg = opti_channel if b == BackendType.OPTISCALER_FSR else None
+                channel_arg = opti_channel if b == BackendType.OPTISCALER_FSR else (mfg_channel if b == BackendType.RESHADE_ADDON else None)
                 ok, rel, err = self.updater.fetch_latest_release_info(b, mirror_prefix, channel=channel_arg)
                 if ok:
                     tag = rel.get("tag_name", "最新版")
+                    cur_tag = reg.get(b.value, {}).get("latest_tag")
+                    cached_versions = reg.get(b.value, {}).get("cached_versions", {})
+                    if cur_tag == tag and tag in cached_versions:
+                        results.append(f"{b.value}: {tag} -> 已是最新 (本地已缓存)")
+                        self.signals.progress_updated.emit(end_pct, f"{name} 已是最新 ({tag})", "跳过重复下载")
+                        continue
+
                     def item_dl_progress(downloaded, total, b_pct=base_pct, e_pct=end_pct, b_name=name):
                         if total > 0:
                             frac = min(1.0, downloaded / total)
@@ -6167,6 +6296,194 @@ class ModernMFGGUI(QMainWindow):
             )
             self._active_progress_dlg = None
         ModernDialog.info(self, "云端组件同步结果", "\n".join(results), self.is_dark_mode)
+
+    def _component_channel_arg(self, backend_key: str) -> Optional[str]:
+        row = self._component_ui_rows.get(backend_key)
+        if not row:
+            return None
+        combo_ch = row.get("combo_ch")
+        if combo_ch is not None:
+            return combo_ch.currentData()
+        if backend_key == BackendType.OPTISCALER_FSR.value and hasattr(self, "combo_opti_channel"):
+            return self.combo_opti_channel.currentData()
+        return None
+
+    def _refresh_component_version_rows(self):
+        """Populate local + cached remote versions in each component row's combo box."""
+        for b_key, row in self._component_ui_rows.items():
+            combo_ver: QComboBox = row["combo_ver"]
+            b_enum: BackendType = row["backend"]
+            local_data = self.updater.get_cached_versions(b_enum)
+            active_tag = local_data.get("active_tag")
+            local_items = local_data.get("versions", [])
+            local_tags = {it["tag"] for it in local_items}
+            remote_items = self._remote_releases_cache.get(b_key, [])
+
+            prev_data = combo_ver.currentData()
+            combo_ver.blockSignals(True)
+            combo_ver.clear()
+
+            for it in local_items:
+                tag = it["tag"]
+                mark = " [当前激活]" if it.get("is_active") else ""
+                combo_ver.addItem(f"[本地] {tag}{mark}", {"kind": "local", "tag": tag})
+
+            for rel in remote_items:
+                tag = rel.get("tag_name", "")
+                if not tag or tag in local_tags:
+                    continue
+                sz_mb = rel.get("primary_asset_size", 0) / (1024 * 1024)
+                sz_str = f" ({sz_mb:.1f} MB)" if sz_mb > 0 else ""
+                combo_ver.addItem(f"[云端·可下载] {tag}{sz_str}", {"kind": "remote", "tag": tag, "release": rel})
+
+            if combo_ver.count() == 0:
+                combo_ver.addItem("暂无本地缓存（点击检查/下载）", None)
+
+            # Restore selection or select active_tag
+            target_idx = 0
+            if prev_data and isinstance(prev_data, dict):
+                for idx in range(combo_ver.count()):
+                    d = combo_ver.itemData(idx)
+                    if isinstance(d, dict) and d.get("tag") == prev_data.get("tag"):
+                        target_idx = idx
+                        break
+            elif active_tag:
+                for idx in range(combo_ver.count()):
+                    d = combo_ver.itemData(idx)
+                    if isinstance(d, dict) and d.get("tag") == active_tag:
+                        target_idx = idx
+                        break
+            combo_ver.setCurrentIndex(target_idx)
+            combo_ver.blockSignals(False)
+
+    def check_all_components_silent(self):
+        self.check_all_components_online(silent=True)
+
+    def check_all_components_online(self, silent: bool = False):
+        if hasattr(self, "lbl_comp_check_summary"):
+            self.lbl_comp_check_summary.setText("⏳ 正在查询云端发布源（支持 API + 网页镜像自动回退）...")
+        for b_key in self._component_ui_rows:
+            self._check_single_component(b_key, silent=silent)
+
+    def _check_single_component(self, backend_key: str, silent: bool = False):
+        row = self._component_ui_rows.get(backend_key)
+        if not row:
+            return
+        row["badge"].setText("检查中…")
+        row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #0284c7;")
+        row["btn_chk"].setEnabled(False)
+        mirror_prefix = self.get_effective_mirror_prefix()
+        channel = self._component_channel_arg(backend_key)
+        b_enum = row["backend"]
+
+        def _worker():
+            ok, rels, err = self.updater.fetch_available_releases(
+                b_enum, mirror_prefix=mirror_prefix, channel=channel, max_results=12
+            )
+            self.signals.component_catalog_ready.emit(backend_key, ok, rels, err if not silent else (err or ""))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_component_catalog_ready(self, backend_key: str, ok: bool, releases: list, err: str):
+        row = self._component_ui_rows.get(backend_key)
+        if not row:
+            return
+        row["btn_chk"].setEnabled(True)
+        if ok and releases:
+            self._remote_releases_cache[backend_key] = releases
+            newest = releases[0]
+            if newest.get("is_newer"):
+                row["badge"].setText(f"🆕 发现新版本: {newest.get('tag_name')}")
+                row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #d97706;")
+            else:
+                row["badge"].setText("✅ 已是最新")
+                row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #059669;")
+        else:
+            row["badge"].setText("⚠️ 检查失败")
+            row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
+            row["badge"].setToolTip("请检查网络连接或切换加速节点后重试")
+        self._refresh_component_version_rows()
+        if hasattr(self, "lbl_comp_check_summary"):
+            has_update = any(
+                (self._remote_releases_cache.get(k) or [{}])[0].get("is_newer")
+                for k in self._component_ui_rows
+                if self._remote_releases_cache.get(k)
+            )
+            self.lbl_comp_check_summary.setText(
+                "🆕 检测到有可更新组件！在对应组件下拉中选择版本后点击【应用/下载】即可升级。"
+                if has_update else
+                "✅ 各组件云端检查完成：下拉菜单可切换本地历史版本或下载云端指定版本。"
+            )
+
+    def _apply_or_download_component_version(self, backend_key: str):
+        row = self._component_ui_rows.get(backend_key)
+        if not row:
+            return
+        b_enum: BackendType = row["backend"]
+        data = row["combo_ver"].currentData()
+        if not isinstance(data, dict):
+            self._check_single_component(backend_key, silent=False)
+            return
+
+        if data.get("kind") == "local":
+            ok, msg = self.updater.set_active_version(b_enum, data["tag"])
+            self._load_cache_status()
+            if ok:
+                ModernDialog.success(self, "版本切换成功", msg, self.is_dark_mode)
+            else:
+                ModernDialog.warning(self, "版本切换失败", msg, self.is_dark_mode)
+            return
+
+        rel = data.get("release") or {}
+        tag = rel.get("tag_name", "")
+        mirror_prefix = self.get_effective_mirror_prefix()
+        row["btn_apply"].setEnabled(False)
+        row["badge"].setText(f"⬇️ 下载 {tag}...")
+        row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #0284c7;")
+
+        def _dl_worker():
+            def _prog(dl, total):
+                if total > 0:
+                    pct = int(min(100, dl * 100 / total))
+                    self.signals.status_updated.emit(f"● 正在下载 {backend_key} ({tag}): {pct}%")
+            ok, msg = self.updater.download_and_cache(b_enum, rel, mirror_prefix=mirror_prefix, progress_cb=_prog)
+            self.signals.single_component_done.emit(backend_key, ok, msg)
+
+        threading.Thread(target=_dl_worker, daemon=True).start()
+
+    def _on_single_component_done(self, backend_key: str, ok: bool, msg: str):
+        row = self._component_ui_rows.get(backend_key)
+        if row:
+            row["btn_apply"].setEnabled(True)
+            if ok:
+                row["badge"].setText("✅ 已下载并激活")
+                row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #059669;")
+            else:
+                row["badge"].setText("❌ 下载失败")
+                row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #dc2626;")
+        self._load_cache_status()
+        self._refresh_rhi_display()
+        if ok:
+            self.lbl_status.setText(f"● {backend_key} 更新并激活成功。")
+            ModernDialog.success(self, "组件下载并激活成功", msg, self.is_dark_mode)
+        else:
+            ModernDialog.error(self, "组件下载失败", msg, self.is_dark_mode)
+
+    def _import_local_component_action(self, backend_key: str):
+        row = self._component_ui_rows.get(backend_key)
+        if not row:
+            return
+        b_enum: BackendType = row["backend"]
+        filter_str = "DLL/Addon 文件 (*.dll *.addon64)"
+        file_path, _ = QFileDialog.getOpenFileName(self, f"选择本地组件文件 ({row['title']})", "", filter_str)
+        if not file_path:
+            return
+        ok, msg = self.updater.import_local_component(b_enum, file_path)
+        self._load_cache_status()
+        if ok:
+            ModernDialog.success(self, "本地组件导入成功", msg, self.is_dark_mode)
+        else:
+            ModernDialog.warning(self, "本地组件导入失败", msg, self.is_dark_mode)
 
     def on_patch_click(self):
         if not self.selected_game:

@@ -144,6 +144,8 @@ def test_3_mode_c_embedded_assets_integrity():
                 break
         if not f.exists() and rel_path == "amd_fidelityfx_dx12.dll":
             f = opti_path / "OptiScaler" / "amd_fidelityfx_loader_dx12.dll"
+        if not f.exists() and rel_path == "amd_fidelityfx_vk.dll":
+            f = opti_path / "OptiScaler" / "amd_fidelityfx_upscaler_vk.dll"
         assert f.exists(), f"Missing required Mode C component: {rel_path}"
         sz = f.stat().st_size
         assert sz >= min_bytes, f"Component {rel_path} is undersized: {sz} bytes (expected >= {min_bytes})"

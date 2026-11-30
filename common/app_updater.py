@@ -31,7 +31,16 @@ from common.version import (
 )
 from common.config_manager import CONFIG_ROOT, CACHE_ROOT, get_global_theme
 from common.ui_theme import ModernDialog
+from common.incremental_updater import (
+    MANIFEST_FILENAME,
+    compute_file_sha256,
+    extract_and_verify_packs,
+    generate_swap_script,
+    launch_swap_script,
+    plan_incremental_update,
+)
 
+APP_ROOT = Path(__file__).resolve().parent.parent
 UPDATER_CONFIG_FILE = CONFIG_ROOT / "updater.json"
 
 MIRROR_SOURCES = [
@@ -418,6 +427,203 @@ class DownloadInstallerWorker(QThread):
         self.finished.emit(False, "", f"所有镜像源及直连均连接失败: {last_err}")
 
 
+class PlanIncrementalUpdateWorker(QThread):
+    """Fetches remote `update-manifest.json` and computes incremental diff plan."""
+    finished = Signal(str, dict, dict)  # tag, plan_dict, remote_manifest
+
+    def __init__(
+        self,
+        tag: str,
+        manifest_urls: List[str],
+        app_dir: Path,
+        release_assets: List[Dict[str, Any]],
+        full_exe_size: int = 0,
+    ):
+        super().__init__()
+        self.tag = tag
+        self.manifest_urls = list(manifest_urls)
+        self.app_dir = Path(app_dir)
+        self.release_assets = list(release_assets)
+        self.full_exe_size = int(full_exe_size or 0)
+        self._cancelled = False
+
+    def cancel(self):
+        self._cancelled = True
+
+    def run(self):
+        headers = {"User-Agent": "DM-Toolbox-Updater"}
+        remote_manifest: Optional[Dict[str, Any]] = None
+        last_err = ""
+        for url in self.manifest_urls:
+            if self._cancelled:
+                return
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                with urllib.request.urlopen(req, timeout=8) as resp:
+                    if resp.status == 200:
+                        data = json.loads(resp.read().decode("utf-8"))
+                        if isinstance(data, dict) and data.get("files") is not None:
+                            remote_manifest = data
+                            break
+            except Exception as e:
+                last_err = str(e)
+
+        if self._cancelled:
+            return
+        if not remote_manifest:
+            self.finished.emit(
+                self.tag,
+                {"mode": "full", "reason": f"未能拉取增量清单 ({last_err or '超时'})，将使用完整安装包"},
+                {},
+            )
+            return
+
+        plan = plan_incremental_update(
+            app_dir=self.app_dir,
+            remote_manifest=remote_manifest,
+            release_assets=self.release_assets,
+            full_installer_size=self.full_exe_size,
+        )
+        if not self._cancelled:
+            self.finished.emit(self.tag, plan, remote_manifest)
+
+
+class DownloadIncrementalWorker(QThread):
+    """Downloads required incremental pack ZIPs with mirror failover, SHA-256 checks, and staging."""
+    progress = Signal(int, int, float)
+    status_msg = Signal(str)
+    finished = Signal(bool, str, str)  # success, work_dir, error_msg
+
+    def __init__(
+        self,
+        packs_with_candidates: List[Dict[str, Any]],
+        changed_files: List[Dict[str, Any]],
+        remote_manifest: Dict[str, Any],
+        work_dir: Path,
+    ):
+        super().__init__()
+        self.packs = packs_with_candidates
+        self.changed_files = changed_files
+        self.remote_manifest = remote_manifest
+        self.work_dir = Path(work_dir)
+        self._is_cancelled = False
+        self._active_resp = None
+
+    def cancel(self):
+        self._is_cancelled = True
+        if self._active_resp:
+            try:
+                self._active_resp.close()
+            except Exception:
+                pass
+
+    def run(self):
+        packs_dir = self.work_dir / "packs"
+        stage_dir = self.work_dir / "stage"
+        packs_dir.mkdir(parents=True, exist_ok=True)
+        total_all = sum(int(p.get("size") or 0) for p in self.packs)
+        completed_bytes = 0
+        downloaded_paths: Dict[str, Path] = {}
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+
+        for p_idx, pack in enumerate(self.packs):
+            if self._is_cancelled:
+                self.finished.emit(False, "", "用户已取消下载")
+                return
+
+            pack_key = pack["key"]
+            pack_name = pack["name"]
+            expected_sha = (pack.get("sha256") or "").lower()
+            expected_sz = int(pack.get("size") or 0)
+            dest_zip = packs_dir / pack_name
+            temp_zip = dest_zip.with_suffix(".tmp")
+
+            # Reuse already-verified cached pack ZIP if present
+            if dest_zip.is_file() and (not expected_sz or dest_zip.stat().st_size == expected_sz):
+                if not expected_sha or compute_file_sha256(dest_zip) == expected_sha:
+                    downloaded_paths[pack_key] = dest_zip
+                    completed_bytes += expected_sz or dest_zip.stat().st_size
+                    self.progress.emit(completed_bytes, max(total_all, completed_bytes), 0.0)
+                    continue
+
+            candidates = pack.get("candidate_urls") or []
+            self.status_msg.emit(f"⬇️ 正在下载增量包 ({p_idx + 1}/{len(self.packs)}): {pack.get('label', pack_name)}")
+            ok_pack = False
+            last_err = ""
+
+            for u_idx, target_url in enumerate(candidates):
+                if self._is_cancelled:
+                    self.finished.emit(False, "", "用户已取消下载")
+                    return
+                if u_idx > 0:
+                    self.status_msg.emit(f"⚠️ {pack_name} 正在切换备用镜像节点 ({u_idx + 1}/{len(candidates)})...")
+                try:
+                    req = urllib.request.Request(target_url, headers=headers)
+                    with urllib.request.urlopen(req, timeout=15) as resp:
+                        self._active_resp = resp
+                        with open(temp_zip, "wb") as f_out:
+                            pack_dl = 0
+                            last_t = time.time()
+                            last_dl = 0
+                            while True:
+                                if self._is_cancelled:
+                                    f_out.close()
+                                    temp_zip.unlink(missing_ok=True)
+                                    self.finished.emit(False, "", "用户已取消下载")
+                                    return
+                                chunk = resp.read(65536)
+                                if not chunk:
+                                    break
+                                f_out.write(chunk)
+                                pack_dl += len(chunk)
+                                now = time.time()
+                                if now - last_t >= 0.2:
+                                    spd = (pack_dl - last_dl) / (now - last_t)
+                                    self.progress.emit(completed_bytes + pack_dl, max(total_all, completed_bytes + pack_dl), spd)
+                                    last_t = now
+                                    last_dl = pack_dl
+
+                    if expected_sz and temp_zip.stat().st_size != expected_sz:
+                        last_err = f"{pack_name} 大小不匹配"
+                        temp_zip.unlink(missing_ok=True)
+                        continue
+                    if expected_sha and compute_file_sha256(temp_zip) != expected_sha:
+                        last_err = f"{pack_name} SHA-256 校验失败"
+                        temp_zip.unlink(missing_ok=True)
+                        continue
+
+                    if dest_zip.exists():
+                        dest_zip.unlink(missing_ok=True)
+                    temp_zip.rename(dest_zip)
+                    downloaded_paths[pack_key] = dest_zip
+                    completed_bytes += expected_sz or dest_zip.stat().st_size
+                    ok_pack = True
+                    break
+                except Exception as e:
+                    last_err = str(e)
+                    temp_zip.unlink(missing_ok=True)
+                    if self._is_cancelled:
+                        self.finished.emit(False, "", "用户已取消下载")
+                        return
+
+            if not ok_pack:
+                self.finished.emit(False, "", f"增量包 {pack_name} 下载校验失败: {last_err}")
+                return
+
+        self.status_msg.emit("📦 正在解包并逐文件校验 SHA-256...")
+        ok_stage, stage_err = extract_and_verify_packs(
+            downloaded_packs=downloaded_paths,
+            changed_files=self.changed_files,
+            remote_manifest=self.remote_manifest,
+            stage_dir=stage_dir,
+        )
+        if not ok_stage:
+            self.finished.emit(False, "", stage_err)
+            return
+
+        self.finished.emit(True, str(self.work_dir), "")
+
+
 class AppUpdateDialog(QDialog):
     """
     Modern Fluent Dialog for DM-Toolbox Application Updates.
@@ -439,8 +645,13 @@ class AppUpdateDialog(QDialog):
         self.releases_data: List[Dict[str, Any]] = preloaded_releases or []
         self.selected_release: Optional[Dict[str, Any]] = None
         self.selected_asset: Optional[Dict[str, Any]] = None
+        self.selected_manifest_asset: Optional[Dict[str, Any]] = None
+        self.incremental_plan: Optional[Dict[str, Any]] = None
+        self.remote_manifest: Dict[str, Any] = {}
 
         self.download_worker: Optional[DownloadInstallerWorker] = None
+        self.inc_download_worker: Optional[DownloadIncrementalWorker] = None
+        self.plan_worker: Optional[PlanIncrementalUpdateWorker] = None
         self.downloaded_installer_path: Optional[str] = None
 
         self.speed_test_worker: Optional[MirrorSpeedTestWorker] = None
@@ -964,15 +1175,25 @@ class AppUpdateDialog(QDialog):
             pub_at = pub_at.replace("T", " ").replace("Z", "")
         self.lbl_rel_date.setText(f"发布时间: <b>{pub_at}</b>")
 
-        # Find DM-BOX.exe asset
+        # Find DM-BOX.exe and update-manifest.json assets
         assets = release.get("assets", [])
         installer_asset = None
+        manifest_asset = None
         for a in assets:
-            if a.get("name", "").lower().endswith(".exe"):
+            a_name = a.get("name", "").lower()
+            if installer_asset is None and a_name.endswith(".exe"):
                 installer_asset = a
-                break
+            elif a_name == MANIFEST_FILENAME:
+                manifest_asset = a
 
         self.selected_asset = installer_asset
+        self.selected_manifest_asset = manifest_asset
+        self.incremental_plan = None
+        self.remote_manifest = {}
+
+        if self.plan_worker and self.plan_worker.isRunning():
+            self.plan_worker.cancel()
+
         if installer_asset:
             size_mb = installer_asset.get("size", 0) / (1024 * 1024)
             self.lbl_rel_size.setText(f"安装包: <b>{installer_asset.get('name')}</b> ({size_mb:.2f} MB)")
@@ -988,12 +1209,59 @@ class AppUpdateDialog(QDialog):
             self.btn_download.setEnabled(False)
             self.btn_download.setText("暂无可用安装程序")
 
+        # If release includes incremental manifest, asynchronously compute file diff plan
+        if manifest_asset and manifest_asset.get("browser_download_url"):
+            exe_mb = (installer_asset.get("size", 0) / (1024 * 1024)) if installer_asset else 0.0
+            if installer_asset:
+                self.lbl_rel_size.setText(f"🔍 正在计算增量差异... (完整包 {exe_mb:.2f} MB)")
+            manifest_urls = self._get_download_candidate_urls(manifest_asset["browser_download_url"])
+            self.plan_worker = PlanIncrementalUpdateWorker(
+                tag=tag,
+                manifest_urls=manifest_urls,
+                app_dir=APP_ROOT,
+                release_assets=assets,
+                full_exe_size=int(installer_asset.get("size") or 0) if installer_asset else 0,
+            )
+            self.plan_worker.finished.connect(self._on_incremental_plan_ready)
+            self.plan_worker.start()
+
         # Render release notes
         body = release.get("body", "")
         html = markdown_to_html(body, is_dark=self.is_dark)
         self.text_notes.setHtml(html)
 
+    def _on_incremental_plan_ready(self, tag: str, plan: dict, remote_manifest: dict):
+        if not self.selected_release or self.selected_release.get("tag_name") != tag:
+            return
+        self.incremental_plan = plan
+        self.remote_manifest = remote_manifest or {}
+        exe_mb = (self.selected_asset.get("size", 0) / (1024 * 1024)) if self.selected_asset else 0.0
+        mode = plan.get("mode", "full")
+
+        if mode == "incremental":
+            inc_mb = max(0.01, plan.get("download_bytes", 0) / (1024 * 1024))
+            changed_n = len(plan.get("changed_files") or [])
+            self.lbl_rel_size.setText(
+                f"⚡ 增量更新: <b>约 {inc_mb:.2f} MB</b> ({changed_n} 个差异文件 · 完整包 {exe_mb:.2f} MB)"
+            )
+            self.btn_download.setEnabled(True)
+            self.btn_download.setText(f"⚡ 增量更新到 {tag} (~{inc_mb:.2f} MB)")
+        elif mode == "up_to_date":
+            self.lbl_rel_size.setText(
+                f"🟢 文件一致: <b>本地已与 {tag} 完全同步</b> (完整包 {exe_mb:.2f} MB)"
+            )
+        else:
+            reason = plan.get("reason", "")
+            if self.selected_asset:
+                self.lbl_rel_size.setText(
+                    f"安装包: <b>{self.selected_asset.get('name')}</b> ({exe_mb:.2f} MB) · {reason}"
+                )
+
     def _start_download(self):
+        if self.incremental_plan and self.incremental_plan.get("mode") == "incremental":
+            self._start_incremental_download()
+            return
+
         if not self.selected_asset:
             ModernDialog.warning(self, "无法下载", "当前选中的版本没有可用的安装包资产 (DM-BOX.exe)。")
             return
@@ -1088,32 +1356,131 @@ class AppUpdateDialog(QDialog):
             except Exception as e:
                 ModernDialog.warning(self, "启动安装向导失败", f"无法自动启动安装程序:\n{e}\n\n请手动双击运行该文件:\n{file_path}")
 
+    def _start_incremental_download(self):
+        plan = self.incremental_plan or {}
+        packs_raw = plan.get("packs_to_download") or []
+        if not packs_raw:
+            ModernDialog.warning(self, "增量信息异常", "未找到可下载的增量包，请重试。")
+            return
+
+        tag = self.selected_release.get("tag_name", "update")
+        work_dir = CACHE_ROOT / "updates" / f"inc-{tag}"
+        packs_prepared = []
+        for p in packs_raw:
+            item = dict(p)
+            item["candidate_urls"] = self._get_download_candidate_urls(p["url"])
+            packs_prepared.append(item)
+
+        self.progress_frame.setVisible(True)
+        self.bar_download.setValue(0)
+        self.lbl_progress.setText("正在连接下载服务器获取增量补丁包...")
+        self.btn_download.setEnabled(False)
+        self.btn_refresh.setEnabled(False)
+        self.combo_versions.setEnabled(False)
+        self.combo_mirror.setEnabled(False)
+        self.btn_speed_test.setEnabled(False)
+        self.btn_close.setText("取消下载")
+
+        self.inc_download_worker = DownloadIncrementalWorker(
+            packs_with_candidates=packs_prepared,
+            changed_files=plan.get("changed_files") or [],
+            remote_manifest=self.remote_manifest,
+            work_dir=work_dir,
+        )
+        self.inc_download_worker.progress.connect(self._on_download_progress)
+        self.inc_download_worker.status_msg.connect(self._on_download_status_msg)
+        self.inc_download_worker.finished.connect(self._on_incremental_download_finished)
+        self.inc_download_worker.start()
+
+    def _on_incremental_download_finished(self, success: bool, work_dir_str: str, err: str):
+        self.btn_download.setEnabled(True)
+        self.btn_refresh.setEnabled(True)
+        self.combo_versions.setEnabled(True)
+        self.combo_mirror.setEnabled(True)
+        self.btn_speed_test.setEnabled(True)
+        self.btn_close.setText("关闭")
+
+        if not success:
+            if err == "用户已取消下载":
+                self.lbl_progress.setText("⏹️ 增量下载已取消。可随时重新点击更新。")
+                return
+            self.lbl_progress.setText(f"<span style='color: #EF4444;'>增量更新失败: {err}</span>")
+            ModernDialog.warning(self, "增量更新失败", f"增量包下载或校验失败:\n{err}\n\n建议点击『⚡ 重新测速』后重试。")
+            return
+
+        self.lbl_progress.setText("✅ 增量补丁下载并校验通过！")
+        self.bar_download.setValue(100)
+
+        plan = self.incremental_plan or {}
+        changed_paths = [f["path"] for f in (plan.get("changed_files") or [])]
+        deleted_paths = list(plan.get("deleted_files") or [])
+        new_ver = plan.get("version") or self.selected_release.get("tag_name", "")
+
+        confirm = ModernDialog.confirm(
+            parent=self,
+            title="增量更新已就绪",
+            message="增量补丁已完成 SHA-256 校验，是否立即重启并应用更新？",
+            bullet_items=[
+                f"更新版本: v{str(new_ver).lstrip('vV')}（替换 {len(changed_paths)} 个文件，清理 {len(deleted_paths)} 个旧文件）",
+                "主程序将自动退出并完成原子替换（失败自动回滚备份），随后重新启动",
+                "您的个人设置、游戏列表与模型缓存 100% 无损保留",
+            ],
+            confirm_text="立即应用并重启",
+            cancel_text="稍后应用",
+            icon_type="info",
+        )
+        if confirm:
+            try:
+                work_dir = Path(work_dir_str)
+                script_file = generate_swap_script(
+                    app_dir=APP_ROOT,
+                    stage_dir=work_dir / "stage",
+                    work_dir=work_dir,
+                    changed_paths=changed_paths,
+                    deleted_paths=deleted_paths,
+                    new_version=new_ver,
+                    parent_pid=os.getpid(),
+                )
+                launch_swap_script(script_file)
+                QApplication.quit()
+                sys.exit(0)
+            except Exception as e:
+                ModernDialog.warning(self, "应用增量更新失败", f"无法启动自动替换脚本:\n{e}")
+
     def _on_close_clicked(self):
         # If currently downloading, clicking "取消下载" cancels the download without closing dialog
         if self.download_worker and self.download_worker.isRunning():
             self.lbl_progress.setText("⏳ 正在取消下载...")
             self.download_worker.cancel()
             return
+        if self.inc_download_worker and self.inc_download_worker.isRunning():
+            self.lbl_progress.setText("⏳ 正在取消增量下载...")
+            self.inc_download_worker.cancel()
+            return
         self.close()
 
     def closeEvent(self, event):
         # Disconnect worker signals to prevent C++ deleted object crashes on close
-        if self.download_worker:
+        for w in (self.download_worker, self.inc_download_worker):
+            if not w:
+                continue
+            for sig in (w.progress, w.status_msg, w.finished):
+                try:
+                    sig.disconnect()
+                except Exception:
+                    pass
+            if w.isRunning():
+                w.cancel()
+                w.wait(2500)
+
+        if self.plan_worker:
             try:
-                self.download_worker.progress.disconnect()
+                self.plan_worker.finished.disconnect()
             except Exception:
                 pass
-            try:
-                self.download_worker.status_msg.disconnect()
-            except Exception:
-                pass
-            try:
-                self.download_worker.finished.disconnect()
-            except Exception:
-                pass
-            if self.download_worker.isRunning():
-                self.download_worker.cancel()
-                self.download_worker.wait(2500)
+            if self.plan_worker.isRunning():
+                self.plan_worker.cancel()
+                self.plan_worker.wait(1500)
 
         if hasattr(self, "speed_test_worker") and self.speed_test_worker:
             try:

@@ -353,10 +353,22 @@ def http_get_json(url: str, timeout: int = 10, mirror_prefix: Optional[str] = No
 
 def download_file(url: str, dest_path: str, mirror_prefix: Optional[str] = None, timeout: int = 30, progress_cb: Optional[Any] = None) -> Tuple[bool, str]:
     """
-    Download file to local destination with optional mirror and progress callback.
+    Download file to local destination with multi-mirror failover, `.part` resume, and progress callback.
     progress_cb(bytes_downloaded, total_bytes) is called for each read chunk.
     Returns (success, error_message).
     """
+    try:
+        from common.addon_updater_core import download_file_resilient
+        return download_file_resilient(
+            url=url,
+            dest_path=dest_path,
+            mirror_prefix=mirror_prefix,
+            timeout=timeout,
+            progress_cb=progress_cb,
+        )
+    except ImportError:
+        pass
+
     target_url = url
     if mirror_prefix and not url.startswith(mirror_prefix):
         target_url = f"{mirror_prefix.rstrip('/')}/{url.lstrip('/')}"

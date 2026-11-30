@@ -28,9 +28,9 @@ for _p in (ROOT_DIR, ROOT_DIR / "apps" / "app2_mfg"):
 from apps.app2_mfg.core import coexistence as coex  # noqa: E402
 from apps.app2_mfg.core.ini_sync import IniConfigManager  # noqa: E402
 
-OPTISCALER_TEMPLATE = (
-    ROOT_DIR / "apps/app2_mfg/embedded_components/optiscaler/nightly-20261023/OptiScaler.ini"
-)
+OPTISCALER_TEMPLATE = sorted(
+    (ROOT_DIR / "apps/app2_mfg/embedded_components/optiscaler").glob("*/OptiScaler.ini")
+)[-1]
 
 
 def _fake_pe(imports):

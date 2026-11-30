@@ -6,7 +6,7 @@ Dedicated, rock-solid one-click injector for DLSS 5 (RenoDX DLSS-NR & ReShade Ad
 Reuses Game Recognition and RHI modules directly from App 2 (app2_mfg).
 Coexists with Mode A/B/C/D frame generation through the shared
 `apps/app2_mfg/core/coexistence.py` router instead of overwriting their proxy slots.
-Defaults to RenoDX DLSS 5 (SF PLUS 4.2.0) for Mode A and DLSS5 NR v15.1.0 for Mode B.
+Defaults to RenoDX DLSS 5 (SF PLUS 4.2.0) for Mode A and DLSS5 NR v15.3.0 for Mode B.
 """
 
 import os
@@ -36,11 +36,11 @@ DLSS5_ENGINE_MODES = {
     },
     "MODE_B": {
         "key": "MODE_B",
-        "title": "模式 B · DLSS5 NR v15.1.0 (Lecram) 扩展底座",
-        "short_name": "模式 B (DLSS5 NR v15.1.0 扩展底座)",
+        "title": "模式 B · DLSS5 NR v15.3.0 (Lecram) 扩展底座",
+        "short_name": "模式 B (DLSS5 NR v15.3.0 扩展底座)",
         "addon_file": "dlss5-nr.addon64",
         "badge": "可选扩展",
-        "desc": "DLSS5 NR v15.1.0 Dev · 64 位宿主架构（dlss5-nr-host）· 面部重构默认 50% · 预设库 / 对比 / 多 pass",
+        "desc": "DLSS5 NR v15.3.0 · 64 位宿主架构（dlss5-nr-host）· 面部重构默认 50% · 预设库 / 对比 / 多 pass",
         "ini_section": "RenoDX DLSS5",
         "features": ["NR host (64-bit)", "Preset library", "Compare / Studio", "Pass & hook settings"]
     },
@@ -50,7 +50,7 @@ DLSS5_ENGINE_MODES = {
         "short_name": "模式 C (GITC Uplift 底座)",
         "addon_file": "gitc-uplift.addon64",
         "badge": "全 API 通用",
-        "desc": "GITC Uplift 1.7.0 · 支持 DX9/10/11/12、Vulkan、OpenGL 与 32/64 位 · 自带显存预算检查与中文界面",
+        "desc": "GITC Uplift 2.1.0 · 支持 DX9/10/11/12、Vulkan、OpenGL 与 32/64 位 · 自带显存预算检查与中文界面",
         "ini_section": "Uplift",
         "features": ["NR stage (Present / After DLSS / Before upscaling)", "Video memory check", "Keep faces", "简体中文界面"]
     }
@@ -632,6 +632,59 @@ def scan_plugin_source_assets(source_dir: Optional[Path] = None, mode: str = "MO
             if result["mode_c_exists"]:
                 break
 
+    # 3d. Apply user-selected / online-upgraded cached addon overrides when using default assets dir
+    use_cached_overrides = False
+    try:
+        use_cached_overrides = (source_dir is None) or (s_dir.resolve() == LOCAL_ASSETS_DIR.resolve())
+    except Exception:
+        use_cached_overrides = (source_dir is None)
+
+    result["mode_a_version"] = "SF PLUS 4.2.0 (内置)"
+    result["mode_b_version"] = "v15.3.0 (内置)"
+    result["mode_c_version"] = "2.1.0 (内置)"
+    result["nr_50_version"] = "310.9.16 (内置)"
+    result["nr_20_30_40_version"] = "310.9.16 (内置)"
+
+    if use_cached_overrides:
+        try:
+            from apps.app6_dlss5.engine.updater import DLSS5ModelUpdater
+            _upd = DLSS5ModelUpdater()
+
+            ov_a = _upd.get_active_override("MODE_A")
+            if ov_a and ov_a.get("path") and os.path.exists(ov_a["path"]):
+                _p = Path(ov_a["path"])
+                result["mode_a_path"] = str(_p)
+                result["mode_a_size_mb"] = round(_p.stat().st_size / (1024 * 1024), 2)
+                result["mode_a_exists"] = True
+                result["mode_a_version"] = ov_a.get("tag") or ov_a.get("version") or "cached"
+                if ov_a.get("layout") == "shortfuse_standalone":
+                    result["mode_a_panel_path"] = None
+                    result["mode_a_panel_size_mb"] = 0.0
+                    result["mode_a_panel_exists"] = False
+                    result["nr_proxy_path"] = None
+                    result["nr_proxy_size_mb"] = 0.0
+                    result["nr_proxy_exists"] = False
+
+            ov_b = _upd.get_active_override("MODE_B")
+            if ov_b and ov_b.get("path") and os.path.exists(ov_b["path"]):
+                _p = Path(ov_b["path"])
+                result["mode_b_path"] = str(_p)
+                result["mode_b_size_mb"] = round(_p.stat().st_size / (1024 * 1024), 2)
+                result["mode_b_exists"] = True
+                result["mode_b_dir"] = ov_b.get("dir") or str(_p.parent)
+                result["mode_b_version"] = ov_b.get("tag") or ov_b.get("version") or "cached"
+
+            ov_c = _upd.get_active_override("MODE_C")
+            if ov_c and ov_c.get("path") and os.path.exists(ov_c["path"]):
+                _p = Path(ov_c["path"])
+                result["mode_c_path"] = str(_p)
+                result["mode_c_size_mb"] = round(_p.stat().st_size / (1024 * 1024), 2)
+                result["mode_c_exists"] = True
+                result["mode_c_dir"] = ov_c.get("dir") or str(_p.parent)
+                result["mode_c_version"] = ov_c.get("tag") or ov_c.get("version") or "cached"
+        except Exception:
+            pass
+
     # Configure active addon based on mode
     if mode == "MODE_C":
         if result["mode_c_path"]:
@@ -701,6 +754,27 @@ def scan_plugin_source_assets(source_dir: Optional[Path] = None, mode: str = "MO
         cand = LOCAL_ASSETS_DIR / "runtimes" / "nvngx_dlssnr_rtx20_30_40.dll"
         result["nr_20_30_40_path"] = str(cand)
         result["nr_20_30_40_size_mb"] = round(cand.stat().st_size / (1024 * 1024), 2)
+
+    if use_cached_overrides:
+        try:
+            from apps.app6_dlss5.engine.updater import DLSS5ModelUpdater
+            _upd = DLSS5ModelUpdater()
+
+            ov_50 = _upd.get_active_override("NR_RTX50")
+            if ov_50 and ov_50.get("path") and os.path.exists(ov_50["path"]):
+                _p = Path(ov_50["path"])
+                result["nr_50_path"] = str(_p)
+                result["nr_50_size_mb"] = round(_p.stat().st_size / (1024 * 1024), 2)
+                result["nr_50_version"] = ov_50.get("tag") or ov_50.get("version") or "cached"
+
+            ov_40 = _upd.get_active_override("NR_RTX20_30_40")
+            if ov_40 and ov_40.get("path") and os.path.exists(ov_40["path"]):
+                _p = Path(ov_40["path"])
+                result["nr_20_30_40_path"] = str(_p)
+                result["nr_20_30_40_size_mb"] = round(_p.stat().st_size / (1024 * 1024), 2)
+                result["nr_20_30_40_version"] = ov_40.get("tag") or ov_40.get("version") or "cached"
+        except Exception:
+            pass
 
     return result
 
@@ -809,7 +883,7 @@ def check_game_dlss5_status(target_dir: str) -> Dict[str, Any]:
         mode_status_display = "🟢 已注入 DLSS 5 [模式 A · SF PLUS 4.2.0 原生底座]"
     elif has_mode_b and not has_mode_a:
         detected_mode = "MODE_B"
-        mode_status_display = "🔵 已注入 DLSS 5 [模式 B · DLSS5 NR v15.1.0 扩展底座]"
+        mode_status_display = "🔵 已注入 DLSS 5 [模式 B · DLSS5 NR v15.3.0 扩展底座]"
     elif has_mode_a and has_mode_b:
         detected_mode = "MODE_A"
         mode_status_display = "⚠️ 检测到双底座冲突 (模式 A + 模式 B)，建议重新一键注入整理"
@@ -2256,7 +2330,7 @@ class DLSS5Injector:
             "1": "之前 (Before · 原生渲染阶段)"
         }
         lbl = label_map.get(str(hook_point), f"模式 {hook_point}")
-        return True, f"已成功将当前游戏的 DLSS 5 挂钩模式修改为【{lbl}】！\n\n已无缝同步至模式 A (SF PLUS 4.2.0 原生底座) 与模式 B (DLSS5 NR v15.1.0 扩展底座) 配置文件，无需启动游戏即可生效。"
+        return True, f"已成功将当前游戏的 DLSS 5 挂钩模式修改为【{lbl}】！\n\n已无缝同步至模式 A (SF PLUS 4.2.0 原生底座) 与模式 B (DLSS5 NR v15.3.0 扩展底座) 配置文件，无需启动游戏即可生效。"
 
     @staticmethod
     def inject(
@@ -2269,6 +2343,7 @@ class DLSS5Injector:
         nr_vram_guard: Optional[bool] = None,
         nr_vram_margin: Optional[int] = None,
         mode_b_variant: str = "v15.1",
+        lecram_builtin_fg: Optional[bool] = None,
     ) -> Tuple[bool, str]:
         """
         Executes one-click standalone injection of DLSS 5 into target_dir.
@@ -2590,10 +2665,16 @@ class DLSS5Injector:
                         shutil.copy2(str(fx_src), str(td / fx_name))
                         manifest_data["injected_files"].append(fx_name)
 
-            # 6.2c 模式 B（DLSS5 NR v15.1.0）：随包宿主目录 dlss5-nr-host 与 32 位插件
+            # 6.2c 模式 B（DLSS5 NR v15.1.0 / Lecram 升级版）：随包宿主目录 dlss5-nr-host 与 32 位插件
+            # 注意：从云端单独下载 Lecram v15.2-dev2 等单文件插件时，缓存目录里没有 dlss5-nr-host，
+            # 这里自动回退使用整合包内置的 lecram_v151/dlss5-nr-host，确保最新 Lecram 宿主完整。
             if mode == "MODE_B":
                 _b_dir = Path(assets.get("mode_b_dir") or Path(addon_src).parent)
                 _host_src = _b_dir / "dlss5-nr-host"
+                if not _host_src.is_dir():
+                    _fallback_host = LOCAL_ASSETS_DIR / "lecram_v151" / "dlss5-nr-host"
+                    if _fallback_host.is_dir():
+                        _host_src = _fallback_host
                 if _host_src.is_dir():
                     _host_dst = td / "dlss5-nr-host"
                     if _host_dst.is_dir():
@@ -2605,6 +2686,10 @@ class DLSS5Injector:
                     )
                     manifest_data["injected_files"].append("dlss5-nr-host")
                 _addon32 = _b_dir / "dlss5-nr.addon32"
+                if not _addon32.exists():
+                    _fallback_32 = LOCAL_ASSETS_DIR / "lecram_v151" / "dlss5-nr.addon32"
+                    if _fallback_32.exists():
+                        _addon32 = _fallback_32
                 if _addon32.exists():
                     shutil.copy2(str(_addon32), str(td / _addon32.name))
                     manifest_data["injected_files"].append(_addon32.name)
@@ -2801,22 +2886,43 @@ class DLSS5Injector:
             # 6.7 Synchronize AppData DLSS-NR runtime cache to prevent loading obsolete 310.8 kernels
             try:
                 appdata_runtime_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "DLSS5-NR" / "runtime"
-                if appdata_runtime_dir.exists():
-                    if mode == "MODE_A" and proxy_src and os.path.exists(proxy_src):
-                        # SF PLUS：缓存同样保持「代理 + 真实模型」结构，真实模型由代理按自身目录加载
-                        shutil.copy2(proxy_src, appdata_runtime_dir / "nvngx_dlssnr.dll")
-                        shutil.copy2(nr_src, appdata_runtime_dir / NR_REAL_FILENAME)
-                    else:
-                        shutil.copy2(nr_src, appdata_runtime_dir / "nvngx_dlssnr.dll")
-                        try:
-                            (appdata_runtime_dir / NR_REAL_FILENAME).unlink(missing_ok=True)
-                        except Exception:
-                            pass
-                    copy_txt = appdata_runtime_dir / "b" / "nr-copy.txt"
-                    if copy_txt.exists():
-                        copy_txt.unlink(missing_ok=True)
+                appdata_runtime_dir.mkdir(parents=True, exist_ok=True)
+                if mode == "MODE_A" and proxy_src and os.path.exists(proxy_src):
+                    # SF PLUS：缓存同样保持「代理 + 真实模型」结构，真实模型由代理按自身目录加载
+                    shutil.copy2(proxy_src, appdata_runtime_dir / "nvngx_dlssnr.dll")
+                    shutil.copy2(nr_src, appdata_runtime_dir / NR_REAL_FILENAME)
+                else:
+                    shutil.copy2(nr_src, appdata_runtime_dir / "nvngx_dlssnr.dll")
+                    try:
+                        (appdata_runtime_dir / NR_REAL_FILENAME).unlink(missing_ok=True)
+                    except Exception:
+                        pass
+                copy_txt = appdata_runtime_dir / "b" / "nr-copy.txt"
+                if copy_txt.exists():
+                    copy_txt.unlink(missing_ok=True)
+                # Seed Intel XeFG libraries for Lecram NRXeFg support
+                if mode == "MODE_B":
+                    from apps.app6_dlss5.engine.updater import seed_lecram_xefg_libs
+                    seed_lecram_xefg_libs(appdata_runtime_dir)
             except Exception:
                 pass
+
+            # 6.7b Lecram 内置多帧生成 vs 外部多帧生成(app2_mfg)二选一互斥：
+            #   - 已装外部 MFG 时强制关闭 Lecram 内置 FG (NRFrameGen=0, NRAutoFgFallback=0)，避免两套 FG 抢管线冲突；
+            #   - 未装外部 MFG 时若启用 Lecram 内置 FG，写入 NRFrameGen=1, NRAutoFgFallback=1。
+            if mode == "MODE_B" and ini_dest.exists():
+                try:
+                    if has_mfg:
+                        fg_vals = {"NRFrameGen": "0", "NRAutoFgFallback": "0"}
+                        update_ini_file_sections(ini_dest, {"RenoDX.DLSS5": fg_vals, "DLSSNR": fg_vals})
+                    elif lecram_builtin_fg is True:
+                        fg_vals = {"NRFrameGen": "1", "NRAutoFgFallback": "1"}
+                        update_ini_file_sections(ini_dest, {"RenoDX.DLSS5": fg_vals, "DLSSNR": fg_vals})
+                    elif lecram_builtin_fg is False:
+                        fg_vals = {"NRFrameGen": "0", "NRAutoFgFallback": "0"}
+                        update_ini_file_sections(ini_dest, {"RenoDX.DLSS5": fg_vals, "DLSSNR": fg_vals})
+                except Exception:
+                    pass
 
             # 6.8 Write injection manifest
             manifest_file = td / DLSS5_MANIFEST_FILENAME
@@ -3529,7 +3635,7 @@ class DLSS5DelayedInjector:
 
                 time.sleep(0.3)
                 if cls.is_module_loaded(pid, dll_name):
-                    return True, f"🎉 成功向游戏主进程 (PID: {pid}) 注入底座模块: {dll_name}！\n\n游戏内按【Home】键即可呼出 NR 面板（v15.1.0 的 ReShade 菜单为 Shift+Home） / RenoDX 简体中文控制面板！"
+                    return True, f"🎉 成功向游戏主进程 (PID: {pid}) 注入底座模块: {dll_name}！\n\n游戏内按【Home】键即可呼出 NR 面板（v15.3.0 的 ReShade 菜单为 Shift+Home） / RenoDX 简体中文控制面板！"
                 return True, f"远程加载指令已执行 (返回地址: 0x{exit_code.value:X})。"
             finally:
                 cls._k32.VirtualFreeEx(h_process, remote_mem, 0, cls.MEM_RELEASE)
