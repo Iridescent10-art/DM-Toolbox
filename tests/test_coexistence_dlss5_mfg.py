@@ -412,7 +412,9 @@ def test_assertion_6_mode_c_dlss5_coexistence_and_synergy():
        - [Upscalers] Dx12Upscaler="dlss"（合法直通值，DLSS 5 在链上接管超分）
        - [DLSS] Enabled="true", RenderPresetOverride="false"
        - [DLSSD] RenderPresetOverride="false"
-       - [Hooks] HookOriginalNvngxOnly="false", EarlyHooking="false", UseNtdllHooks="false"
+       - [Hooks] HookOriginalNvngxOnly="false", EarlyHooking="false", UseNtdllHooks="true"
+       - [OptiFG] DisableHUDFix="true", [NvApi] DisableOTA="true"
+       - [Spoofing] Vulkan="false", VulkanExtensionSpoofing="false"
        - [Plugins] LoadAsiPlugins="false", LoadReshade="false"（禁止第二个 ReShade）
        - [FrameGen] PreserveSwapChain="true"（合法节区；[XeFG] 中不得再出现）
        - [FSRFG] UseMutexForSwapchain="true"
@@ -473,7 +475,11 @@ def test_assertion_6_mode_c_dlss5_coexistence_and_synergy():
         assert cp_opti.get("DLSSD", "RenderPresetOverride", fallback="").lower() == "false", "[DLSSD] RenderPresetOverride 必须设为 'false'"
         assert cp_opti.get("Hooks", "HookOriginalNvngxOnly", fallback="").lower() == "false", "HookOriginalNvngxOnly 必须为 'false'，否则会跳过游戏本地 NGX 模块"
         assert cp_opti.get("Hooks", "EarlyHooking", fallback="").lower() == "false", "EarlyHooking 必须为 'false'"
-        assert cp_opti.get("Hooks", "UseNtdllHooks", fallback="").lower() == "false", "UseNtdllHooks 必须为 'false'"
+        assert cp_opti.get("Hooks", "UseNtdllHooks", fallback="").lower() == "true", "UseNtdllHooks 在 DLSS 5 共存下必须为 'true'"
+        assert cp_opti.get("OptiFG", "DisableHUDFix", fallback="").lower() == "true", "DisableHUDFix 在 DLSS 5 共存下必须为 'true'"
+        assert cp_opti.get("NvApi", "DisableOTA", fallback="").lower() == "true", "DisableOTA 在 DLSS 5 共存下必须为 'true'"
+        assert cp_opti.get("Spoofing", "Vulkan", fallback="").lower() == "false", "Spoofing.Vulkan 在 DLSS 5 共存下必须为 'false'"
+        assert cp_opti.get("Spoofing", "VulkanExtensionSpoofing", fallback="").lower() == "false", "Spoofing.VulkanExtensionSpoofing 在 DLSS 5 共存下必须为 'false'"
         assert cp_opti.get("Plugins", "LoadAsiPlugins", fallback="").lower() == "true", "模式 B 开启 LoadAsiPlugins 以恢复多帧生成"
         assert cp_opti.get("Plugins", "LoadReshade", fallback="").lower() == "false", "LoadReshade 必须为 'false'"
         asi_file_a = game_dir_a / "OptiScaler" / "plugins" / "MFGUnlocker.asi"

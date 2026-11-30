@@ -268,13 +268,75 @@ GAME_PATCH_SPECS: Dict[str, Dict[str, Any]] = {
     },
     "fh6-reshade-crash": {
         "id": "fh6-reshade-crash",
-        "title": "极限竞速：地平线 6 共存防闪退补丁",
-        "note": "解决地平线 6 注入 ReShade 版 DLSS 5 后启动闪退 (version.dll + version_rne.dll)",
+        "title": "极限竞速：地平线 6 RNE 离线兼容补丁 (非 Steam 正版)",
+        "note": "仅用于使用 steamclient64.rne 的离线/RNE 版本；Steam 正版无需安装（安装会劫持 Steam 句柄导致启动闪退）",
         "dir": "fh6-reshade-crash",
         "files": ["version.dll", "version_rne.dll"],
         "manifest": ".dm_patch_fh6_crash.json",
     },
 }
+
+
+def has_rne_steamclient(target_dir: str | Path) -> bool:
+    """Return True only when an RNE offline Steam client DLL (`steamclient64.rne`) exists."""
+    td = Path(target_dir) if target_dir else None
+    if td and (
+        (td / "steamclient64.rne").is_file()
+        or (td / "Steam" / "steamclient64.rne").is_file()
+    ):
+        return True
+    try:
+        import winreg
+        for root_key, sub_key, val_name in [
+            (winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+            (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
+        ]:
+            try:
+                with winreg.OpenKey(root_key, sub_key) as key:
+                    val, _ = winreg.QueryValueEx(key, val_name)
+                    if val and (Path(str(val)) / "steamclient64.rne").is_file():
+                        return True
+            except OSError:
+                continue
+    except Exception:
+        pass
+    return False
+
+
+def cleanup_auto_fh6_crash_patch(target_dir: str | Path) -> bool:
+    """Remove `fh6-reshade-crash` when it was auto-deployed on a genuine Steam FH6 install.
+
+    On genuine Steam FH6 (no `steamclient64.rne`), the RNE `version.dll` hook
+    returns fake HKEY `0x1337` on `Software\\Valve\\Steam\\ActiveProcess` and
+    crashes `gameoverlayrenderer64.dll` / `steam_api64.dll` inside `rpcrt4.dll`
+    within seconds of startup. Only cleans up patches marked `auto_fh6_crash_patch`
+    in `.dlss5_manifest.json` so explicit RNE user installs remain untouched.
+    """
+    td = Path(target_dir) if target_dir else None
+    if not td or not td.is_dir():
+        return False
+    if has_rne_steamclient(td):
+        return False
+    if not (td / ".dm_patch_fh6_crash.json").is_file():
+        return False
+    manifest_p = td / ".dlss5_manifest.json"
+    if not manifest_p.is_file():
+        return False
+    try:
+        mdata = json.loads(manifest_p.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not mdata.get("auto_fh6_crash_patch"):
+        return False
+    ok, _ = uninstall_file_patch(td, "fh6-reshade-crash")
+    if ok:
+        try:
+            mdata["auto_fh6_crash_patch"] = False
+            manifest_p.write_text(json.dumps(mdata, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+    return ok
 
 
 def get_file_patch_status(target_dir: str | Path, patch_id: str) -> bool:

@@ -125,7 +125,11 @@ def test_adapt_mode_b_moves_proxy_and_writes_coexistence_contract(tmp_path):
     assert cp.get("DLSS", "RenderPresetOverride").lower() == "false"
     assert cp.get("Hooks", "HookOriginalNvngxOnly").lower() == "false"
     assert cp.get("Hooks", "EarlyHooking").lower() == "false"
-    assert cp.get("Hooks", "UseNtdllHooks").lower() == "false"
+    assert cp.get("Hooks", "UseNtdllHooks").lower() == "true"
+    assert cp.get("OptiFG", "DisableHUDFix").lower() == "true"
+    assert cp.get("NvApi", "DisableOTA").lower() == "true"
+    assert cp.get("Spoofing", "Vulkan").lower() == "false"
+    assert cp.get("Spoofing", "VulkanExtensionSpoofing").lower() == "false"
     assert cp.get("Plugins", "LoadReshade").lower() == "false"
     assert cp.get("Plugins", "LoadAsiPlugins").lower() == "true"
     assert cp.get("FrameGen", "FGInput") == "dlssg"
@@ -309,3 +313,41 @@ def test_fh6_routes_mode_b_and_c_to_dbghelp_reserving_version_for_crash_patch(mo
     assert coex.is_dashdogy_binary(game / "bink2w64.dll")
     assert (game / "bink2w64Hooked.dll").read_bytes() == b"ORIGINAL_BINK"
     assert coex.classify_slot(game, "version.dll") == "foreign"
+
+
+def test_fh6_steam_does_not_keep_auto_rne_version_dll_and_cleans_legacy_auto_patch(monkeypatch, tmp_path):
+    """Genuine Steam FH6 (no steamclient64.rne) must clean auto-deployed RNE version.dll, while preserving explicit RNE installs."""
+    from apps.app6_dlss5.engine import patches as dlss5_patches
+
+    game = tmp_path / "ForzaHorizon6"
+    game.mkdir()
+    (game / "forzahorizon6.exe").write_bytes(b"MZ" + b"\x00" * 64)
+    (game / "ForzaHorizon6.identity").write_bytes(b"")
+
+    # Simulate legacy v3.3.15 auto-installed RNE version.dll + manifest marker
+    ok_p, _ = dlss5_patches.install_file_patch(game, "fh6-reshade-crash")
+    assert ok_p
+    assert (game / "version.dll").is_file()
+    assert (game / "version_rne.dll").is_file()
+
+    manifest = game / ".dlss5_manifest.json"
+    manifest.write_text('{"mode": "MODE_B", "auto_fh6_crash_patch": true}', encoding="utf-8")
+
+    # On genuine Steam (no steamclient64.rne), cleanup heals the broken auto-deployed patch
+    monkeypatch.setattr(dlss5_patches, "has_rne_steamclient", lambda _td: False)
+    assert dlss5_patches.cleanup_auto_fh6_crash_patch(game) is True
+    assert not (game / "version.dll").exists()
+    assert not (game / "version_rne.dll").exists()
+    assert not (game / ".dm_patch_fh6_crash.json").exists()
+    assert '"auto_fh6_crash_patch": false' in manifest.read_text(encoding="utf-8")
+
+    # Explicit manual install (auto_fh6_crash_patch false/absent) or genuine RNE (steamclient64.rne present) is preserved
+    ok_p2, _ = dlss5_patches.install_file_patch(game, "fh6-reshade-crash")
+    assert ok_p2
+    assert dlss5_patches.cleanup_auto_fh6_crash_patch(game) is False
+    assert (game / "version.dll").is_file()
+
+    manifest.write_text('{"mode": "MODE_B", "auto_fh6_crash_patch": true}', encoding="utf-8")
+    monkeypatch.setattr(dlss5_patches, "has_rne_steamclient", lambda _td: True)
+    assert dlss5_patches.cleanup_auto_fh6_crash_patch(game) is False
+    assert (game / "version.dll").is_file()

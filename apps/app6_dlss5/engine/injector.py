@@ -2943,19 +2943,26 @@ class DLSS5Injector:
                 except Exception:
                     pass
 
-            # 6.7c 地平线 6 共存防闪退补丁自动装配（version.dll + version_rne.dll）
-            fh6_patch_installed = False
+            # 6.7c 地平线 6 Steam 正版兼容性自愈：清理旧版误自动部署的 RNE version.dll + version_rne.dll
+            fh6_patch_cleaned = False
             try:
                 from apps.app2_mfg.core.coexistence import is_fh6_environment
                 if is_fh6_environment(td, game_exe):
-                    from apps.app6_dlss5.engine.patches import get_file_patch_status, install_file_patch
-                    if not get_file_patch_status(td, "fh6-reshade-crash"):
-                        ok_fh6, _ = install_file_patch(td, "fh6-reshade-crash")
-                        if ok_fh6:
-                            manifest_data["auto_fh6_crash_patch"] = True
-                            fh6_patch_installed = True
-                    else:
-                        fh6_patch_installed = True
+                    manifest_p_prev = td / DLSS5_MANIFEST_FILENAME
+                    had_auto_fh6 = False
+                    if manifest_p_prev.is_file():
+                        try:
+                            had_auto_fh6 = bool(json.loads(manifest_p_prev.read_text(encoding="utf-8")).get("auto_fh6_crash_patch"))
+                        except Exception:
+                            had_auto_fh6 = False
+                    from apps.app6_dlss5.engine.patches import has_rne_steamclient, uninstall_file_patch
+                    if (
+                        had_auto_fh6
+                        and (td / ".dm_patch_fh6_crash.json").is_file()
+                        and not has_rne_steamclient(td)
+                    ):
+                        ok_u_fh6, _ = uninstall_file_patch(td, "fh6-reshade-crash")
+                        fh6_patch_cleaned = bool(ok_u_fh6)
             except Exception:
                 pass
 
@@ -2990,10 +2997,10 @@ class DLSS5Injector:
                 f"  • dxgi.dll 锁定为 DLSS 5 的 ReShade 6.8 渲染底座，dlssg_for_sm86 超分已自动设为 Off；\n"
                 f"  • 原生 DLSS-G 插帧与 DLSS 5 神经重构双通道并行运作，零冲突流畅畅玩！\n"
             )
-        if fh6_patch_installed:
+        if fh6_patch_cleaned:
             coex_lines += (
-                "\n🏎️ 【地平线 6 共存防闪退补丁】已自动部署 version.dll + version_rne.dll"
-                "（已为多帧生成避让至 dbghelp.dll / bink2w64.dll 独立槽位，互不覆盖）。\n"
+                "\n🏎️ 【地平线 6 Steam 正版兼容修复】已自动清理旧版残留的 RNE version.dll + version_rne.dll"
+                "（避免劫持正版 Steam 句柄导致启动闪退）。\n"
             )
 
         # Auto-heal any native game dependencies at injection finish as well

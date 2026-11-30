@@ -128,6 +128,16 @@ class PatchEngine:
             else:
                 target_mode_char = "C"
             has_dlss5 = is_dlss5_present(game.target_dir)
+            try:
+                from core.coexistence import is_fh6_environment
+                if is_fh6_environment(game.target_dir, game.exe_path):
+                    import sys as _sys
+                    if str(ROOT_DIR) not in _sys.path:
+                        _sys.path.insert(0, str(ROOT_DIR))
+                    from apps.app6_dlss5.engine.patches import cleanup_auto_fh6_crash_patch
+                    cleanup_auto_fh6_crash_patch(game.target_dir)
+            except Exception:
+                pass
             target_proxy = self._resolve_proxy_slot(game, is_coexisting_with_dlss5=has_dlss5, active_backend=active_backend)
             CleanGameDirectoryState(game.target_dir, preserve_dlss5=has_dlss5, target_mode=target_mode_char, target_proxy=target_proxy)
 

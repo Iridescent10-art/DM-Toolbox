@@ -627,7 +627,10 @@ class IniConfigManager:
                 # modules (where the DLSS 5 addon lives) and broke the DLSS chain.
                 "HookOriginalNvngxOnly": "false",
                 "EarlyHooking": "false",
-                "UseNtdllHooks": "false"
+                # Keep ntdll-level hooks in DLSS 5 coexistence (OptiScaler default)
+                # rather than kernel32/kernelbase Detours wrappers that collide with
+                # ReShade/DLSS 5 hooks in games like Forza Horizon 6.
+                "UseNtdllHooks": "true"
             }
             plugins_sec = {
                 # MFGUnlocker.asi (dashdogy Universal MFG Unlocker) is what lifts the
@@ -662,6 +665,16 @@ class IniConfigManager:
             fsrfg_sec = {
                 "UseMutexForSwapchain": "true"
             }
+            optifg_sec = {
+                # DisableHudless=true already bypasses HUDless; disabling HUDFix
+                # resource tracking avoids D3D12 command-list contention / TDR
+                # hangs (e.g. FH6 FHC01 DXGI_ERROR_DEVICE_HUNG) alongside DLSS 5.
+                "DisableHUDFix": "true"
+            }
+            nvapi_sec = {
+                # Avoid NVIDIA OTA plugin version mismatch (FGID-09) next to DLSS 5.
+                "DisableOTA": "true"
+            }
         else:
             dlss_sec["Enabled"] = "true"
             dlssd_sec = {
@@ -689,6 +702,12 @@ class IniConfigManager:
                 "DepthInverted": "true",
             }
             fsrfg_sec = {}
+            optifg_sec = {
+                "DisableHUDFix": "auto"
+            }
+            nvapi_sec = {
+                "DisableOTA": "auto"
+            }
 
         libraries_sec: Dict[str, str] = {
             "OptiDllPath": "auto",
@@ -756,6 +775,8 @@ class IniConfigManager:
                 "SimulateWaitableObject": "false"
             },
             "Hooks": hooks_sec,
+            "OptiFG": optifg_sec,
+            "NvApi": nvapi_sec,
             "Spoofing": {
                 "Dxgi": "false" if is_rtx40_50 else "auto",
                 # StreamlineSpoofing must stay "auto" on pre-Ada cards even while
@@ -764,7 +785,11 @@ class IniConfigManager:
                 # "false" here (the old coexistence branch did) removed the in-game
                 # DLSS super-resolution entry and the XeFG motion-vector input with it.
                 "StreamlineSpoofing": "false" if is_rtx40_50 else "auto",
-                "DxgiFactoryWrapping": "false"
+                "DxgiFactoryWrapping": "false",
+                # Prevent Vulkan spoofing / extension hooks from touching DLSS 5 NR's
+                # internal Vulkan optical-flow device during coexistence.
+                "Vulkan": "false" if has_dlss5 else "auto",
+                "VulkanExtensionSpoofing": "false" if has_dlss5 else "auto",
             },
             "fakenvapi": {
                 # Coexistence with DLSS 5: never emulate an NVAPI device. The neural

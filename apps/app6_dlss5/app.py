@@ -945,8 +945,8 @@ class DLSS5MainWindow(DMBaseWindow):
             ),
             (
                 "fh6",
-                "🏎️ 极限竞速：地平线 6 共存防闪退补丁",
-                "解决地平线 6 注入 ReShade 版 DLSS 5 后启动闪退问题 (version.dll + version_rne.dll)",
+                "🏎️ 极限竞速：地平线 6 RNE 离线兼容补丁 (非 Steam 正版)",
+                "仅用于 steamclient64.rne 离线版；Steam 正版无需安装（正版安装会导致启动闪退）",
                 "btn_patch_fh6",
                 "lbl_patch_fh6",
                 self._toggle_fh6_patch_action,
@@ -2432,9 +2432,20 @@ class DLSS5MainWindow(DMBaseWindow):
         if get_file_patch_status(td, "fh6-reshade-crash"):
             ok, msg = uninstall_file_patch(td, "fh6-reshade-crash")
         else:
+            from apps.app6_dlss5.engine.patches import has_rne_steamclient
+            if not has_rne_steamclient(td):
+                confirmed = ModernDialog.confirm(
+                    self,
+                    "检测到当前为 Steam 正版环境",
+                    "此补丁 (version.dll + version_rne.dll) 仅适用于使用 steamclient64.rne 的离线/RNE 版本。\n\n"
+                    "当前未检测到 steamclient64.rne，在 Steam 正版地平线 6 中安装该补丁会劫持 Steam 注册表句柄，"
+                    "导致启动 5 秒内闪退！\n\n确定仍要强制安装吗？",
+                )
+                if not confirmed:
+                    return
             ok, msg = install_file_patch(td, "fh6-reshade-crash")
         self._refresh_patches_status_ui()
-        ModernDialog.info(self, "地平线 6 共存补丁", msg) if ok else ModernDialog.warning(self, "操作失败", msg)
+        ModernDialog.info(self, "地平线 6 补丁", msg) if ok else ModernDialog.warning(self, "操作失败", msg)
 
     def _toggle_ace_sign_action(self):
         if not self.selected_game:

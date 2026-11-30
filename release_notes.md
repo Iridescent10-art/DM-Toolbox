@@ -1,3 +1,23 @@
+# ⚡ DM-Toolbox (DM工具箱) v3.4.0 ·《极限竞速：地平线 6》正版共存闪退与 `FHC01` 根治修复
+
+**彻底修复《极限竞速：地平线 6》正版 Steam 同时开启 DLSS 5 与多帧生成（OptiScaler / XeFG）时的开屏闪退及进入游戏 `FHC01` (`DXGI_ERROR_DEVICE_HUNG`) 崩溃，实现全套功能稳定并行。**
+
+---
+
+### 🛠️ 本次更新内容
+
+1. **彻底根治《地平线 6》进入驾驶界面触发 `FHC01` GPU 死锁闪退 (`apps/app2_mfg/core/ini_sync.py`)**
+   - 在 DLSS 5 + Mode B（OptiScaler XeFG）共存模式下新增并固化以下关键稳定策略：
+     - `[OptiFG] DisableHUDFix=true`：关闭多余的 D3D12 HUDFix 资源追踪开销，消除命令列表竞争导致的 TDR 超时挂起。
+     - `[Spoofing] Vulkan=false` 与 `VulkanExtensionSpoofing=false`：避免 OptiScaler 介入 DLSS 5 NR 内部光流 Vulkan 设备。
+     - `[NvApi] DisableOTA=true`：禁用 Streamline OTA 冲突覆盖（消除 `FGID-09` 混用告警）。
+     - `[Hooks] UseNtdllHooks=true`：共存模式下采用 ntdll Hook，减少与 ReShade / DLSS 5 插件的内核 Hook 冲突（保留 3X+ 多帧生成）。
+2. **修复正版 Steam《地平线 6》启动 5–9 秒闪退及历史补丁自愈 (`apps/app6_dlss5/engine/patches.py` / `injector.py` / `patcher.py`)**
+   - 识别到 `fh6-reshade-crash`（`version.dll + version_rne.dll`）仅适用于 RNE 离线破解版本（存在 `steamclient64.rne`），在正版 Steam 环境下会导致客户端 DLL 重定向异常崩溃。
+   - 正版环境不再自动部署该补丁，并在重新注入 DLSS 5 或配置多帧生成时自动清理旧版本遗留的自动 `version.dll` / `version_rne.dll`，界面手动按钮增加正版警告提示。
+
+---
+
 # ⚡ DM-Toolbox (DM工具箱) v3.3.15 ·《极限竞速：地平线 6》多帧生成 + DLSS 5 共存协同修复
 
 **解决《极限竞速：地平线 6》同时使用多帧生成（模式 A / B / C）与 DLSS 5 + 防闪退补丁时代理槽位互相覆盖或未加载的问题。**
