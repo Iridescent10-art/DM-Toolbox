@@ -2150,7 +2150,7 @@ def sync_dlss5_hook_point(target_dir: Union[str, Path], hook_point: str = "0") -
     hook_updates_mode_b = {
         "NRHookPoint": mode_b_stage,
         "HookStage": mode_b_stage,
-        "DirectNeuralRenderingHookStage": mode_a_stage,
+        "DirectNeuralRenderingHookStage": mode_b_stage,
         "DirectNeuralRenderingAlwaysPresent": always_pres,
         "DirectNeuralRenderingPresentMode": always_pres,
         "NRPresentAlways": always_pres,
@@ -2165,7 +2165,7 @@ def sync_dlss5_hook_point(target_dir: Union[str, Path], hook_point: str = "0") -
         "BudgetGuard": "1",
     }
 
-    combined_updates = {**hook_updates_mode_b, **hook_updates_mode_a}
+    combined_updates = {**hook_updates_mode_a, **hook_updates_mode_b}
 
     # 1. Update ReShade.ini
     reshade_ini = td / "ReShade.ini"
@@ -2182,7 +2182,6 @@ def sync_dlss5_hook_point(target_dir: Union[str, Path], hook_point: str = "0") -
             "RenoDX DLSS": hook_updates_mode_a,
             "RenoDX.DLSS5": hook_updates_mode_b,
             "RenoDX DLSS5 preset": hook_updates_mode_b,
-            "RenoDX": hook_updates_mode_b,
             "DLSSNR": hook_updates_mode_b,
             "RenoDX-My look": hook_updates_mode_b,
             "DLSS5": hook_updates_mode_b,
@@ -2223,6 +2222,16 @@ def sync_dlss5_hook_point(target_dir: Union[str, Path], hook_point: str = "0") -
     if appdata_reno_presets.exists() and appdata_reno_presets.is_dir():
         for p_file in appdata_reno_presets.glob("*.ini"):
             _update_preset_file_kv(p_file, combined_updates)
+
+    # 5. SF PLUS 4.2.0 master gate: ShortFusePlus-Panel + nvngx_dlssnr proxy uses
+    # [DLSSNR_Proxy] EnableNR in nvngx_dlssnr.ini as the authoritative gate and
+    # force-resets DirectNeuralRenderingHookStage back to 0 ("关闭") while EnableNR=0.
+    nr_ini = td / "nvngx_dlssnr.ini"
+    if nr_ini.exists() or (td / "nvngx_dlssnr_real.dll").exists() or (td / "ShortFusePlus-Panel.addon64").exists():
+        try:
+            update_ini_file_sections(nr_ini, {"DLSSNR_Proxy": {"EnableNR": "1"}})
+        except Exception:
+            pass
 
     return True
 
@@ -2574,8 +2583,12 @@ class DLSS5Injector:
             manifest_data["proxy_choice"] = chosen_proxy
 
             # If d3d12.dll is chosen, clean up legacy OptiScaler shield files that could cause heap collision
+            # unless an active Mode B OptiScaler installation is coexisting.
             if chosen_proxy.lower() == "d3d12.dll":
-                for stale in [td / "OptiScaler.dll", td / "OptiScaler.ini", td / "OptiScaler.log", td / "d3d12-ReShade64.dll"]:
+                stale_candidates = [td / "d3d12-ReShade64.dll"]
+                if not has_mode_b:
+                    stale_candidates.extend([td / "OptiScaler.dll", td / "OptiScaler.ini", td / "OptiScaler.log"])
+                for stale in stale_candidates:
                     if stale.exists():
                         try:
                             stale.unlink()
@@ -2719,6 +2732,11 @@ class DLSS5Injector:
                 shutil.copy2(nr_src, td / NR_REAL_FILENAME)
                 manifest_data["injected_files"].append(NR_REAL_FILENAME)
                 manifest_data["runtime_layout"] = "proxy+real"
+                # Ensure SF PLUS master gate starts enabled so ShortFusePlus-Panel does not lock HookStage to 0 (关闭)
+                try:
+                    update_ini_file_sections(td / "nvngx_dlssnr.ini", {"DLSSNR_Proxy": {"EnableNR": "1"}})
+                except Exception:
+                    pass
                 # 覆盖 Streamline\ 里被游戏更新塞进来的“50 系专用”运行库
                 try:
                     replaced_sl = sync_streamline_nr_runtime(td, nr_src)
@@ -2848,10 +2866,10 @@ class DLSS5Injector:
                 try:
                     from apps.app2_mfg.core.ini_sync import IniConfigManager
                     from apps.app2_mfg.core.optiscaler_config import load_optiscaler_preset
-                    opti_p = IniConfigManager.read_mode_c_reverse(td) or load_optiscaler_preset()
-                    if chosen_proxy.lower() == "reshade64.dll":
-                        opti_p.plugins["LoadReshade"] = "true"
-                    IniConfigManager.sync_mode_c_forward(td, opti_p)
+                    opti_p = IniConfigManager.read_mode_b_reverse(td) or load_optiscaler_preset()
+                    IniConfigManager.sync_mode_b_forward(
+                        td, opti_p, force_dlss5_coexistence=True
+                    )
                 except Exception:
                     pass
                 if chosen_proxy.lower() == "reshade64.dll":
@@ -3137,6 +3155,7 @@ class DLSS5Injector:
             dlss5_files = [
                 "ReShade.ini", "ReShade.ini.v11-backup", "ReShadePreset.ini",
                 "ReShade64.dll", "ReShade.log", "dxgi.log",
+                "nvngx_dlssnr.ini", "nvngx_dlssnr_proxy.log",
                 DLSS5_MANIFEST_FILENAME, ".dlss5_config.json", ".dlss5_patch_manifest.json",
                 "dxgi.dll.dlss5_bak"
             ]
@@ -3274,6 +3293,8 @@ class DLSS5Injector:
             "dxgi.dll.dlss5_bak",
             "nvngx_dlssnr.dll",
             NR_REAL_FILENAME,
+            "nvngx_dlssnr.ini",
+            "nvngx_dlssnr_proxy.log",
             "fakenvapi.dll",
             "fakenvapi.ini",
             "fakenvapi.log",

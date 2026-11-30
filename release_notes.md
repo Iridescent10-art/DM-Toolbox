@@ -1,3 +1,25 @@
+# ⚡ DM-Toolbox (DM工具箱) v3.3.13 · DLSS 5 + 多帧生成模式 B 共存稳定性修复
+
+**本版为 `v3.3.12` 的增量热更（已装 `v3.3.12` 的用户仅需下载约 2 MB `DM-BOX-code.zip` 即可升级），重点修复 DLSS 5（SF PLUS 4.2.0）与多帧生成模式 B（OptiScaler / XeFG）共存时的登录闪退与开关锁死问题。**
+
+---
+
+### 🛠️ 本次修复内容
+
+1. **修复模式 B + DLSS 5 进入登录界面后闪退 (`apps/app2_mfg/core/ini_sync.py`)**
+   - 当游戏（如《燕云十六声》）在加载/登录切换时反复开关 DLSS-G，OptiScaler 的 `XeFG_Dx12::SetResource` 会对已释放的 `HudlessColor` 资源调用 `ID3D12Resource::GetDesc` 触发 `0xC0000005` 闪退。
+   - 共存模式下自动写入 `[FrameGen] DisableHudless = true`，跳过 `HudlessColor` 悬空指针解引用路径；独立模式 B 保持 `auto` 不受影响。
+2. **修复 SF PLUS 4.2.0 注入阶段被锁死在“关闭”无法开启 (`apps/app6_dlss5/engine/injector.py` / `ini_sync.py`)**
+   - 注入模式 A（SF PLUS）及同步挂钩点时，自动将 `nvngx_dlssnr.ini` 中的 `[DLSSNR_Proxy] EnableNR = 1` 启用（此前缺省会生成 `EnableNR=0`，导致 `ShortFusePlus-Panel` 强制把 `DirectNeuralRenderingHookStage` 弹回 `0/关闭`）。
+   - 修复 `sync_dlss5_hook_point` 中 `"RenoDX"` 与 `[renodx]` 节区大小写冲突覆盖、以及 `IniConfigManager.sync_dlss5_hook_point` 直接写 `0` 的 bug，确保 `[RENODX-DLSS]` / `[renodx]` / `[RenoDX DLSS]` 正确保持激活状态；卸载还原时同步清理 `nvngx_dlssnr.ini` 与 `nvngx_dlssnr_proxy.log`。
+3. **修复共存覆盖与运行库拷贝遗漏 (`apps/app6_dlss5/engine/injector.py` / `apps/app2_mfg/core/patcher.py`)**
+   - 选择 `d3d12.dll` 代理时不再误删处于共存态的 `OptiScaler.ini`；修复 DLSS 5 注入末尾回同步 `OptiScaler.ini` 时的字段属性异常。
+   - `patcher.py` 补全 OptiScaler v10 新版 FidelityFX DLL 复制清单（`amd_fidelityfx_loader_dx12.dll` / `*_vk.dll` 等）。
+
+> 💡 **已知三方工具兼容提示**：在 **模式 B (XeFG) + DLSS 5 (ReShade)** 共存时，若同时开启微星小飞机 / RTSS 游戏内监控叠加，RTSS 调用 `D3D11On12CreateDevice` 会因 ReShade 代理设备包装而绕过 OptiScaler 的队列修正逻辑导致闪退。建议对相应游戏关闭 RTSS 检测（设为 `None`），改用 NVIDIA `Alt+R` 或 OptiScaler 内置帧率；有 RTX 40/50 系显卡也可使用模式 A 避开 XeFG 冲突。
+
+---
+
 # ⚡ DM-Toolbox (DM工具箱) v3.3.12 · 软件增量更新引擎 + 全线模型升级至最新
 
 **从本版起，DM 工具箱本体支持「分片增量更新」（改代码/修 Bug 仅需下载 ~2 MB）；同时将多帧生成与 DLSS 5 所有随包内置模型、底座及工具更新至当前最新版本。**

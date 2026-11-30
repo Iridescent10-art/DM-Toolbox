@@ -935,9 +935,13 @@ class PatchEngine:
 
         items_to_copy = [
             "OptiScaler.ini",
-            "amd_fidelityfx_dx12.dll",
+            "amd_fidelityfx_loader_dx12.dll",
             "amd_fidelityfx_framegeneration_dx12.dll",
             "amd_fidelityfx_upscaler_dx12.dll",
+            "amd_fidelityfx_loader_vk.dll",
+            "amd_fidelityfx_framegeneration_vk.dll",
+            "amd_fidelityfx_upscaler_vk.dll",
+            "amd_fidelityfx_dx12.dll",
             "amd_fidelityfx_vk.dll",
             "libxell.dll",
             "libxess.dll",

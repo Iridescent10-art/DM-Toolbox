@@ -640,10 +640,14 @@ class IniConfigManager:
             # XeFG own swapchain must survive the ReShade/DLSS 5 present path.
             # NOTE: the key lives in [FrameGen] in OptiScaler 0.9.x - writing it
             # into [XeFG] (as earlier builds did) is silently ignored by the parser.
+            # DisableHudless=true avoids a use-after-free crash in XeFG_Dx12::SetResource
+            # (ID3D12Resource::GetDesc -> 0xC0000005) when games toggle DLSS-G eOff on
+            # loading/login screens while ReShade owns swapchain ResizeBuffers.
             frame_gen_sec.update({
                 "PreserveSwapChain": "true",
                 "SkipResizeBuffers": "true",
                 "AllowedFrameAhead": "1",
+                "DisableHudless": "true",
             })
             xefg_sec = {
                 # yysls and most Streamline titles hand DLSS dilated (low-res) motion
@@ -675,6 +679,7 @@ class IniConfigManager:
                 "LoadAsiPlugins": "true",
                 "LoadReshade": "auto"
             }
+            frame_gen_sec["DisableHudless"] = "auto"
             xefg_sec = {
                 # Same bypass without DLSS 5: games that feed dilated MVs would
                 # otherwise keep XeFG at OFF no matter what the UI says.
@@ -989,20 +994,32 @@ class IniConfigManager:
     def sync_dlss5_hook_point(cls, target_dir: Union[str, Path], hook_point: str = "0") -> bool:
         """
         Synchronizes DLSS 5 hook point between Present (2) and Upscaled (0) mode.
-        When coexisting with Mode C (XeSS FG / OptiScaler), setting hook_point="0" prevents
-        DLSS 5 from intercepting XeFG's synthetic swapchain presentation, resolving 0xc0000005 crashes.
+        When coexisting with Mode B/C (XeSS FG / OptiScaler), delegates to app6_dlss5's
+        unified sync so Mode A DirectNeuralRenderingHookStage ('1') and SF PLUS
+        nvngx_dlssnr.ini (EnableNR=1) never get overwritten to 0 (disabled).
         """
+        try:
+            from apps.app6_dlss5.engine.injector import sync_dlss5_hook_point as _unified_sync
+            return bool(_unified_sync(target_dir, hook_point=hook_point))
+        except Exception:
+            pass
+
         target = Path(target_dir)
         if not target.exists() or not target.is_dir():
             return False
 
-        always_pres = "0" if str(hook_point) == "0" else "1"
         str_hook = str(hook_point)
+        if str_hook == "2":
+            mode_a_stage, mode_b_stage, always_pres = "2", "2", "1"
+        elif str_hook == "1":
+            mode_a_stage, mode_b_stage, always_pres = "0", "1", "0"
+        else:
+            mode_a_stage, mode_b_stage, always_pres = "1", "0", "0"
 
         hook_updates = {
-            "NRHookPoint": str_hook,
-            "HookStage": str_hook,
-            "DirectNeuralRenderingHookStage": str_hook,
+            "NRHookPoint": mode_b_stage,
+            "HookStage": mode_a_stage,
+            "DirectNeuralRenderingHookStage": mode_a_stage,
             "DirectNeuralRenderingAlwaysPresent": always_pres,
             "DirectNeuralRenderingPresentMode": always_pres,
             "NRPresentAlways": always_pres,

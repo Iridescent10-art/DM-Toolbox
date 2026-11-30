@@ -132,6 +132,7 @@ def test_adapt_mode_b_moves_proxy_and_writes_coexistence_contract(tmp_path):
     assert cp.get("FrameGen", "FGOutput") == "xefg"
     assert cp.get("FrameGen", "PreserveSwapChain").lower() == "true"
     assert cp.get("FrameGen", "SkipResizeBuffers").lower() == "true"
+    assert cp.get("FrameGen", "DisableHudless").lower() == "true"
     assert cp.get("XeFG", "IgnoreInitChecks").lower() == "true"
     assert cp.get("XeFG", "InterpolationCount") == "2"  # 3X factory default
     assert cp.get("fakenvapi", "UseFakenvapi").lower() == "false"

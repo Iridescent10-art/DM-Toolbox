@@ -231,6 +231,13 @@ def test_mode_a_figure1_parameters_and_mode_b_f12_hotkey():
         # Check Mode A shortcut key: Home (36,0,0,0)
         assert cp.get("OVERLAY", "KeyOverlay", fallback="") == "36,0,0,0"
 
+        # Check SF PLUS master gate file nvngx_dlssnr.ini EnableNR=1
+        nr_ini = game_dir / "nvngx_dlssnr.ini"
+        assert nr_ini.exists(), "Mode A SF PLUS must ensure nvngx_dlssnr.ini EnableNR=1"
+        cp_nr = configparser.ConfigParser(interpolation=None, strict=False)
+        cp_nr.read(nr_ini, encoding="utf-8")
+        assert cp_nr.get("DLSSNR_Proxy", "EnableNR", fallback="") == "1"
+
         # Check real game-generated sections [RENODX-DLSS] and [RENODX-DLSS-preset1]
         assert cp.has_section("RENODX-DLSS"), "Must have [RENODX-DLSS] section"
         assert cp.get("RENODX-DLSS", "DirectNeuralRenderingHookStage") == "1"
