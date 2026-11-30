@@ -1,3 +1,25 @@
+# ⚡ DM-Toolbox (DM工具箱) v3.3.14 · 增量更新引擎与双模式选择修复
+
+**重点修复 `v3.3.12` / `v3.3.13` 增量更新在 GUI (`pythonw.exe`) 下无法拉起替换脚本、更新器按钮竞态导致同时触发全量下载的问题，并新增「增量更新」与「完整包安装」并列自由选择。**
+
+> 💡 **升级提示**：已安装 `v3.3.12` / `v3.3.13` 的用户因本机旧版仍带有增量脚本拉起 Bug，**本次升级至 `v3.3.14` 建议在更新窗口点击「📦 完整包安装」运行一次 `DM-BOX.exe`**；升级到 `v3.3.14` 后，后续所有版本即可正常使用约 2～3 MB 的秒级增量热更与自动重启。
+
+---
+
+### 🛠️ 本次更新内容
+
+1. **修复 `pythonw.exe` 环境下增量替换脚本静默退出的致命 Bug (`common/incremental_updater.py`)**
+   - `launch_swap_script` 原先使用 `DETACHED_PROCESS` 从无控制台窗口的 `pythonw.exe` 启动 `powershell.exe`，在 Windows PowerShell 5.1 下会静默退出导致未应用文件也未重启。
+   - 现改为 `CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP` + `DEVNULL` 标准句柄与 `close_fds=True`，并增加目标目录无写权限时的 UAC 提权兜底、全流程 `try/catch` 备份保护与 `update.log` 追踪。
+2. **新增「增量更新」与「完整包安装」并列双选并修复并发竞态 (`common/app_updater.py`)**
+   - 更新弹窗新增独立的 **「📦 完整包安装」** 按钮与主 **「⚡ 增量更新」** 按钮并列展示，支持用户随时自主选择。
+   - 增量差异比对期间锁定主按钮为 `🔍 正在计算增量差异...`，避免提前点击误落全量下载；引入下载互斥锁，防止后台差异结果返回后重新启用按钮造成全量/增量同时下载与进度条覆盖。
+   - 完整包下载新增基于资产 `expected_size` 的精确大小校验，防止镜像断流截断；退出与线程回收（含 `fetch_worker`）逻辑更稳健。
+3. **包含 `v3.3.13` 全部 DLSS 5 + 模式 B 共存修复**
+   - 包含 `DisableHudless = true` 登录防闪退、`[DLSSNR_Proxy] EnableNR = 1` 修复 SF PLUS 4.2.0 锁死关闭、以及 OptiScaler v10 FidelityFX 复制补全等全部修正。
+
+---
+
 # ⚡ DM-Toolbox (DM工具箱) v3.3.13 · DLSS 5 + 多帧生成模式 B 共存稳定性修复
 
 **本版为 `v3.3.12` 的增量热更（已装 `v3.3.12` 的用户仅需下载约 2 MB `DM-BOX-code.zip` 即可升级），重点修复 DLSS 5（SF PLUS 4.2.0）与多帧生成模式 B（OptiScaler / XeFG）共存时的登录闪退与开关锁死问题。**

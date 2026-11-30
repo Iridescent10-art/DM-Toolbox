@@ -219,7 +219,7 @@ class CheckUpdateWorker(QThread):
                 return
             try:
                 req = urllib.request.Request(url, headers=headers)
-                with urllib.request.urlopen(req, timeout=8) as resp:
+                with urllib.request.urlopen(req, timeout=5) as resp:
                     if resp.status == 200:
                         data = json.loads(resp.read().decode("utf-8"))
                         if isinstance(data, list) and len(data) > 0:
@@ -317,7 +317,7 @@ class DownloadInstallerWorker(QThread):
     status_msg = Signal(str)            # status text updates (e.g. automatic failover notifications)
     finished = Signal(bool, str, str)   # success, output_path, error_msg
 
-    def __init__(self, candidate_urls: Any, dest_path: str, mirror_prefix: str = ""):
+    def __init__(self, candidate_urls: Any, dest_path: str, mirror_prefix: str = "", expected_size: int = 0):
         super().__init__()
         if isinstance(candidate_urls, str):
             if mirror_prefix:
@@ -330,6 +330,7 @@ class DownloadInstallerWorker(QThread):
             self.candidate_urls = list(candidate_urls)
 
         self.dest_path = dest_path
+        self.expected_size = int(expected_size or 0)
         self._is_cancelled = False
         self._active_resp = None
 
@@ -399,8 +400,17 @@ class DownloadInstallerWorker(QThread):
                                 last_time = now
                                 last_downloaded = downloaded
 
-                # Verification: file size > 1MB
-                if temp_file.exists() and temp_file.stat().st_size > 1024 * 1024:
+                        if downloaded > 0:
+                            self.progress.emit(downloaded, max(total_bytes, downloaded), 0.0)
+
+                # Verification: exact size when known, else > 1MB
+                actual_sz = temp_file.stat().st_size if temp_file.exists() else 0
+                if self.expected_size > 0:
+                    size_ok = (actual_sz == self.expected_size)
+                else:
+                    size_ok = (actual_sz > 1024 * 1024)
+
+                if size_ok:
                     if dest_file.exists():
                         try:
                             dest_file.unlink()
@@ -410,7 +420,13 @@ class DownloadInstallerWorker(QThread):
                     self.finished.emit(True, str(dest_file), "")
                     return
                 else:
-                    last_err = "下载文件不完整或大小异常"
+                    last_err = (
+                        f"下载文件不完整 ({actual_sz} / {self.expected_size} 字节)"
+                        if self.expected_size > 0
+                        else "下载文件不完整或大小异常"
+                    )
+                    if temp_file.exists():
+                        temp_file.unlink(missing_ok=True)
             except Exception as e:
                 last_err = str(e)
                 if temp_file.exists():
@@ -459,7 +475,7 @@ class PlanIncrementalUpdateWorker(QThread):
                 return
             try:
                 req = urllib.request.Request(url, headers=headers)
-                with urllib.request.urlopen(req, timeout=8) as resp:
+                with urllib.request.urlopen(req, timeout=5) as resp:
                     if resp.status == 200:
                         data = json.loads(resp.read().decode("utf-8"))
                         if isinstance(data, dict) and data.get("files") is not None:
@@ -652,6 +668,9 @@ class AppUpdateDialog(QDialog):
         self.download_worker: Optional[DownloadInstallerWorker] = None
         self.inc_download_worker: Optional[DownloadIncrementalWorker] = None
         self.plan_worker: Optional[PlanIncrementalUpdateWorker] = None
+        self.fetch_worker: Optional[CheckUpdateWorker] = None
+        self._plan_pending: bool = False
+        self._active_download_kind: Optional[str] = None
         self.downloaded_installer_path: Optional[str] = None
 
         self.speed_test_worker: Optional[MirrorSpeedTestWorker] = None
@@ -825,13 +844,21 @@ class AppUpdateDialog(QDialog):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(10)
 
-        self.btn_web = QPushButton("🌐 前往 GitHub Release 网页")
+        self.btn_web = QPushButton("🌐 Release 网页")
         self.btn_web.setMinimumHeight(36)
         self.btn_web.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_web.setToolTip("在浏览器中打开 GitHub Release 发布页面")
         self.btn_web.clicked.connect(self._open_web_releases)
         btn_row.addWidget(self.btn_web)
 
         btn_row.addStretch()
+
+        self.btn_download_full = QPushButton("📦 完整包安装")
+        self.btn_download_full.setMinimumHeight(36)
+        self.btn_download_full.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_download_full.setVisible(False)
+        self.btn_download_full.clicked.connect(self._start_full_download)
+        btn_row.addWidget(self.btn_download_full)
 
         self.btn_download = QPushButton("⬇️ 立即下载安装")
         self.btn_download.setObjectName("PrimaryButton")
@@ -1160,6 +1187,97 @@ class AppUpdateDialog(QDialog):
             self.combo_versions.setCurrentIndex(0)
             self._on_version_selected(0)
 
+    def _is_downloading(self) -> bool:
+        return self._active_download_kind is not None
+
+    def _set_download_controls_enabled(self, enabled: bool):
+        self.btn_refresh.setEnabled(enabled)
+        self.combo_versions.setEnabled(enabled)
+        self.combo_mirror.setEnabled(enabled)
+        self.btn_speed_test.setEnabled(enabled)
+        self.btn_close.setText("关闭" if enabled else "取消下载")
+        if not enabled:
+            self.btn_download.setEnabled(False)
+            self.btn_download_full.setEnabled(False)
+        else:
+            self._refresh_action_buttons()
+
+    def _refresh_action_buttons(self):
+        """Update primary & full-installer action buttons cleanly without racing downloads."""
+        if self._is_downloading():
+            return
+
+        if not self.selected_release:
+            self.btn_download.setEnabled(False)
+            self.btn_download.setText("暂无可用版本")
+            self.btn_download_full.setVisible(False)
+            return
+
+        tag = self.selected_release.get("tag_name", "")
+        has_exe = bool(self.selected_asset)
+        exe_mb = (self.selected_asset.get("size", 0) / (1024 * 1024)) if has_exe else 0.0
+        plan = self.incremental_plan
+
+        if self._plan_pending:
+            self.btn_download.setEnabled(False)
+            self.btn_download.setText("🔍 正在计算增量差异...")
+            self.btn_download.setToolTip("正在对比本地文件与目标版本清单，计算完成后可启用增量更新")
+            if has_exe:
+                self.btn_download_full.setVisible(True)
+                self.btn_download_full.setEnabled(True)
+                self.btn_download_full.setText(f"📦 完整包安装 ({exe_mb:.1f} MB)")
+                self.btn_download_full.setToolTip("不等待增量检测，直接下载完整 DM-BOX.exe 安装包进行全量更新")
+            else:
+                self.btn_download_full.setVisible(False)
+            return
+
+        if plan and plan.get("mode") == "incremental":
+            inc_mb = max(0.01, plan.get("download_bytes", 0) / (1024 * 1024))
+            changed_n = len(plan.get("changed_files") or [])
+            pack_names = ", ".join(p.get("name", "") for p in (plan.get("packs_to_download") or []))
+            self.btn_download.setEnabled(True)
+            self.btn_download.setText(f"⚡ 增量更新到 {tag} (~{inc_mb:.2f} MB)")
+            self.btn_download.setToolTip(f"仅下载 {changed_n} 个差异文件 ({pack_names})，校验 SHA-256 后自动热替换")
+            if has_exe:
+                self.btn_download_full.setVisible(True)
+                self.btn_download_full.setEnabled(True)
+                self.btn_download_full.setText(f"📦 完整包安装 ({exe_mb:.1f} MB)")
+                self.btn_download_full.setToolTip("改用完整 DM-BOX.exe 安装向导进行全量覆盖安装")
+            else:
+                self.btn_download_full.setVisible(False)
+            return
+
+        if plan and plan.get("mode") == "up_to_date":
+            self.btn_download.setEnabled(False)
+            self.btn_download.setText(f"🟢 已同步 {tag} (无需增量)")
+            self.btn_download.setToolTip(plan.get("reason", "本地文件已与目标版本完全一致"))
+            if has_exe:
+                self.btn_download_full.setVisible(True)
+                self.btn_download_full.setEnabled(True)
+                self.btn_download_full.setText(f"🔄 完整包重装 ({exe_mb:.1f} MB)")
+                self.btn_download_full.setToolTip("如需修复或全新覆盖，可下载完整 DM-BOX.exe 安装包")
+            else:
+                self.btn_download_full.setVisible(False)
+            return
+
+        # Full-only fallback (release lacks manifest, or runtime changed / delta too large)
+        self.btn_download_full.setVisible(False)
+        if has_exe:
+            self.btn_download.setEnabled(True)
+            cmp_target = parse_version_tuple(tag)
+            cmp_cur = parse_version_tuple(APP_VERSION)
+            if cmp_target > cmp_cur:
+                self.btn_download.setText(f"📦 完整包更新到 {tag} ({exe_mb:.1f} MB)")
+            elif cmp_target == cmp_cur:
+                self.btn_download.setText(f"🔄 完整包重装 {tag} ({exe_mb:.1f} MB)")
+            else:
+                self.btn_download.setText(f"⏮️ 完整包回退到 {tag} ({exe_mb:.1f} MB)")
+            self.btn_download.setToolTip((plan or {}).get("reason") or "下载完整 DM-BOX.exe 安装向导")
+        else:
+            self.btn_download.setEnabled(False)
+            self.btn_download.setText("暂无可用安装程序")
+            self.btn_download.setToolTip("")
+
     def _on_version_selected(self, index: int):
         if index < 0 or index >= len(self.releases_data):
             return
@@ -1190,30 +1308,24 @@ class AppUpdateDialog(QDialog):
         self.selected_manifest_asset = manifest_asset
         self.incremental_plan = None
         self.remote_manifest = {}
+        self._plan_pending = False
 
         if self.plan_worker and self.plan_worker.isRunning():
             self.plan_worker.cancel()
 
+        exe_mb = (installer_asset.get("size", 0) / (1024 * 1024)) if installer_asset else 0.0
         if installer_asset:
-            size_mb = installer_asset.get("size", 0) / (1024 * 1024)
-            self.lbl_rel_size.setText(f"安装包: <b>{installer_asset.get('name')}</b> ({size_mb:.2f} MB)")
-            self.btn_download.setEnabled(True)
-            if parse_version_tuple(tag) > parse_version_tuple(APP_VERSION):
-                self.btn_download.setText(f"🚀 立即更新到 {tag}")
-            elif parse_version_tuple(tag) == parse_version_tuple(APP_VERSION):
-                self.btn_download.setText(f"🔄 重新下载安装 {tag}")
-            else:
-                self.btn_download.setText(f"⏮️ 回退安装 {tag}")
+            self.lbl_rel_size.setText(f"安装包: <b>{installer_asset.get('name')}</b> ({exe_mb:.2f} MB)")
         else:
             self.lbl_rel_size.setText("安装包: <span style='color: #EF4444;'>未随此版本提供 exe</span>")
-            self.btn_download.setEnabled(False)
-            self.btn_download.setText("暂无可用安装程序")
 
         # If release includes incremental manifest, asynchronously compute file diff plan
         if manifest_asset and manifest_asset.get("browser_download_url"):
-            exe_mb = (installer_asset.get("size", 0) / (1024 * 1024)) if installer_asset else 0.0
+            self._plan_pending = True
             if installer_asset:
                 self.lbl_rel_size.setText(f"🔍 正在计算增量差异... (完整包 {exe_mb:.2f} MB)")
+            else:
+                self.lbl_rel_size.setText("🔍 正在计算增量差异...")
             manifest_urls = self._get_download_candidate_urls(manifest_asset["browser_download_url"])
             self.plan_worker = PlanIncrementalUpdateWorker(
                 tag=tag,
@@ -1225,6 +1337,8 @@ class AppUpdateDialog(QDialog):
             self.plan_worker.finished.connect(self._on_incremental_plan_ready)
             self.plan_worker.start()
 
+        self._refresh_action_buttons()
+
         # Render release notes
         body = release.get("body", "")
         html = markdown_to_html(body, is_dark=self.is_dark)
@@ -1233,6 +1347,7 @@ class AppUpdateDialog(QDialog):
     def _on_incremental_plan_ready(self, tag: str, plan: dict, remote_manifest: dict):
         if not self.selected_release or self.selected_release.get("tag_name") != tag:
             return
+        self._plan_pending = False
         self.incremental_plan = plan
         self.remote_manifest = remote_manifest or {}
         exe_mb = (self.selected_asset.get("size", 0) / (1024 * 1024)) if self.selected_asset else 0.0
@@ -1244,8 +1359,6 @@ class AppUpdateDialog(QDialog):
             self.lbl_rel_size.setText(
                 f"⚡ 增量更新: <b>约 {inc_mb:.2f} MB</b> ({changed_n} 个差异文件 · 完整包 {exe_mb:.2f} MB)"
             )
-            self.btn_download.setEnabled(True)
-            self.btn_download.setText(f"⚡ 增量更新到 {tag} (~{inc_mb:.2f} MB)")
         elif mode == "up_to_date":
             self.lbl_rel_size.setText(
                 f"🟢 文件一致: <b>本地已与 {tag} 完全同步</b> (完整包 {exe_mb:.2f} MB)"
@@ -1257,9 +1370,24 @@ class AppUpdateDialog(QDialog):
                     f"安装包: <b>{self.selected_asset.get('name')}</b> ({exe_mb:.2f} MB) · {reason}"
                 )
 
+        # Guard: if a full download was already started explicitly, never re-enable/mutate buttons!
+        if not self._is_downloading():
+            self._refresh_action_buttons()
+
     def _start_download(self):
+        if self._is_downloading():
+            return
+        if self._plan_pending:
+            return
         if self.incremental_plan and self.incremental_plan.get("mode") == "incremental":
             self._start_incremental_download()
+            return
+        if self.incremental_plan and self.incremental_plan.get("mode") == "up_to_date":
+            return
+        self._start_full_download()
+
+    def _start_full_download(self):
+        if self._is_downloading():
             return
 
         if not self.selected_asset:
@@ -1271,24 +1399,25 @@ class AppUpdateDialog(QDialog):
             ModernDialog.warning(self, "下载失败", "安装包下载链接无效。")
             return
 
+        if self._plan_pending and self.plan_worker and self.plan_worker.isRunning():
+            self._plan_pending = False
+            self.plan_worker.cancel()
+
         tag = self.selected_release.get("tag_name", "update")
         target_dir = CACHE_ROOT / "updates"
         target_dir.mkdir(parents=True, exist_ok=True)
         dest_path = str(target_dir / f"DM-BOX-{tag}.exe")
+        expected_sz = int(self.selected_asset.get("size") or 0)
 
         # Switch UI to downloading state
+        self._active_download_kind = "full"
         self.progress_frame.setVisible(True)
         self.bar_download.setValue(0)
-        self.lbl_progress.setText("正在连接下载服务器并优选最快节点...")
-        self.btn_download.setEnabled(False)
-        self.btn_refresh.setEnabled(False)
-        self.combo_versions.setEnabled(False)
-        self.combo_mirror.setEnabled(False)
-        self.btn_speed_test.setEnabled(False)
-        self.btn_close.setText("取消下载")
+        self.lbl_progress.setText("正在连接下载服务器获取完整安装包...")
+        self._set_download_controls_enabled(False)
 
         candidate_urls = self._get_download_candidate_urls(download_url)
-        self.download_worker = DownloadInstallerWorker(candidate_urls, dest_path)
+        self.download_worker = DownloadInstallerWorker(candidate_urls, dest_path, expected_size=expected_sz)
         self.download_worker.progress.connect(self._on_download_progress)
         self.download_worker.status_msg.connect(self._on_download_status_msg)
         self.download_worker.finished.connect(self._on_download_finished)
@@ -1310,23 +1439,19 @@ class AppUpdateDialog(QDialog):
             self.lbl_progress.setText(f"正在下载: <b>{dl_mb:.1f} MB</b>")
 
     def _on_download_finished(self, success: bool, file_path: str, err: str):
-        self.btn_download.setEnabled(True)
-        self.btn_refresh.setEnabled(True)
-        self.combo_versions.setEnabled(True)
-        self.combo_mirror.setEnabled(True)
-        self.btn_speed_test.setEnabled(True)
-        self.btn_close.setText("关闭")
+        self._active_download_kind = None
+        self._set_download_controls_enabled(True)
 
         if not success:
             if err == "用户已取消下载":
-                self.lbl_progress.setText("⏹️ 下载已取消。可随时重新点击『下载安装』。")
+                self.lbl_progress.setText("⏹️ 下载已取消。可随时重新点击更新。")
                 return
             self.lbl_progress.setText(f"<span style='color: #EF4444;'>下载失败: {err}</span>")
             warn_msg = f"更新安装包下载中断:\n{err}\n\n建议尝试点击『⚡ 重新测速』或切换不同镜像源后重试。"
             ModernDialog.warning(self, "下载失败", warn_msg)
             return
 
-        self.lbl_progress.setText("✅ 下载完成！校验通过。")
+        self.lbl_progress.setText("✅ 完整安装包下载完成！校验通过。")
         self.bar_download.setValue(100)
         self.downloaded_installer_path = file_path
 
@@ -1351,16 +1476,18 @@ class AppUpdateDialog(QDialog):
                 DETACHED_PROCESS = 0x00000008
                 creation_flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
                 subprocess.Popen([file_path], creationflags=creation_flags)
+                self.accept()
                 QApplication.quit()
-                sys.exit(0)
             except Exception as e:
                 ModernDialog.warning(self, "启动安装向导失败", f"无法自动启动安装程序:\n{e}\n\n请手动双击运行该文件:\n{file_path}")
 
     def _start_incremental_download(self):
+        if self._is_downloading():
+            return
         plan = self.incremental_plan or {}
         packs_raw = plan.get("packs_to_download") or []
         if not packs_raw:
-            ModernDialog.warning(self, "增量信息异常", "未找到可下载的增量包，请重试。")
+            ModernDialog.warning(self, "增量信息异常", "未找到可下载的增量包，请重试或选择完整包安装。")
             return
 
         tag = self.selected_release.get("tag_name", "update")
@@ -1371,15 +1498,11 @@ class AppUpdateDialog(QDialog):
             item["candidate_urls"] = self._get_download_candidate_urls(p["url"])
             packs_prepared.append(item)
 
+        self._active_download_kind = "incremental"
         self.progress_frame.setVisible(True)
         self.bar_download.setValue(0)
         self.lbl_progress.setText("正在连接下载服务器获取增量补丁包...")
-        self.btn_download.setEnabled(False)
-        self.btn_refresh.setEnabled(False)
-        self.combo_versions.setEnabled(False)
-        self.combo_mirror.setEnabled(False)
-        self.btn_speed_test.setEnabled(False)
-        self.btn_close.setText("取消下载")
+        self._set_download_controls_enabled(False)
 
         self.inc_download_worker = DownloadIncrementalWorker(
             packs_with_candidates=packs_prepared,
@@ -1393,19 +1516,15 @@ class AppUpdateDialog(QDialog):
         self.inc_download_worker.start()
 
     def _on_incremental_download_finished(self, success: bool, work_dir_str: str, err: str):
-        self.btn_download.setEnabled(True)
-        self.btn_refresh.setEnabled(True)
-        self.combo_versions.setEnabled(True)
-        self.combo_mirror.setEnabled(True)
-        self.btn_speed_test.setEnabled(True)
-        self.btn_close.setText("关闭")
+        self._active_download_kind = None
+        self._set_download_controls_enabled(True)
 
         if not success:
             if err == "用户已取消下载":
                 self.lbl_progress.setText("⏹️ 增量下载已取消。可随时重新点击更新。")
                 return
             self.lbl_progress.setText(f"<span style='color: #EF4444;'>增量更新失败: {err}</span>")
-            ModernDialog.warning(self, "增量更新失败", f"增量包下载或校验失败:\n{err}\n\n建议点击『⚡ 重新测速』后重试。")
+            ModernDialog.warning(self, "增量更新失败", f"增量包下载或校验失败:\n{err}\n\n建议点击『⚡ 重新测速』后重试，或直接使用完整包安装。")
             return
 
         self.lbl_progress.setText("✅ 增量补丁下载并校验通过！")
@@ -1441,9 +1560,9 @@ class AppUpdateDialog(QDialog):
                     new_version=new_ver,
                     parent_pid=os.getpid(),
                 )
-                launch_swap_script(script_file)
+                launch_swap_script(script_file, app_dir=APP_ROOT)
+                self.accept()
                 QApplication.quit()
-                sys.exit(0)
             except Exception as e:
                 ModernDialog.warning(self, "应用增量更新失败", f"无法启动自动替换脚本:\n{e}")
 
@@ -1473,14 +1592,16 @@ class AppUpdateDialog(QDialog):
                 w.cancel()
                 w.wait(2500)
 
-        if self.plan_worker:
+        for w in (self.plan_worker, self.fetch_worker):
+            if not w:
+                continue
             try:
-                self.plan_worker.finished.disconnect()
+                w.finished.disconnect()
             except Exception:
                 pass
-            if self.plan_worker.isRunning():
-                self.plan_worker.cancel()
-                self.plan_worker.wait(1500)
+            if w.isRunning():
+                w.cancel()
+                w.wait(1500)
 
         if hasattr(self, "speed_test_worker") and self.speed_test_worker:
             try:

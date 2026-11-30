@@ -194,6 +194,51 @@ def test_swap_rollback_on_missing_staged_file(tmp_path: Path):
     assert (app_dir / "common" / "app_updater.py").read_text(encoding="utf-8") == "# ORIGINAL\n"
 
 
+def test_launch_swap_script_from_pythonw_gui_subsystem(tmp_path: Path):
+    """Regression: powershell.exe silently aborts under DETACHED_PROCESS when launched from pythonw.exe.
+
+    Verify launch_swap_script executes end-to-end when called from a real GUI-subsystem pythonw.exe.
+    """
+    import time
+    pyw = Path(sys.executable).with_name("pythonw.exe")
+    if not pyw.is_file():
+        return
+
+    app_dir = _make_fake_dist(tmp_path / "pyw_app", code_text="OLD")
+    work_dir = tmp_path / "pyw_work"
+    stage_dir = work_dir / "stage"
+    (stage_dir / "common").mkdir(parents=True)
+    (stage_dir / "common" / "app_updater.py").write_text("# NEW_FROM_PYW\n", encoding="utf-8")
+    (stage_dir / MANIFEST_FILENAME).write_text('{"version":"3.3.14"}', encoding="utf-8")
+
+    script = generate_swap_script(
+        app_dir=app_dir,
+        stage_dir=stage_dir,
+        work_dir=work_dir,
+        changed_paths=["common/app_updater.py"],
+        deleted_paths=[],
+        new_version="3.3.14",
+        parent_pid=0,
+        restart_exe=None,
+    )
+    runner = tmp_path / "run_from_pyw.py"
+    runner.write_text(
+        f"import sys; sys.path.insert(0, r'{ROOT_DIR}'); "
+        f"from pathlib import Path; from common.incremental_updater import launch_swap_script; "
+        f"launch_swap_script(Path(r'{script}'), app_dir=Path(r'{app_dir}'))\n",
+        encoding="utf-8",
+    )
+    subprocess.run([str(pyw), str(runner)], check=True)
+
+    target = app_dir / "common" / "app_updater.py"
+    for _ in range(40):
+        if target.read_text(encoding="utf-8") == "# NEW_FROM_PYW\n":
+            break
+        time.sleep(0.2)
+    assert target.read_text(encoding="utf-8") == "# NEW_FROM_PYW\n"
+    assert (work_dir / "update.log").is_file()
+
+
 def test_app_update_dialog_incremental_ui_state(tmp_path: Path):
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from PySide6.QtWidgets import QApplication
@@ -212,26 +257,70 @@ def test_app_update_dialog_incremental_ui_state(tmp_path: Path):
                     "name": "DM-BOX.exe",
                     "size": 800 * 1024 * 1024,
                     "browser_download_url": "https://example.com/DM-BOX.exe",
-                }
+                },
+                {
+                    "name": "update-manifest.json",
+                    "size": 4096,
+                    "browser_download_url": "https://example.com/update-manifest.json",
+                },
             ],
         }
     ]
     dlg = AppUpdateDialog(parent=None, is_dark=False, preloaded_releases=mock_releases)
+
+    # While incremental plan is still computing, primary incremental button must be disabled
+    # so clicking early cannot accidentally fall through into a 800MB full download,
+    # while the explicit Full Installer button remains available.
+    assert dlg._plan_pending is True
+    assert dlg.btn_download.isEnabled() is False
+    assert "正在计算增量差异" in dlg.btn_download.text()
+    assert not dlg.btn_download_full.isHidden()
+    assert dlg.btn_download_full.isEnabled() is True
+    assert "完整包" in dlg.btn_download_full.text()
+
+    # Stop background workers cleanly before driving deterministic UI states
+    if dlg.plan_worker and dlg.plan_worker.isRunning():
+        dlg.plan_worker.cancel()
+        dlg.plan_worker.wait(2000)
+
     fake_manifest = {"schema": 1, "version": "9.9.9", "files": [], "packs": {}}
-    dlg._on_incremental_plan_ready(
-        "v9.9.9",
-        {
-            "mode": "incremental",
-            "version": "9.9.9",
-            "download_bytes": 2 * 1024 * 1024,
-            "changed_files": [{"path": "common/app_updater.py", "size": 100, "sha256": "abc", "pack": "code"}],
-            "deleted_files": [],
-            "packs_to_download": [{"key": "code", "name": "DM-BOX-code.zip", "size": 2 * 1024 * 1024, "url": "https://example.com/DM-BOX-code.zip"}],
-        },
-        fake_manifest,
-    )
+    inc_plan = {
+        "mode": "incremental",
+        "version": "9.9.9",
+        "download_bytes": 2 * 1024 * 1024,
+        "changed_files": [{"path": "common/app_updater.py", "size": 100, "sha256": "abc", "pack": "code"}],
+        "deleted_files": [],
+        "packs_to_download": [{"key": "code", "name": "DM-BOX-code.zip", "size": 2 * 1024 * 1024, "url": "https://example.com/DM-BOX-code.zip"}],
+    }
+    dlg._on_incremental_plan_ready("v9.9.9", inc_plan, fake_manifest)
     assert "增量更新" in dlg.lbl_rel_size.text()
     assert "增量更新到 v9.9.9" in dlg.btn_download.text()
+    assert dlg.btn_download.isEnabled() is True
+    assert not dlg.btn_download_full.isHidden()
+    assert dlg.btn_download_full.isEnabled() is True
+
+    # Simulate an active full download in progress: late incremental plan arrival
+    # MUST NOT re-enable or change the download buttons.
+    dlg._active_download_kind = "full"
+    dlg._set_download_controls_enabled(False)
+    dlg.btn_download.setText("🔍 正在计算增量差异...")
+    dlg._on_incremental_plan_ready("v9.9.9", inc_plan, fake_manifest)
+    assert dlg.btn_download.isEnabled() is False
+    assert dlg.btn_download_full.isEnabled() is False
+    assert dlg.btn_download.text() == "🔍 正在计算增量差异..."
+
+    # Completing download restores both Incremental and Full options cleanly
+    dlg._on_download_finished(False, "", "用户已取消下载")
+    assert dlg._is_downloading() is False
+    assert dlg.btn_download.isEnabled() is True
+    assert "增量更新到 v9.9.9" in dlg.btn_download.text()
+    assert dlg.btn_download_full.isEnabled() is True
+
+    # When already up-to-date, incremental button is disabled while full reinstall stays enabled
+    dlg._on_incremental_plan_ready("v9.9.9", {"mode": "up_to_date", "reason": "一致"}, fake_manifest)
+    assert dlg.btn_download.isEnabled() is False
+    assert dlg.btn_download_full.isEnabled() is True
+
     if dlg.speed_test_worker and dlg.speed_test_worker.isRunning():
         dlg.speed_test_worker.cancel()
         dlg.speed_test_worker.wait(2000)

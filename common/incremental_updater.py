@@ -446,6 +446,7 @@ def generate_swap_script(
     script_file = work_dir / "dm_apply_update.ps1"
     backup_dir = work_dir / "backup"
     err_log = work_dir / "update_error.log"
+    run_log = work_dir / "update.log"
 
     plan_payload = {
         "changed_files": [normalize_rel_path(p) for p in changed_paths] + [MANIFEST_FILENAME],
@@ -459,6 +460,7 @@ def generate_swap_script(
         restart_block = f"""
 $exePath = Join-Path $AppDir {_ps_quote(restart_exe)}
 if (Test-Path -LiteralPath $exePath) {{
+    Write-UpdateLog "Starting $exePath"
     Start-Process -FilePath $exePath -WorkingDirectory $AppDir | Out-Null
 }}
 """
@@ -470,8 +472,16 @@ $BackupDir = {_ps_quote(str(backup_dir))}
 $WorkDir = {_ps_quote(str(work_dir))}
 $PlanFile = {_ps_quote(str(plan_file))}
 $ErrLog = {_ps_quote(str(err_log))}
+$RunLog = {_ps_quote(str(run_log))}
 $ParentPid = {int(parent_pid)}
 $NewVersion = {_ps_quote(plan_payload['new_version'])}
+
+function Write-UpdateLog([string]$Text) {{
+    try {{
+        $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
+        Add-Content -LiteralPath $RunLog -Value "[$ts] $Text" -Encoding UTF8 -ErrorAction SilentlyContinue
+    }} catch {{}}
+}}
 
 function Wait-ProcessExit([int]$TargetPid, [int]$MaxSeconds = 30) {{
     for ($i = 0; $i -lt ($MaxSeconds * 4); $i++) {{
@@ -480,6 +490,8 @@ function Wait-ProcessExit([int]$TargetPid, [int]$MaxSeconds = 30) {{
         Start-Sleep -Milliseconds 250
     }}
 }}
+
+Write-UpdateLog "Updater started (ParentPid=$ParentPid, Target=v$NewVersion, AppDir=$AppDir)"
 
 if ($ParentPid -gt 0) {{
     Wait-ProcessExit -TargetPid $ParentPid -MaxSeconds 30
@@ -501,16 +513,16 @@ for ($w = 0; $w -lt 40; $w++) {{
     Start-Sleep -Milliseconds 250
 }}
 
-$plan = Get-Content -LiteralPath $PlanFile -Raw -Encoding UTF8 | ConvertFrom-Json
-if (Test-Path -LiteralPath $BackupDir) {{
-    Remove-Item -LiteralPath $BackupDir -Recurse -Force -ErrorAction SilentlyContinue
-}}
-New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
-
 $swapped = New-Object System.Collections.Generic.List[string]
 $removed = New-Object System.Collections.Generic.List[string]
 
 try {{
+    $plan = Get-Content -LiteralPath $PlanFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (Test-Path -LiteralPath $BackupDir) {{
+        Remove-Item -LiteralPath $BackupDir -Recurse -Force -ErrorAction SilentlyContinue
+    }}
+    New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
+
     foreach ($rel in $plan.changed_files) {{
         $winRel = $rel.Replace('/', '\\')
         $src = Join-Path $StageDir $winRel
@@ -552,9 +564,12 @@ try {{
             Set-ItemProperty -Path $regPath -Name 'DisplayVersion' -Value $NewVersion -ErrorAction SilentlyContinue
         }}
     }}
+
+    Write-UpdateLog "Swap completed: $($swapped.Count) updated, $($removed.Count) deleted."
 }}
 catch {{
     $msg = "Incremental update failed: $($_.Exception.Message)"
+    Write-UpdateLog $msg
     Set-Content -LiteralPath $ErrLog -Value $msg -Encoding UTF8 -ErrorAction SilentlyContinue
     # Rollback modified and deleted files
     for ($i = $swapped.Count - 1; $i -ge 0; $i--) {{
@@ -594,13 +609,29 @@ exit 0
     return script_file
 
 
-def launch_swap_script(script_file: Path) -> None:
-    """Launch the generated PowerShell swapper detached so the current process can exit."""
-    CREATE_NEW_PROCESS_GROUP = 0x00000200
-    DETACHED_PROCESS = 0x00000008
-    creation_flags = (DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP) if sys.platform == "win32" else 0
-    cmd = [
-        "powershell.exe",
+def _dir_needs_elevation(app_dir: Optional[Path]) -> bool:
+    if app_dir is None or sys.platform != "win32":
+        return False
+    probe = Path(app_dir) / f".dm_write_test_{os.getpid()}"
+    try:
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return False
+    except PermissionError:
+        return True
+    except Exception:
+        return False
+
+
+def launch_swap_script(script_file: Path, app_dir: Optional[Path] = None) -> None:
+    """Launch the generated PowerShell swapper cleanly from GUI (pythonw.exe) or console Python.
+
+    IMPORTANT: Do NOT use DETACHED_PROCESS when launching powershell.exe from pythonw.exe —
+    Windows PowerShell 5.1 exits silently before executing the script under DETACHED_PROCESS
+    when the parent GUI subsystem process has no console handles. CREATE_NO_WINDOW with DEVNULL
+    std handles works reliably in both python.exe and pythonw.exe.
+    """
+    args = [
         "-NoProfile",
         "-ExecutionPolicy",
         "Bypass",
@@ -609,4 +640,21 @@ def launch_swap_script(script_file: Path) -> None:
         "-File",
         str(script_file),
     ]
-    subprocess.Popen(cmd, creationflags=creation_flags)
+    if sys.platform == "win32" and _dir_needs_elevation(app_dir):
+        import ctypes
+        arg_str = subprocess.list2cmdline(args)
+        rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", "powershell.exe", arg_str, str(script_file.parent), 0)
+        if rc > 32:
+            return
+
+    CREATE_NEW_PROCESS_GROUP = 0x00000200
+    CREATE_NO_WINDOW = 0x08000000
+    creation_flags = (CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP) if sys.platform == "win32" else 0
+    subprocess.Popen(
+        ["powershell.exe", *args],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        creationflags=creation_flags,
+    )
