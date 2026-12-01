@@ -1,3 +1,20 @@
+# ⚡ DM-Toolbox (DM工具箱) v3.4.1 · 模式 A 独立 XeMFG 倍数锁死 2x 修复
+
+**彻底修复 app2 多帧生成模式 A（`MFGUnlocker v1.7.2`）启用独立 XeSS / XeMFG 插帧后，无论设置 3x～6x 仍被锁定在 2x 帧生成的问题。**
+
+---
+
+### 🛠️ 本次更新内容
+
+1. **修复模式 A 独立 XeMFG 锁定 2x 帧生成 (`apps/app2_mfg/core/ini_sync.py`)**
+   - 对照上游 `dashdogy/MFG-Unlocker v1.7.2`：默认 `xemfgStreamline=0`（Auto）会在支持 Streamline DLSS-G 的 DX12 游戏中走 `BehindStreamline` 挂靠路线并跳过直接交换链接管，导致 `sl.dlss_g.dll` 持续固定下发 1 个插帧（2x），无视 `xemfgFrames` 设定。
+   - 启用 `xemfg_standalone` 时自动向 `RTXMFG-Universal.json` 写入 **`"xemfgStreamline": 2`**（并在 INI `[XeMFG]` 写入 `Streamline=2`），按官方规范强制使用直接交换链接管，使 2x～6x 倍数设置正常生效；同时将 `xemfgFrames` 严格钳位在 `2..6`，防止非法值导致配置整份失效。
+2. **修复模式 A 反向同步与实时监听 (`apps/app2_mfg/core/ini_sync.py` / `gui_qt.py`)**
+   - `read_mode_a_reverse` 在启用独立 XeMFG 时优先读取 `RTXMFG-Universal.json` 的 `xemfgFrames`（及 INI `[XeMFG] Frames`），避免被 `[General] Multiplier` / `multiplier` 旧值覆盖。
+   - 文件监听器新增监控 `RTXMFG-Universal.json`，支持游戏内菜单修改 XeMFG 倍数后自动回传同步至工具箱。
+
+---
+
 # ⚡ DM-Toolbox (DM工具箱) v3.4.0 ·《极限竞速：地平线 6》正版共存闪退与 `FHC01` 根治修复
 
 **彻底修复《极限竞速：地平线 6》正版 Steam 同时开启 DLSS 5 与多帧生成（OptiScaler / XeFG）时的开屏闪退及进入游戏 `FHC01` (`DXGI_ERROR_DEVICE_HUNG`) 崩溃，实现全套功能稳定并行。**

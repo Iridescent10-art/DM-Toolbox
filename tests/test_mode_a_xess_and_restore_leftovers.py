@@ -29,6 +29,7 @@ def test_mode_a_xemfg_writes_standalone_without_dlss_overrides(tmp_path):
 
     data = json.loads((tmp_path / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
     assert data["xemfgStandalone"] == 1
+    assert data["xemfgStreamline"] == 2
     assert data["xemfgFrames"] == 3
     # 切到 XeSS 时不再向 DLSS 特性下发 SR / DLSS-G 预设
     assert data["overrideDlssPreset"] is False
@@ -38,7 +39,67 @@ def test_mode_a_xemfg_writes_standalone_without_dlss_overrides(tmp_path):
 
     ini = (tmp_path / "mfg_unlocker.ini").read_text(encoding="utf-8")
     assert "Standalone=1" in ini
+    assert "Streamline=2" in ini
+    assert "Frames=3" in ini
     assert "DLSSGPreset=Auto" in ini
+
+
+def test_mode_a_xemfg_multiplier_2_to_6_and_reverse_sync(tmp_path):
+    """独立 XeMFG 需固定 xemfgStreamline=2 且保留 2x~6x 倍数，反向同步优先读取 xemfgFrames。"""
+    for mult in (2, 3, 4, 5, 6):
+        case_dir = tmp_path / f"mult_{mult}"
+        case_dir.mkdir(parents=True, exist_ok=True)
+        ok = IniConfigManager.sync_mode_a_forward(
+            case_dir,
+            {
+                "multiplier": mult,
+                "dlss_preset": "M",
+                "dlssg_preset": "C",
+                "menu_key": "Backspace",
+                "xemfg_standalone": True,
+                "gpu_name": "NVIDIA GeForce RTX 4070",
+            },
+        )
+        assert ok is True
+        data = json.loads((case_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
+        assert data["xemfgStandalone"] == 1
+        assert data["xemfgStreamline"] == 2
+        assert data["xemfgFrames"] == mult
+        assert data["multiplier"] == mult
+
+    # 极端传入 multiplier=1 时 xemfgFrames 也不能低于 2，否则 MFG-Unlocker TryParseControl 会整份拒绝 JSON
+    clamp_dir = tmp_path / "clamp_low"
+    clamp_dir.mkdir(parents=True, exist_ok=True)
+    IniConfigManager.sync_mode_a_forward(clamp_dir, {"multiplier": 1, "xemfg_standalone": True})
+    clamp_data = json.loads((clamp_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
+    assert clamp_data["xemfgFrames"] == 2
+    assert clamp_data["xemfgStreamline"] == 2
+
+    # 模拟游戏内菜单改了 xemfgFrames=5 但 [General] Multiplier/multiplier 仍为 2 的情况
+    rev_dir = tmp_path / "reverse_xemfg"
+    rev_dir.mkdir(parents=True, exist_ok=True)
+    IniConfigManager.write_ini_sections(
+        rev_dir / "RTXMFG-UI.ini",
+        {"General": {"Multiplier": "2"}, "XeMFG": {"Standalone": "1", "Frames": "2"}},
+    )
+    (rev_dir / "RTXMFG-Universal.json").write_text(
+        json.dumps({"multiplier": 2, "xemfgStandalone": 1, "xemfgStreamline": 2, "xemfgFrames": 5}),
+        encoding="utf-8",
+    )
+    rev = IniConfigManager.read_mode_a_reverse(rev_dir)
+    assert rev is not None
+    assert rev["xemfg_standalone"] is True
+    assert rev["multiplier"] == 5
+
+    # 非独立 XeMFG (xemfgStandalone=0) 仍按普通 multiplier 反向同步
+    (rev_dir / "RTXMFG-Universal.json").write_text(
+        json.dumps({"multiplier": 2, "xemfgStandalone": 0, "xemfgFrames": 5}),
+        encoding="utf-8",
+    )
+    rev_dlssg = IniConfigManager.read_mode_a_reverse(rev_dir)
+    assert rev_dlssg is not None
+    assert rev_dlssg["xemfg_standalone"] is False
+    assert rev_dlssg["multiplier"] == 2
 
 
 def test_mode_a_dlssg_keeps_preset_overrides(tmp_path):
@@ -52,6 +113,7 @@ def test_mode_a_dlssg_keeps_preset_overrides(tmp_path):
     assert IniConfigManager.sync_mode_a_forward(tmp_path, config) is True
     data = json.loads((tmp_path / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
     assert data["xemfgStandalone"] == 0
+    assert data["xemfgStreamline"] == 0
     assert data["overrideDlssPreset"] is True
     assert data["dlssSrPreset"] == 13
     assert data["dlssgPreset"] == 3

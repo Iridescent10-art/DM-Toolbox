@@ -5361,13 +5361,14 @@ class ModernMFGGUI(QMainWindow):
         except Exception:
             pass
 
-        # Watch target INI files if they exist
+        # Watch target INI / JSON config files if they exist
         ini_candidates = [
             "OptiScaler.ini",
             "nvngx.ini",
             "ReShade.ini",
             "RTXMFG-UI.ini",
-            "mfg_unlocker.ini"
+            "mfg_unlocker.ini",
+            "RTXMFG-Universal.json",
         ]
         for name in ini_candidates:
             ini_p = target_dir / name

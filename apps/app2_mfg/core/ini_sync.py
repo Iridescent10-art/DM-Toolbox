@@ -1451,12 +1451,18 @@ class IniConfigManager:
                 sr_override = False
                 dlssg_preset_val = 0
                 clean_dlssg_name = "Auto"
+            multiplier_val = max(1, min(6, int(multiplier)))
+            xemfg_frames = max(2, min(6, multiplier_val))
+            # upstream MFG-Unlocker v1.7.2 默认 xemfgStreamline=0 (Auto) 会走 BehindStreamline
+            # 路线并跳过接管交换链，导致独立 XeMFG 在部分流线型游戏中被锁定在 2x (count=1)。
+            # 设为 2 (Off) 可按官方 docs/xemfg.md 强制直接走交换链接管，使 xemfgFrames 2..6 生效。
+            xemfg_streamline = 2 if xemfg_standalone else 0
             universal_data = {
                 "version": 41,
                 "followGame": True,
                 "mode": "follow",
-                "multiplier": multiplier,
-                "forcedMaximumMultiplier": multiplier,
+                "multiplier": multiplier_val,
+                "forcedMaximumMultiplier": multiplier_val,
                 "hotkey": vk_code,
                 "menuKey": menu_key,
                 "overrideDlssPreset": sr_override,
@@ -1468,7 +1474,8 @@ class IniConfigManager:
                 "enableImGui": not has_dlss5_a,
                 "overlayMenu": not has_dlss5_a,
                 "xemfgStandalone": 1 if xemfg_standalone else 0,
-                "xemfgFrames": multiplier,
+                "xemfgStreamline": xemfg_streamline,
+                "xemfgFrames": xemfg_frames,
                 "xemfgAllow1x": 0,
                 "xemfgDynamic": 0
             }
@@ -1479,11 +1486,13 @@ class IniConfigManager:
 
         has_dlss5_a = is_dlss5_present(target)
         sr_override_ini = not is_default
+        multiplier_val = max(1, min(6, int(multiplier)))
+        xemfg_frames = max(2, min(6, multiplier_val))
         updates = {
             "General": {
                 "MenuKey": menu_key,
                 "ToggleKey": str(vk_code),
-                "Multiplier": str(multiplier),
+                "Multiplier": str(multiplier_val),
                 "Preset": clean_preset_name,
                 "DLSSPreset": clean_preset_name,
                 "DLSSGPreset": clean_dlssg_name,
@@ -1501,7 +1510,8 @@ class IniConfigManager:
             },
             "XeMFG": {
                 "Standalone": "1" if xemfg_standalone else "0",
-                "Frames": str(multiplier),
+                "Streamline": "2" if xemfg_standalone else "0",
+                "Frames": str(xemfg_frames),
                 "Allow1X": "0",
                 "Dynamic": "0"
             }
@@ -1611,12 +1621,31 @@ class IniConfigManager:
         if "GpuNameOverride" in compat_sec:
             config["unlocked"] = (compat_sec["GpuNameOverride"] == "1")
 
-        # Reverse sync DLSS-G preset from RTXMFG-Universal.json and INI
+        xemfg_sec = data.get("XeMFG", {})
+        if "Standalone" in xemfg_sec:
+            config["xemfg_standalone"] = (xemfg_sec["Standalone"] in ["1", "true", "True"])
+        if config.get("xemfg_standalone") and "Frames" in xemfg_sec:
+            try:
+                config["multiplier"] = max(2, min(6, int(xemfg_sec["Frames"])))
+            except Exception:
+                pass
+
+        # Reverse sync DLSS-G preset and XeMFG state from RTXMFG-Universal.json and INI
         univ_json = target / "RTXMFG-Universal.json"
         if univ_json.exists():
             try:
                 with open(univ_json, "r", encoding="utf-8") as f:
                     u_data = json.load(f)
+                    if "xemfgStandalone" in u_data:
+                        try:
+                            config["xemfg_standalone"] = bool(int(u_data["xemfgStandalone"]))
+                        except Exception:
+                            config["xemfg_standalone"] = bool(u_data["xemfgStandalone"])
+                    if config.get("xemfg_standalone") and "xemfgFrames" in u_data:
+                        try:
+                            config["multiplier"] = max(2, min(6, int(u_data["xemfgFrames"])))
+                        except Exception:
+                            pass
                     if "multiplier" in u_data and "multiplier" not in config:
                         config["multiplier"] = int(u_data["multiplier"])
                     if "menuKey" in u_data and "menu_key" not in config:
@@ -1626,11 +1655,6 @@ class IniConfigManager:
                         config["dlssg_preset"] = g_map.get(int(u_data["dlssgPreset"]), "C")
                     if "unlocked" in u_data and "unlocked" not in config:
                         config["unlocked"] = bool(u_data["unlocked"])
-                    if "xemfgStandalone" in u_data:
-                        try:
-                            config["xemfg_standalone"] = bool(int(u_data["xemfgStandalone"]))
-                        except Exception:
-                            config["xemfg_standalone"] = bool(u_data["xemfgStandalone"])
             except Exception:
                 pass
 
