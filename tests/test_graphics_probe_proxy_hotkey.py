@@ -604,3 +604,130 @@ def test_game_detail_dialog_async_progress_bar_and_buttons(tmp_path, isolated_pr
         dlg.close()
         host.close()
         app.processEvents()
+
+
+def test_mode_a_hotkey_save_preserves_coex_winmm_proxy(tmp_path, monkeypatch):
+    import json
+    from PySide6.QtWidgets import QApplication, QWidget
+    import apps.app2_mfg.core.optiscaler_config as opt_cfg
+    from apps.app2_mfg.core.models import GameInfo, QualificationStatus
+    from apps.app2_mfg.core.ini_sync import IniConfigManager
+    from apps.app2_mfg.fluent_dialogs import OptiScalerPresetDialog
+
+    monkeypatch.setattr(opt_cfg, "get_preset_config_file", lambda fn="optiscaler_preset.json": tmp_path / "cfg" / fn)
+    (tmp_path / "cfg").mkdir(parents=True, exist_ok=True)
+
+    game_dir = tmp_path / "yysls_coex"
+    game_dir.mkdir(parents=True, exist_ok=True)
+    exe = game_dir / "yysls.exe"
+    exe.write_bytes(_build_synthetic_pe(True, ["kernel32.dll", "winmm.dll", "d3d11.dll"]))
+
+    reshade_bytes = b"MZ\x90\x00ReShade64 crosire"
+    dashdogy_bytes = b"MZ\x90\x00MFGUnlocker RTX40MFG"
+    (game_dir / "dxgi.dll").write_bytes(reshade_bytes)
+    (game_dir / ".dlss5_manifest.json").write_text(json.dumps({"mode": "B"}), encoding="utf-8")
+    (game_dir / "winmm.dll").write_bytes(dashdogy_bytes)
+    (game_dir / ".mfg_patch_manifest.json").write_text(
+        json.dumps({"active_backend": "dashdogy", "created_files": ["winmm.dll", "RTXMFG-UI.ini"]}),
+        encoding="utf-8",
+    )
+    (game_dir / ".mfg_coex_backup.json").write_text(
+        json.dumps({"backend": "A", "original_proxy": "dxgi.dll", "current_proxy": "winmm.dll", "adapted_for_dlss5": True}),
+        encoding="utf-8",
+    )
+    (game_dir / "RTXMFG-Universal.json").write_text(json.dumps({"hotkey": 8, "menuKey": "Backspace"}), encoding="utf-8")
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    game = GameInfo(
+        name="yysls",
+        source="manual",
+        install_dir=str(game_dir),
+        target_dir=str(game_dir),
+        exe_path=str(exe),
+        exe_name="yysls.exe",
+        qualification=QualificationStatus.QUALIFIED,
+        is_patched=True,
+        patched_backend="dashdogy",
+    )
+
+    host = QWidget()
+    host.resize(1024, 720)
+    host.show()
+    dlg = OptiScalerPresetDialog(host, is_dark=True, game=game, initial_mode="A")
+    try:
+        idx_f11 = dlg.combo_a_key.findData("F11")
+        assert idx_f11 >= 0
+        dlg.combo_a_key.setCurrentIndex(idx_f11)
+        idx_auto = dlg.combo_a_proxy.findData("auto")
+        assert idx_auto >= 0
+        dlg.combo_a_proxy.setCurrentIndex(idx_auto)
+
+        dlg._save_and_accept()
+
+        assert (game_dir / "winmm.dll").is_file(), "Mode A winmm.dll must not be deleted on hotkey save!"
+        assert (game_dir / "winmm.dll").read_bytes() == dashdogy_bytes
+        assert not (game_dir / "version.dll").exists(), "auto mode must keep PE-imported winmm.dll instead of version.dll"
+        assert (game_dir / "dxgi.dll").read_bytes() == reshade_bytes
+        rtx40 = IniConfigManager.read_ini_sections(game_dir / "RTX40MFG-UI.ini")
+        assert rtx40.get("Overlay", {}).get("ToggleKey") == "122"
+        rtx_ui = IniConfigManager.read_ini_sections(game_dir / "RTXMFG-UI.ini")
+        assert rtx_ui.get("General", {}).get("MenuKey") == "F11"
+    finally:
+        dlg.close()
+        host.close()
+        app.processEvents()
+
+
+def test_mode_a_explicit_proxy_swap_no_self_delete(tmp_path, monkeypatch):
+    import json
+    from PySide6.QtWidgets import QApplication, QWidget
+    import apps.app2_mfg.fluent_dialogs as fd
+    import apps.app2_mfg.core.optiscaler_config as opt_cfg
+    from apps.app2_mfg.core.models import GameInfo, QualificationStatus
+    from apps.app2_mfg.core.updater import ComponentUpdater
+
+    monkeypatch.setattr(opt_cfg, "get_preset_config_file", lambda fn="optiscaler_preset.json": tmp_path / "cfg" / fn)
+    (tmp_path / "cfg").mkdir(parents=True, exist_ok=True)
+    # Force _swap_mode_a_proxy to fall back to the already-installed in-dir winmm.dll
+    monkeypatch.setattr(ComponentUpdater, "get_latest_cached_file", lambda self, *a, **kw: None)
+    monkeypatch.setattr(fd, "ROOT_DIR", tmp_path)
+
+    game_dir = tmp_path / "swap_game"
+    game_dir.mkdir(parents=True, exist_ok=True)
+    exe = game_dir / "Game.exe"
+    exe.write_bytes(_build_synthetic_pe(True, ["kernel32.dll", "winmm.dll"]))
+
+    dashdogy_bytes = b"MZ\x90\x00MFGUnlocker RTX40MFG"
+    (game_dir / "winmm.dll").write_bytes(dashdogy_bytes)
+    (game_dir / ".mfg_patch_manifest.json").write_text(
+        json.dumps({"active_backend": "dashdogy", "created_files": ["winmm.dll", "RTXMFG-UI.ini"]}),
+        encoding="utf-8",
+    )
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    game = GameInfo(
+        name="SwapGame",
+        source="manual",
+        install_dir=str(game_dir),
+        target_dir=str(game_dir),
+        exe_path=str(exe),
+        exe_name="Game.exe",
+        qualification=QualificationStatus.QUALIFIED,
+        is_patched=True,
+        patched_backend="dashdogy",
+    )
+
+    host = QWidget()
+    dlg = fd.OptiScalerPresetDialog(host, is_dark=True, game=game, initial_mode="A")
+    try:
+        dlg._swap_mode_a_proxy(str(game_dir), "version.dll")
+        assert (game_dir / "version.dll").is_file(), "version.dll must be copied BEFORE deleting winmm.dll!"
+        assert (game_dir / "version.dll").read_bytes() == dashdogy_bytes
+        assert not (game_dir / "winmm.dll").exists(), "old winmm.dll should be removed after successful copy"
+        manifest = json.loads((game_dir / ".mfg_patch_manifest.json").read_text(encoding="utf-8"))
+        assert "version.dll" in manifest["created_files"]
+        assert "winmm.dll" not in manifest["created_files"]
+    finally:
+        dlg.close()
+        host.close()
+        app.processEvents()

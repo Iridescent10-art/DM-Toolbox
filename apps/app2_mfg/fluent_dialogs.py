@@ -1141,31 +1141,116 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
                 pass
         if not is_mode_a:
             return
-        from core.state_cleaner import is_dlss5_present, is_dashdogy_dll_file
-        from core.updater import ComponentUpdater
-        from core.models import BackendType
+        try:
+            from apps.app2_mfg.core.state_cleaner import is_dlss5_present, is_dashdogy_dll_file
+            from apps.app2_mfg.core.updater import ComponentUpdater
+            from apps.app2_mfg.core.models import BackendType
+        except ImportError:
+            from core.state_cleaner import is_dlss5_present, is_dashdogy_dll_file
+            from core.updater import ComponentUpdater
+            from core.models import BackendType
+
         has_dlss5 = is_dlss5_present(td)
-        valid_proxies = ["dxgi.dll", "version.dll", "winmm.dll", "dinput8.dll"]
-        target_name = (new_proxy or "auto").strip().lower()
-        if target_name == "auto" or (has_dlss5 and target_name == "dxgi.dll"):
-            target_name = "version.dll" if has_dlss5 else "dxgi.dll"
-        source_dll = next((str(td / p) for p in valid_proxies if (td / p).exists() and is_dashdogy_dll_file(str(td / p))), None)
-        if not source_dll:
+        valid_proxies = ["dxgi.dll", "version.dll", "winmm.dll", "dbghelp.dll", "dinput8.dll"]
+        existing_proxies = [
+            p for p in valid_proxies
+            if (td / p).exists() and is_dashdogy_dll_file(str(td / p)) and not (p == "dxgi.dll" and has_dlss5)
+        ]
+
+        raw = (new_proxy or "auto").strip().lower()
+        if raw == "auto":
+            if existing_proxies:
+                target_name = existing_proxies[0]
+            elif has_dlss5:
+                resolved = ""
+                try:
+                    try:
+                        from apps.app2_mfg.core.coexistence import pick_fg_proxy_slot
+                    except ImportError:
+                        from core.coexistence import pick_fg_proxy_slot
+                    exe_p = getattr(self.game, "exe_path", None) if getattr(self, "game", None) else None
+                    cand_slot = pick_fg_proxy_slot(str(td), exe_p, backend="dashdogy")
+                    if cand_slot and cand_slot.lower() in valid_proxies and cand_slot.lower() != "dxgi.dll":
+                        resolved = cand_slot.lower()
+                except Exception:
+                    resolved = ""
+                target_name = resolved or "version.dll"
+            else:
+                target_name = "dxgi.dll"
+        elif has_dlss5 and raw == "dxgi.dll":
+            if existing_proxies:
+                target_name = existing_proxies[0]
+            else:
+                resolved = ""
+                try:
+                    try:
+                        from apps.app2_mfg.core.coexistence import pick_fg_proxy_slot
+                    except ImportError:
+                        from core.coexistence import pick_fg_proxy_slot
+                    exe_p = getattr(self.game, "exe_path", None) if getattr(self, "game", None) else None
+                    cand_slot = pick_fg_proxy_slot(str(td), exe_p, backend="dashdogy")
+                    if cand_slot and cand_slot.lower() in valid_proxies and cand_slot.lower() != "dxgi.dll":
+                        resolved = cand_slot.lower()
+                except Exception:
+                    resolved = ""
+                target_name = resolved or "version.dll"
+        elif raw in valid_proxies:
+            target_name = raw
+        else:
+            target_name = existing_proxies[0] if existing_proxies else ("version.dll" if has_dlss5 else "dxgi.dll")
+
+        target_path = td / target_name
+        already_installed = target_path.exists() and is_dashdogy_dll_file(str(target_path))
+
+        if not already_installed:
             source_dll = ComponentUpdater().get_latest_cached_file(BackendType.STANDALONE)
-        if not source_dll or not os.path.exists(source_dll):
-            return
+            if not source_dll or not os.path.exists(source_dll):
+                emb = ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "dashdogy" / "v1.7.2" / "MFGUnlocker.dll"
+                if emb.exists():
+                    source_dll = str(emb)
+            if (not source_dll or not os.path.exists(source_dll)) and existing_proxies:
+                source_dll = str(td / existing_proxies[0])
+            if not source_dll or not os.path.exists(source_dll):
+                return
+
+            try:
+                if os.path.abspath(source_dll) != os.path.abspath(str(target_path)):
+                    shutil.copy2(source_dll, target_path)
+            except Exception:
+                return
+            if not target_path.exists():
+                return
+
         for p in valid_proxies:
             if p == target_name or (p == "dxgi.dll" and has_dlss5):
                 continue
-            if (td / p).exists() and is_dashdogy_dll_file(str(td / p)):
+            cand = td / p
+            if cand.exists() and is_dashdogy_dll_file(str(cand)):
                 try:
-                    (td / p).unlink()
+                    cand.unlink()
                 except Exception:
                     pass
-        try:
-            shutil.copy2(source_dll, td / target_name)
-        except Exception:
-            pass
+
+        if manifest_p.exists():
+            try:
+                mdata = json.loads(manifest_p.read_text(encoding="utf-8"))
+                created = [x for x in mdata.get("created_files", []) if x.lower() not in valid_proxies]
+                if target_name not in created:
+                    created.insert(0, target_name)
+                mdata["created_files"] = created
+                manifest_p.write_text(json.dumps(mdata, indent=2, ensure_ascii=False), encoding="utf-8")
+            except Exception:
+                pass
+
+        coex_p = td / ".mfg_coex_backup.json"
+        if coex_p.exists():
+            try:
+                cdata = json.loads(coex_p.read_text(encoding="utf-8"))
+                if isinstance(cdata, dict):
+                    cdata["current_proxy"] = target_name
+                    coex_p.write_text(json.dumps(cdata, indent=2, ensure_ascii=False), encoding="utf-8")
+            except Exception:
+                pass
 
     def _swap_dlssg_sm86_proxy(self, target_dir: str, new_proxy: str) -> None:
         if not target_dir or not os.path.exists(target_dir):
@@ -1173,14 +1258,61 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
         td = Path(target_dir)
         if not (td / "dlssg_sm86.ini").exists() and not (td / "dlssg_sm86").exists():
             return
-        from core.state_cleaner import is_dlss5_present, is_reshade_dll_file
-        from core.updater import ComponentUpdater
-        from core.models import BackendType
+        try:
+            from apps.app2_mfg.core.state_cleaner import (
+                is_dlss5_present,
+                is_reshade_dll_file,
+                is_dlssg_sm86_dll_file,
+                is_injected_proxy_dll,
+            )
+            from apps.app2_mfg.core.updater import ComponentUpdater
+            from apps.app2_mfg.core.models import BackendType
+        except ImportError:
+            from core.state_cleaner import (
+                is_dlss5_present,
+                is_reshade_dll_file,
+                is_dlssg_sm86_dll_file,
+                is_injected_proxy_dll,
+            )
+            from core.updater import ComponentUpdater
+            from core.models import BackendType
+
         has_dlss5 = is_dlss5_present(td)
         valid_proxies = ["version.dll", "winmm.dll", "dbghelp.dll", "dinput8.dll", "d3d12.dll", "dxgi.dll"]
         target_name = (new_proxy or "version.dll").strip().lower()
-        if target_name not in valid_proxies:
+        if target_name not in valid_proxies or (has_dlss5 and target_name == "dxgi.dll"):
             target_name = "version.dll"
+
+        source_dir = ComponentUpdater().get_latest_cached_dir(BackendType.DLSSG_SM86)
+        if not source_dir or not os.path.exists(source_dir):
+            for _v in ("v0.4.2", "v0.4.0"):
+                emb = ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "dlssg_sm86" / _v
+                if emb.exists():
+                    source_dir = str(emb)
+                    break
+        if not source_dir or not os.path.exists(source_dir):
+            return
+
+        src_p = os.path.join(source_dir, target_name)
+        if not os.path.exists(src_p):
+            alt_p = os.path.join(source_dir, "alternatives", target_name)
+            if os.path.exists(alt_p):
+                src_p = alt_p
+            else:
+                src_p = os.path.join(source_dir, "version.dll")
+                target_name = "version.dll"
+        if not src_p or not os.path.exists(src_p):
+            return
+
+        dest_p = td / target_name
+        if not (dest_p.exists() and is_dlssg_sm86_dll_file(str(dest_p))):
+            try:
+                shutil.copy2(src_p, str(dest_p))
+            except Exception:
+                return
+            if not dest_p.exists():
+                return
+
         for p in valid_proxies:
             if p == target_name:
                 continue
@@ -1188,28 +1320,12 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
             if cand.exists():
                 if p == "dxgi.dll" and has_dlss5 and is_reshade_dll_file(str(cand)):
                     continue
-                try:
-                    cand.unlink(missing_ok=True)
-                except Exception:
-                    pass
-        source_dir = ComponentUpdater().get_latest_cached_dir(BackendType.DLSSG_SM86)
-        if not source_dir or not os.path.exists(source_dir):
-            emb = ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "dlssg_sm86" / "v0.4.0"
-            if emb.exists():
-                source_dir = str(emb)
-        if not source_dir or not os.path.exists(source_dir):
-            return
-        src_p = os.path.join(source_dir, target_name)
-        if not os.path.exists(src_p):
-            alt_p = os.path.join(source_dir, "alternatives", target_name)
-            src_p = alt_p if os.path.exists(alt_p) else os.path.join(source_dir, "version.dll")
-            if not os.path.exists(alt_p):
-                target_name = "version.dll"
-        if src_p and os.path.exists(src_p):
-            try:
-                shutil.copy2(src_p, str(td / target_name))
-            except Exception:
-                pass
+                if is_injected_proxy_dll(str(cand)) or (p != "dxgi.dll" and is_reshade_dll_file(str(cand))):
+                    try:
+                        cand.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+
         manifest_p = td / ".mfg_patch_manifest.json"
         if manifest_p.exists():
             try:
