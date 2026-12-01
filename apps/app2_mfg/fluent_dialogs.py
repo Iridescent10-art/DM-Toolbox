@@ -116,6 +116,7 @@ class ModernTranslationGuideDialog(MessageBoxBase):
             ("mode_d", "模式 D · RenoDX (Home)", self._html_d()),
         ]
         self._keys = [s[0] for s in specs]
+        self._tab_labels = [s[1] for s in specs]
         for key, label, html in specs:
             tb = TextBrowser(self.tabs_stack)
             tb.setOpenExternalLinks(True)
@@ -125,6 +126,10 @@ class ModernTranslationGuideDialog(MessageBoxBase):
         self.pivot.currentItemChanged.connect(self._switch)
         self.viewLayout.addWidget(self.pivot)
         self.viewLayout.addWidget(self.tabs_stack, 1)
+
+        # Compatibility view for callers inspecting `.tabs.count() / .tabs.tabText(i) / .tabs.currentIndex()`
+        self.tabs = self.tabs_stack
+        self.tabs.tabText = lambda i: self._tab_labels[i] if 0 <= i < len(self._tab_labels) else ""
 
         idx = max(0, min(len(self._keys) - 1, int(initial_tab)))
         self._switch(self._keys[idx])

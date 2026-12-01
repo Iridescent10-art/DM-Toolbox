@@ -268,7 +268,7 @@ def step3_validate_runtime():
             "import apps.app1_hardware.fluent_page; import apps.app2_mfg.fluent_page; import apps.app3_autohdr.fluent_page;"
             "import apps.app4_dlss.fluent_page; import apps.app5_jxr.fluent_page; import apps.app6_dlss5.fluent_page;"
             "import apps.app5_jxr.engine as _jxr_engine; assert _jxr_engine.native_available(); _jxr_engine.load_native();"
-            "import common.fluent_dialogs;"
+            "import common.fluent_dialogs; import apps.app2_mfg.fluent_dialogs;"
             "import common.wallpaper_manager; import apps.app2_mfg.gui_qt;"
             "import common.addon_updater_core; import common.incremental_updater; import common.app_updater; import apps.app6_dlss5.engine.updater; import apps.app6_dlss5.engine.patches; import apps.app6_dlss5.app;"
             "import pefile; import ordlookup;"

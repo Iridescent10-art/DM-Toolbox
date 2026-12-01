@@ -53,7 +53,11 @@ EXPECTED_INNER_CLASSES = {
 }
 
 
-def test_fluent_mainwindow_all_8_pages_smoke():
+def test_fluent_mainwindow_all_8_pages_smoke(tmp_path=None, monkeypatch=None):
+    import tempfile
+    if monkeypatch is not None and tmp_path is not None:
+        monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+        monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
     app = QApplication.instance() or QApplication(sys.argv)
     orig_theme_mode = get_global_theme_mode()
 
@@ -142,6 +146,64 @@ def test_fluent_mainwindow_all_8_pages_smoke():
         for row in mfg_inner._comp_rows.values():
             assert row["combo"].minimumWidth() >= 380
         assert "三底座" in dlss5_inner.header.subtitle_text() if hasattr(dlss5_inner.header, "subtitle_text") else True
+
+        # 3d. Embedded JXR workbench page inside DMToolboxWindow
+        win.navigate_to("jxr_page")
+        app.processEvents()
+        jxr_inner = win.pages["jxr_page"].inner_page
+        assert jxr_inner.combo_tonemap.count() == 3
+        assert jxr_inner.slider_quality.value() == 95
+        from apps.app5_jxr import engine as jxr_engine
+        assert jxr_engine.native_available() and "libultrahdr 1.5.1" in jxr_engine.get_library_version()
+
+        import tempfile
+        from PySide6.QtGui import QColor, QImage
+        with tempfile.TemporaryDirectory() as td_jxr:
+            sample = Path(td_jxr) / "sample.png"
+            img = QImage(64, 64, QImage.Format.Format_RGB32)
+            img.fill(QColor(180, 120, 60))
+            assert img.save(str(sample))
+            assert jxr_inner.add_paths([str(sample)]) == 1
+            assert jxr_inner.table.rowCount() == 1
+            jxr_inner.table.selectRow(0)
+            jxr_inner.remove_selected()
+            assert jxr_inner.table.rowCount() == 0
+
+        # 3e. All refactored secondary dialogs must be native Fluent MessageBoxBase & survive theme toggles
+        from qfluentwidgets import MessageBoxBase
+        from apps.app2_mfg.core.models import GameInfo, QualificationStatus
+        from apps.app2_mfg.fluent_dialogs import ModernTranslationGuideDialog, OptiScalerPresetDialog
+        from common.app_updater import AppUpdateDialog
+        from common.fluent_dialogs import AddGameDialog, ModernRHIGuideDialog, RunningProcessPickerDialog
+        from common.game_detail_dialog import GameDetailInjectDialog
+        from common.game_library_widget import DLSSSwapperGamePickerDialog
+
+        dummy_game = GameInfo("SmokeGame", "manual", "C:/tmp", "C:/tmp", "C:/tmp/smoke.exe", "smoke.exe", QualificationStatus.QUALIFIED)
+        dummy_rel = [{"tag_name": "v9.9.9", "name": "Smoke", "published_at": "2026-12-01T00:00:00Z", "body": "## Notes", "assets": [{"name": "DM-BOX.exe", "size": 1024, "browser_download_url": "https://example.com/DM-BOX.exe"}]}]
+        dialogs = [
+            GameDetailInjectDialog(dummy_game, is_dark=isDarkTheme(), parent=win),
+            OptiScalerPresetDialog(win, is_dark=isDarkTheme(), game=dummy_game, initial_mode="B"),
+            AddGameDialog(is_dark=isDarkTheme(), parent=win),
+            RunningProcessPickerDialog(win, is_dark=isDarkTheme()),
+            ModernRHIGuideDialog(win, game_info=dummy_game, is_dark=isDarkTheme()),
+            ModernTranslationGuideDialog(win, is_dark=isDarkTheme(), initial_tab=1),
+            AppUpdateDialog(win, is_dark=isDarkTheme(), preloaded_releases=dummy_rel),
+            DLSSSwapperGamePickerDialog([dummy_game], is_dark=isDarkTheme(), parent=win),
+        ]
+        for dlg in dialogs:
+            assert isinstance(dlg, MessageBoxBase), f"{type(dlg).__name__} must inherit MessageBoxBase"
+            dlg.show()
+            app.processEvents()
+        apply_fluent_theme("light")
+        app.processEvents()
+        apply_fluent_theme("dark")
+        app.processEvents()
+        for dlg in dialogs:
+            if hasattr(dlg, "speed_test_worker") and dlg.speed_test_worker and dlg.speed_test_worker.isRunning():
+                dlg.speed_test_worker.cancel()
+                dlg.speed_test_worker.wait(1500)
+            dlg.close()
+        app.processEvents()
 
         # 4. Toggle Dark <-> Light theme back and forth & verify app5_jxr settings.json sync
         jxr_settings = ROOT_DIR / "apps" / "app5_jxr" / "settings.json"
