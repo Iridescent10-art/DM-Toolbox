@@ -339,8 +339,8 @@ class DMToolboxWindow(FluentWindow):
 
     def _init_window(self) -> None:
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
-        self.resize(1180, 780)
-        self.setMinimumSize(920, 620)
+        self.resize(1200, 760)
+        self.setMinimumSize(980, 640)
         self.setMicaEffectEnabled(True)
 
         icon_path = ROOT_DIR / "common" / "assets" / "app_icon.png"
@@ -480,6 +480,9 @@ ToolboxLauncher = DMToolboxWindow
 
 def main():
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
+    QApplication.setHighDpiScaleFactorRoundingPolicy(
+        Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
+    )
     app = QApplication(sys.argv)
 
     app_font = QFont("Microsoft YaHei UI", 10)

@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QGridLayout, QHBoxLayout, QHeaderView, QAbstractItemView,
-    QStackedWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QSizePolicy, QStackedWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
@@ -173,8 +173,8 @@ class _EmptyDropHint(SimpleCardWidget):
         self._on_paths = on_paths
         self.setAcceptDrops(True)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 40, 24, 40)
-        lay.setSpacing(8)
+        lay.setContentsMargins(24, 24, 24, 24)
+        lay.setSpacing(6)
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         t = SubtitleLabel("拖拽 .jxr 截图 / 图片文件或文件夹到此处", self)
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -228,6 +228,7 @@ class JXRModulePage(DMModulePage):
         self.btn_start.clicked.connect(self.start_conversion)
         self.header.add_action(self.btn_start)
 
+        self.content_layout.setSpacing(14)
         self.content_layout.addWidget(self._build_settings_card())
         self.content_layout.addWidget(self._build_queue_card(), 1)
 
@@ -236,15 +237,17 @@ class JXRModulePage(DMModulePage):
     def _build_settings_card(self) -> QWidget:
         card = SimpleCardWidget(self.view)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(20, 16, 20, 16)
-        lay.setSpacing(12)
+        lay.setContentsMargins(20, 14, 20, 14)
+        lay.setSpacing(10)
         lay.addWidget(StrongBodyLabel("转换参数", card))
 
         grid = QGridLayout()
-        grid.setHorizontalSpacing(24)
-        grid.setVerticalSpacing(12)
-        grid.setColumnStretch(1, 1)
-        grid.setColumnStretch(3, 1)
+        grid.setHorizontalSpacing(20)
+        grid.setVerticalSpacing(10)
+        grid.setColumnStretch(0, 0)
+        grid.setColumnStretch(1, 3)
+        grid.setColumnStretch(2, 0)
+        grid.setColumnStretch(3, 2)
 
         # Row 0: output format / tone mapping
         grid.addWidget(BodyLabel("输出格式", card), 0, 0)
@@ -257,12 +260,15 @@ class JXRModulePage(DMModulePage):
         self.combo_tonemap = ComboBox(card)
         for name in engine.TONEMAP_NAMES:
             self.combo_tonemap.addItem(name)
-        self.combo_tonemap.setMinimumWidth(220)
+        self.combo_tonemap.setMinimumWidth(200)
+        self.combo_tonemap.setMaximumWidth(320)
+        self.combo_tonemap.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         grid.addWidget(self.combo_tonemap, 0, 3)
 
         # Row 1: quality / peak
         grid.addWidget(BodyLabel("JPEG 质量 (Ultra HDR)", card), 1, 0)
         q_row = QHBoxLayout()
+        q_row.setSpacing(8)
         self.slider_quality = Slider(Qt.Orientation.Horizontal, card)
         self.slider_quality.setRange(60, 100)
         self.slider_quality.setValue(95)
@@ -274,14 +280,17 @@ class JXRModulePage(DMModulePage):
 
         grid.addWidget(BodyLabel("HDR 峰值亮度", card), 1, 2)
         p_row = QHBoxLayout()
+        p_row.setSpacing(8)
         self.combo_peak = ComboBox(card)
         for label in PEAK_LABELS:
             self.combo_peak.addItem(label)
-        self.combo_peak.setMinimumWidth(260)
+        self.combo_peak.setMinimumWidth(200)
+        self.combo_peak.setMaximumWidth(320)
+        self.combo_peak.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         p_row.addWidget(self.combo_peak, 1)
         self.edit_peak = LineEdit(card)
         self.edit_peak.setPlaceholderText("203 – 10000")
-        self.edit_peak.setFixedWidth(110)
+        self.edit_peak.setFixedWidth(100)
         self.edit_peak.setVisible(False)
         p_row.addWidget(self.edit_peak)
         grid.addLayout(p_row, 1, 3)
@@ -289,12 +298,18 @@ class JXRModulePage(DMModulePage):
         # Row 2: output dir / concurrency
         grid.addWidget(BodyLabel("输出目录", card), 2, 0)
         o_row = QHBoxLayout()
+        o_row.setSpacing(8)
         self.edit_output = LineEdit(card)
+        self.edit_output.setMinimumWidth(240)
+        self.edit_output.setMaximumWidth(16777215)
+        self.edit_output.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         o_row.addWidget(self.edit_output, 1)
         self.btn_browse = PushButton("浏览", card, FIF.FOLDER)
+        self.btn_browse.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_browse.clicked.connect(self._browse_output)
         o_row.addWidget(self.btn_browse)
         self.btn_open_out = PushButton("打开", card, FIF.LINK)
+        self.btn_open_out.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         self.btn_open_out.clicked.connect(self._open_output_dir)
         o_row.addWidget(self.btn_open_out)
         grid.addLayout(o_row, 2, 1)
@@ -304,7 +319,9 @@ class JXRModulePage(DMModulePage):
         self._cpu = max(1, os.cpu_count() or 1)
         for n in range(1, self._cpu + 1):
             self.combo_conc.addItem(f"{n}" + (" (默认)" if n == 1 else ""))
-        self.combo_conc.setMinimumWidth(140)
+        self.combo_conc.setMinimumWidth(200)
+        self.combo_conc.setMaximumWidth(320)
+        self.combo_conc.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         grid.addWidget(self.combo_conc, 2, 3)
 
         # Row 3: switches
@@ -332,8 +349,8 @@ class JXRModulePage(DMModulePage):
     def _build_queue_card(self) -> QWidget:
         card = SimpleCardWidget(self.view)
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(20, 16, 20, 16)
-        lay.setSpacing(12)
+        lay.setContentsMargins(20, 14, 20, 14)
+        lay.setSpacing(10)
 
         bar = QHBoxLayout()
         bar.setSpacing(8)
@@ -378,7 +395,7 @@ class JXRModulePage(DMModulePage):
         hh.setSectionResizeMode(5, QHeaderView.ResizeMode.Stretch)
         self.stack.addWidget(self.empty_hint)
         self.stack.addWidget(self.table)
-        self.stack.setMinimumHeight(260)
+        self.stack.setMinimumHeight(200)
         lay.addWidget(self.stack, 1)
         return card
 

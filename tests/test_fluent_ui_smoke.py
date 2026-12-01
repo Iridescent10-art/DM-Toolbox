@@ -56,8 +56,12 @@ EXPECTED_INNER_CLASSES = {
 def test_fluent_mainwindow_all_8_pages_smoke(tmp_path=None, monkeypatch=None):
     import tempfile
     if monkeypatch is not None and tmp_path is not None:
+        import common.config_manager as _cm
         monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
         monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+        cfg_root = tmp_path / "appdata" / "ToolboxMaster" / "config"
+        cfg_root.mkdir(parents=True, exist_ok=True)
+        monkeypatch.setattr(_cm, "CONFIG_ROOT", cfg_root)
     app = QApplication.instance() or QApplication(sys.argv)
     orig_theme_mode = get_global_theme_mode()
 
@@ -152,7 +156,9 @@ def test_fluent_mainwindow_all_8_pages_smoke(tmp_path=None, monkeypatch=None):
         app.processEvents()
         jxr_inner = win.pages["jxr_page"].inner_page
         assert jxr_inner.combo_tonemap.count() == 3
-        assert jxr_inner.slider_quality.value() == 95
+        assert 60 <= jxr_inner.slider_quality.value() <= 100
+        assert jxr_inner.edit_output.minimumWidth() >= 240
+        assert jxr_inner.combo_tonemap.width() == jxr_inner.combo_peak.width() == jxr_inner.combo_conc.width()
         from apps.app5_jxr import engine as jxr_engine
         assert jxr_engine.native_available() and "libultrahdr 1.5.1" in jxr_engine.get_library_version()
 

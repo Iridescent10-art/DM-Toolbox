@@ -103,7 +103,11 @@ def test_batch_runner_parallel_and_stop(tmp_path):
 
 def test_jxr_page_workbench_end_to_end(tmp_path, monkeypatch):
     app = QApplication.instance() or QApplication(sys.argv)
+    import common.config_manager as _cm
     monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    cfg_root = tmp_path / "appdata" / "ToolboxMaster" / "config"
+    cfg_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(_cm, "CONFIG_ROOT", cfg_root)
     from qfluentwidgets import (
         ComboBox, LineEdit, PrimaryPushButton, PushButton, SegmentedWidget, Slider, SwitchButton, TableWidget,
     )
