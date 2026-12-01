@@ -337,15 +337,28 @@ class DMToolboxWindow(FluentWindow):
     def is_dark_mode(self) -> bool:
         return isDarkTheme()
 
+    @staticmethod
+    def _resolve_main_icon() -> QIcon:
+        for rel in ("common/assets/app_icon.ico", "common/assets/app_icon.png"):
+            p = ROOT_DIR / rel
+            if p.exists():
+                ico = QIcon(str(p))
+                if not ico.isNull():
+                    return ico
+        return QIcon()
+
     def _init_window(self) -> None:
         self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
         self.resize(1200, 760)
         self.setMinimumSize(980, 640)
         self.setMicaEffectEnabled(True)
 
-        icon_path = ROOT_DIR / "common" / "assets" / "app_icon.png"
-        if icon_path.exists():
-            self.setWindowIcon(QIcon(str(icon_path)))
+        main_icon = self._resolve_main_icon()
+        if not main_icon.isNull():
+            self.setWindowIcon(main_icon)
+            app = QApplication.instance()
+            if app is not None and app.windowIcon().isNull():
+                app.setWindowIcon(main_icon)
 
         apply_fluent_theme()
 
@@ -480,19 +493,22 @@ ToolboxLauncher = DMToolboxWindow
 
 def main():
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Toolbox.Master.Launcher.1.0")
+    except Exception:
+        pass
     QApplication.setHighDpiScaleFactorRoundingPolicy(
         Qt.HighDpiScaleFactorRoundingPolicy.PassThrough
     )
     app = QApplication(sys.argv)
 
+    app_icon = DMToolboxWindow._resolve_main_icon()
+    if not app_icon.isNull():
+        app.setWindowIcon(app_icon)
+
     app_font = QFont("Microsoft YaHei UI", 10)
     app_font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias | QFont.StyleStrategy.PreferQuality)
     app.setFont(app_font)
-
-    try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Toolbox.Master.Launcher.1.0")
-    except Exception:
-        pass
 
     window = DMToolboxWindow()
     window.show()
