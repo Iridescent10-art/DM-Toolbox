@@ -17,15 +17,15 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from PySide6.QtCore import QSize, Qt, Signal
-from PySide6.QtGui import QCursor, QGuiApplication
+from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter
 from PySide6.QtWidgets import (
     QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QSizePolicy, QVBoxLayout, QWidget
 )
 from qfluentwidgets import (
-    BodyLabel, CaptionLabel, ComboBox, FluentIcon as FIF, LineEdit, MessageBoxBase,
-    PrimaryPushButton, PushButton, SimpleCardWidget, SmoothScrollArea,
-    StrongBodyLabel, SubtitleLabel, TransparentToolButton,
+    CaptionLabel, ComboBox, FluentIcon as FIF, HorizontalSeparator, LineEdit,
+    MessageBoxBase, PrimaryPushButton, PushButton, SimpleCardWidget,
+    SmoothScrollArea, StrongBodyLabel, TransparentToolButton,
 )
 
 from common.dm_ui_core import ModernDialog
@@ -42,6 +42,28 @@ try:
 except ModuleNotFoundError:
     from core.models import BackendType, GameInfo, QualificationStatus
     from core.game_cache import GameCacheManager
+
+
+class _DotIndicator(QWidget):
+    """Anti-aliased 8x8 status dot indicator without any QSS."""
+
+    def __init__(self, active: bool = False, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self._active = active
+        self.setFixedSize(10, 10)
+
+    def set_active(self, active: bool) -> None:
+        if self._active != bool(active):
+            self._active = bool(active)
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        color = QColor("#2EC27E") if self._active else QColor("#8A8A8A")
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(color)
+        painter.drawEllipse(1, 1, 8, 8)
 
 
 class GameDetailInjectDialog(MessageBoxBase):
@@ -79,33 +101,28 @@ class GameDetailInjectDialog(MessageBoxBase):
         self._dirty = False
 
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-        w, h = 880, 640
+        w, h = 840, 580
         if screen:
             avail = screen.availableGeometry()
-            w = max(780, min(920, int(avail.width() * 0.76)))
-            h = max(560, min(680, int(avail.height() * 0.84)))
+            w = max(800, min(900, int(avail.width() * 0.72)))
+            h = max(560, min(630, int(avail.height() * 0.82)))
         self.widget.setMinimumSize(w, h)
+        self.widget.resize(w, h)
 
         self._build_ui()
         self._refresh_game_state()
         GameCoverManager.instance().cover_ready.connect(self._on_cover_ready)
 
     def _build_ui(self):
-        self.yesButton.hide()
-        self.cancelButton.setText("关闭")
-        self.cancelButton.clicked.connect(self.accept)
-        self.buttonLayout.setContentsMargins(24, 12, 24, 12)
-        self.buttonGroup.setFixedHeight(64)
-
-        self.viewLayout.setContentsMargins(24, 20, 24, 8)
-        self.viewLayout.setSpacing(12)
+        self.viewLayout.setContentsMargins(20, 18, 20, 12)
+        self.viewLayout.setSpacing(10)
 
         body_row = QHBoxLayout()
-        body_row.setSpacing(24)
+        body_row.setSpacing(20)
 
-        # ===== LEFT COLUMN =====
+        # ===== LEFT COLUMN (210px fixed balance) =====
         left_col = QVBoxLayout()
-        left_col.setSpacing(10)
+        left_col.setSpacing(8)
         left_col.setContentsMargins(0, 0, 0, 0)
 
         self.lbl_poster = QLabel(self.widget)
@@ -114,28 +131,41 @@ class GameDetailInjectDialog(MessageBoxBase):
         left_col.addWidget(self.lbl_poster)
 
         self.btn_custom_cover = PushButton("自定义封面", self.widget, FIF.PHOTO)
-        self.btn_custom_cover.setFixedWidth(210)
+        self.btn_custom_cover.setFixedSize(210, 32)
         self.btn_custom_cover.clicked.connect(self._pick_custom_cover)
         left_col.addWidget(self.btn_custom_cover)
 
         self.btn_clear_cover = PushButton("恢复默认封面", self.widget, FIF.CANCEL)
-        self.btn_clear_cover.setFixedWidth(210)
+        self.btn_clear_cover.setFixedSize(210, 30)
         self.btn_clear_cover.clicked.connect(self._clear_custom_cover)
         left_col.addWidget(self.btn_clear_cover)
 
         self.status_box = SimpleCardWidget(self.widget)
         self.status_box.setFixedWidth(210)
+        self.status_box.setBorderRadius(8)
         sb_l = QVBoxLayout(self.status_box)
         sb_l.setContentsMargins(12, 10, 12, 10)
         sb_l.setSpacing(6)
 
+        mfg_row = QHBoxLayout()
+        mfg_row.setContentsMargins(0, 0, 0, 0)
+        mfg_row.setSpacing(6)
+        self.dot_mfg = _DotIndicator(False, self.status_box)
+        mfg_row.addWidget(self.dot_mfg, 0, Qt.AlignmentFlag.AlignVCenter)
         self.lbl_live_mfg = StrongBodyLabel("多帧生成: 检测中...", self.status_box)
         self.lbl_live_mfg.setWordWrap(True)
-        sb_l.addWidget(self.lbl_live_mfg)
+        mfg_row.addWidget(self.lbl_live_mfg, 1)
+        sb_l.addLayout(mfg_row)
 
+        d5_row = QHBoxLayout()
+        d5_row.setContentsMargins(0, 0, 0, 0)
+        d5_row.setSpacing(6)
+        self.dot_dlss5 = _DotIndicator(False, self.status_box)
+        d5_row.addWidget(self.dot_dlss5, 0, Qt.AlignmentFlag.AlignVCenter)
         self.lbl_live_dlss5 = StrongBodyLabel("DLSS 5: 检测中...", self.status_box)
         self.lbl_live_dlss5.setWordWrap(True)
-        sb_l.addWidget(self.lbl_live_dlss5)
+        d5_row.addWidget(self.lbl_live_dlss5, 1)
+        sb_l.addLayout(d5_row)
 
         self.lbl_live_sl = CaptionLabel("DLSS-G: 检测中...", self.status_box)
         self.lbl_live_sl.setWordWrap(True)
@@ -156,42 +186,56 @@ class GameDetailInjectDialog(MessageBoxBase):
         right_widget = QWidget()
         right_widget.setObjectName("DetailRightCanvas")
         rf = QVBoxLayout(right_widget)
-        rf.setContentsMargins(0, 0, 8, 4)
-        rf.setSpacing(10)
+        rf.setContentsMargins(0, 0, 4, 2)
+        rf.setSpacing(8)
 
-        rf.addWidget(StrongBodyLabel("名称", right_widget))
+        # Compact Name + Path block
+        meta_block = QVBoxLayout()
+        meta_block.setContentsMargins(0, 0, 0, 0)
+        meta_block.setSpacing(5)
+        meta_block.addWidget(CaptionLabel("名称", right_widget))
         self.edit_name = LineEdit(right_widget)
         self.edit_name.setText(self.game.name)
         self.edit_name.setReadOnly(True)
-        rf.addWidget(self.edit_name)
+        self.edit_name.setFixedHeight(32)
+        meta_block.addWidget(self.edit_name)
 
-        rf.addWidget(StrongBodyLabel("注入目录 / 安装路径", right_widget))
+        meta_block.addSpacing(3)
+        meta_block.addWidget(CaptionLabel("注入目录 / 安装路径", right_widget))
         path_row = QHBoxLayout()
-        path_row.setSpacing(8)
+        path_row.setSpacing(6)
         self.edit_path = LineEdit(right_widget)
         self.edit_path.setText(self.game.target_dir or self.game.install_dir or "")
         self.edit_path.setReadOnly(True)
+        self.edit_path.setFixedHeight(32)
         self.edit_path.setToolTip(f"主程序: {self.game.exe_path}\n注入目录: {self.game.target_dir}")
         path_row.addWidget(self.edit_path, 1)
         self.btn_open_dir_top = TransparentToolButton(FIF.FOLDER, right_widget)
+        self.btn_open_dir_top.setFixedSize(32, 32)
         self.btn_open_dir_top.setToolTip("在资源管理器中打开注入目录")
         self.btn_open_dir_top.clicked.connect(self._open_target_dir)
         path_row.addWidget(self.btn_open_dir_top)
-        rf.addLayout(path_row)
+        meta_block.addLayout(path_row)
+        rf.addLayout(meta_block)
 
-        # Section A: 多帧生成
-        rf.addWidget(self._make_section_title("多帧生成 (MFG) 注入", right_widget))
+        # Section A Card: 多帧生成 (MFG) 注入
+        self.mfg_card = SimpleCardWidget(right_widget)
+        self.mfg_card.setBorderRadius(9)
+        mfg_card_lay = QVBoxLayout(self.mfg_card)
+        mfg_card_lay.setContentsMargins(14, 12, 14, 12)
+        mfg_card_lay.setSpacing(8)
+        mfg_card_lay.addWidget(StrongBodyLabel("多帧生成 (MFG) 注入", self.mfg_card))
 
         mfg_grid = QGridLayout()
-        mfg_grid.setHorizontalSpacing(14)
-        mfg_grid.setVerticalSpacing(8)
+        mfg_grid.setHorizontalSpacing(12)
+        mfg_grid.setVerticalSpacing(6)
         mfg_grid.setColumnStretch(0, 1)
         mfg_grid.setColumnStretch(1, 1)
 
-        mfg_grid.addWidget(BodyLabel("多帧生成引擎模式", right_widget), 0, 0)
-        mfg_grid.addWidget(BodyLabel("多帧倍率与参数预设", right_widget), 0, 1)
+        mfg_grid.addWidget(CaptionLabel("多帧生成引擎模式", self.mfg_card), 0, 0)
+        mfg_grid.addWidget(CaptionLabel("多帧倍率与参数预设", self.mfg_card), 0, 1)
 
-        self.combo_mfg_backend = self._make_compact_combo(right_widget)
+        self.combo_mfg_backend = self._make_compact_combo(self.mfg_card)
         self.combo_mfg_backend.addItem("智能优选 (推荐)", userData=BackendType.SMART_AUTO)
         self.combo_mfg_backend.addItem("模式 A · dashdogy 通用多帧", userData=BackendType.STANDALONE)
         self.combo_mfg_backend.addItem("模式 B · OptiScaler 跨卡转译", userData=BackendType.OPTISCALER_FSR)
@@ -199,41 +243,63 @@ class GameDetailInjectDialog(MessageBoxBase):
         self.combo_mfg_backend.addItem("模式 D · MFGAdaUnlock-RenoDX", userData=BackendType.RESHADE_ADDON)
         mfg_grid.addWidget(self.combo_mfg_backend, 1, 0)
 
-        self.btn_mfg_preset = PushButton("配置倍率与超分预设", right_widget, FIF.SETTING)
+        self.btn_mfg_preset = PushButton("配置倍率与超分预设", self.mfg_card, FIF.SETTING)
+        self.btn_mfg_preset.setFixedHeight(32)
         self.btn_mfg_preset.clicked.connect(self._open_mfg_preset_action)
         mfg_grid.addWidget(self.btn_mfg_preset, 1, 1)
+        mfg_card_lay.addLayout(mfg_grid)
 
         mfg_act = QHBoxLayout()
         mfg_act.setSpacing(10)
-        self.btn_inject_mfg = PrimaryPushButton("一键注入多帧生成", right_widget, FIF.PLAY)
+        self.btn_inject_mfg = PrimaryPushButton("一键注入多帧生成", self.mfg_card, FIF.PLAY)
+        self.btn_inject_mfg.setFixedHeight(34)
         self.btn_inject_mfg.clicked.connect(self._inject_mfg_action)
-        mfg_act.addWidget(self.btn_inject_mfg, 2)
+        mfg_act.addWidget(self.btn_inject_mfg, 3)
 
-        self.btn_restore_mfg = PushButton("还原多帧生成", right_widget, FIF.HISTORY)
+        self.btn_restore_mfg = PushButton("还原多帧生成", self.mfg_card, FIF.HISTORY)
+        self.btn_restore_mfg.setFixedHeight(34)
         self.btn_restore_mfg.clicked.connect(self._restore_mfg_action)
-        mfg_act.addWidget(self.btn_restore_mfg, 1)
-        mfg_grid.addLayout(mfg_act, 2, 0, 1, 2)
-        rf.addLayout(mfg_grid)
+        mfg_act.addWidget(self.btn_restore_mfg, 2)
+        mfg_card_lay.addLayout(mfg_act)
+        rf.addWidget(self.mfg_card)
 
-        # Section B: DLSS 5
-        rf.addWidget(self._make_section_title("DLSS 5 神经重构注入", right_widget))
+        # Section B Card: DLSS 5 神经重构注入
+        self.d5_card = SimpleCardWidget(right_widget)
+        self.d5_card.setBorderRadius(9)
+        d5_card_lay = QVBoxLayout(self.d5_card)
+        d5_card_lay.setContentsMargins(14, 12, 14, 12)
+        d5_card_lay.setSpacing(8)
+
+        d5_hdr = QHBoxLayout()
+        d5_hdr.setContentsMargins(0, 0, 0, 0)
+        d5_hdr.setSpacing(8)
+        d5_hdr.addWidget(StrongBodyLabel("DLSS 5 神经重构注入", self.d5_card))
+        d5_hdr.addStretch(1)
+        self.btn_rhi = None
+        if self._on_open_rhi is not None:
+            self.btn_rhi = PushButton("RHI", self.d5_card, FIF.DEVELOPER_TOOLS)
+            self.btn_rhi.setFixedHeight(28)
+            self.btn_rhi.setToolTip("打开 ReShade / RHI 模组底座助手")
+            self.btn_rhi.clicked.connect(lambda: self._on_open_rhi(self.game))
+            d5_hdr.addWidget(self.btn_rhi)
+        d5_card_lay.addLayout(d5_hdr)
 
         d5_grid = QGridLayout()
-        d5_grid.setHorizontalSpacing(14)
-        d5_grid.setVerticalSpacing(8)
+        d5_grid.setHorizontalSpacing(12)
+        d5_grid.setVerticalSpacing(6)
         d5_grid.setColumnStretch(0, 1)
         d5_grid.setColumnStretch(1, 1)
 
-        d5_grid.addWidget(BodyLabel("DLSS 5 底座模式", right_widget), 0, 0)
-        d5_grid.addWidget(BodyLabel("渲染代理槽位", right_widget), 0, 1)
+        d5_grid.addWidget(CaptionLabel("DLSS 5 底座模式", self.d5_card), 0, 0)
+        d5_grid.addWidget(CaptionLabel("渲染代理槽位", self.d5_card), 0, 1)
 
-        self.combo_dlss5_mode = self._make_compact_combo(right_widget)
+        self.combo_dlss5_mode = self._make_compact_combo(self.d5_card)
         self.combo_dlss5_mode.addItem("模式 B · DLSS5 NR v15.3.0 (默认推荐)", userData="MODE_B")
         self.combo_dlss5_mode.addItem("模式 A · SF PLUS 4.2.0 原生底座", userData="MODE_A")
         self.combo_dlss5_mode.addItem("模式 C · GITC Uplift 2.1.0 全 API", userData="MODE_C")
         d5_grid.addWidget(self.combo_dlss5_mode, 1, 0)
 
-        self.combo_dlss5_proxy = self._make_compact_combo(right_widget)
+        self.combo_dlss5_proxy = self._make_compact_combo(self.d5_card)
         try:
             from apps.app6_dlss5.engine.injector import DLSS5_PROXY_SLOTS
             for key, info in DLSS5_PROXY_SLOTS.items():
@@ -246,54 +312,55 @@ class GameDetailInjectDialog(MessageBoxBase):
             self.combo_dlss5_proxy.addItem("d3d11.dll", userData="d3d11.dll")
         d5_grid.addWidget(self.combo_dlss5_proxy, 1, 1)
 
-        d5_grid.addWidget(BodyLabel("神经重构模型架构", right_widget), 2, 0)
-        d5_grid.addWidget(BodyLabel("运行挂钩阶段 (Hook)", right_widget), 2, 1)
+        d5_grid.addWidget(CaptionLabel("神经重构模型架构", self.d5_card), 2, 0)
+        d5_grid.addWidget(CaptionLabel("运行挂钩阶段 (Hook)", self.d5_card), 2, 1)
 
-        self.combo_dlss5_arch = self._make_compact_combo(right_widget)
+        self.combo_dlss5_arch = self._make_compact_combo(self.d5_card)
         self.combo_dlss5_arch.addItem("自动匹配物理显卡 (推荐)", userData="auto")
         self.combo_dlss5_arch.addItem("RTX 50 系列 (Blackwell)", userData="rtx50")
         self.combo_dlss5_arch.addItem("RTX 20 / 30 / 40 系列", userData="rtx20_30_40")
         d5_grid.addWidget(self.combo_dlss5_arch, 3, 0)
 
-        self.combo_dlss5_hook = self._make_compact_combo(right_widget)
+        self.combo_dlss5_hook = self._make_compact_combo(self.d5_card)
         self.combo_dlss5_hook.addItem("之后 (Upscaled · 推荐)", userData="0")
         self.combo_dlss5_hook.addItem("之前 (Render 渲染前)", userData="1")
         self.combo_dlss5_hook.addItem("后处理前 (Pre-Post)", userData="2")
         self.combo_dlss5_hook.addItem("后处理后 (Post-Process)", userData="3")
         d5_grid.addWidget(self.combo_dlss5_hook, 3, 1)
+        d5_card_lay.addLayout(d5_grid)
 
         d5_act = QHBoxLayout()
         d5_act.setSpacing(10)
-        self.btn_inject_dlss5 = PrimaryPushButton("一键注入 DLSS 5", right_widget, FIF.PLAY)
+        self.btn_inject_dlss5 = PrimaryPushButton("一键注入 DLSS 5", self.d5_card, FIF.PLAY)
+        self.btn_inject_dlss5.setFixedHeight(34)
         self.btn_inject_dlss5.clicked.connect(self._inject_dlss5_action)
-        d5_act.addWidget(self.btn_inject_dlss5, 2)
+        d5_act.addWidget(self.btn_inject_dlss5, 3)
 
-        self.btn_restore_dlss5 = PushButton("还原 DLSS 5", right_widget, FIF.DELETE)
+        self.btn_restore_dlss5 = PushButton("还原 DLSS 5", self.d5_card, FIF.DELETE)
+        self.btn_restore_dlss5.setFixedHeight(34)
         self.btn_restore_dlss5.clicked.connect(self._restore_dlss5_action)
-        d5_act.addWidget(self.btn_restore_dlss5, 1)
+        d5_act.addWidget(self.btn_restore_dlss5, 2)
+        d5_card_lay.addLayout(d5_act)
 
-        self.btn_rhi = None
-        if self._on_open_rhi is not None:
-            self.btn_rhi = PushButton("RHI", right_widget, FIF.DEVELOPER_TOOLS)
-            self.btn_rhi.setToolTip("打开 ReShade / RHI 模组底座助手")
-            self.btn_rhi.clicked.connect(lambda: self._on_open_rhi(self.game))
-            d5_act.addWidget(self.btn_rhi)
-
-        d5_grid.addLayout(d5_act, 4, 0, 1, 2)
-        rf.addLayout(d5_grid)
-
-        self.lbl_op_feedback = CaptionLabel("支持多帧生成与 DLSS 5 自动共存注入，状态将实时同步至游戏库", right_widget)
+        self.lbl_op_feedback = CaptionLabel("支持多帧生成与 DLSS 5 自动共存注入，状态将实时同步至游戏库", self.d5_card)
         self.lbl_op_feedback.setWordWrap(True)
-        rf.addWidget(self.lbl_op_feedback)
+        d5_card_lay.addWidget(self.lbl_op_feedback)
+        rf.addWidget(self.d5_card)
         rf.addStretch(1)
 
         scroll.setWidget(right_widget)
         body_row.addWidget(scroll, 1)
         self.viewLayout.addLayout(body_row, 1)
 
-        # ---- Bottom icon bar ----
-        foot = QHBoxLayout()
-        foot.setSpacing(6)
+        # ===== Unified Single-Row Footer (separator + 6 quick icon buttons left + Close right) =====
+        self.vBoxLayout.insertWidget(1, HorizontalSeparator(self.widget))
+        self.yesButton.hide()
+        self.buttonLayout.removeWidget(self.yesButton)
+        self.buttonLayout.removeWidget(self.cancelButton)
+        self.buttonGroup.setFixedHeight(52)
+        self.buttonLayout.setContentsMargins(20, 9, 20, 9)
+        self.buttonLayout.setSpacing(6)
+
         self.btn_launch = self._make_footer_icon_btn(FIF.PLAY, "直接启动游戏", self._launch_game)
         self.btn_folder = self._make_footer_icon_btn(FIF.FOLDER, "打开游戏注入目录", self._open_target_dir)
         self.btn_copy = self._make_footer_icon_btn(FIF.COPY, "复制游戏主程序路径", self._copy_exe_path)
@@ -301,24 +368,31 @@ class GameDetailInjectDialog(MessageBoxBase):
         self.btn_refresh = self._make_footer_icon_btn(FIF.SYNC, "重新检测当前游戏注入状态", self._refresh_game_state)
         self.btn_hide = self._make_footer_icon_btn(FIF.VIEW, "在游戏库中隐藏 / 取消隐藏", self._toggle_hidden)
         for b in (self.btn_launch, self.btn_folder, self.btn_copy, self.btn_fav, self.btn_refresh, self.btn_hide):
-            foot.addWidget(b)
-        foot.addStretch(1)
-        self.viewLayout.addLayout(foot)
+            self.buttonLayout.addWidget(b)
+
+        self.buttonLayout.addStretch(1)
+        self.cancelButton.setText("关闭")
+        self.cancelButton.setFixedSize(110, 34)
+        try:
+            self.cancelButton.clicked.disconnect()
+        except Exception:
+            pass
+        self.cancelButton.clicked.connect(self.accept)
+        self.btn_close = self.cancelButton
+        self.buttonLayout.addWidget(self.cancelButton)
 
     @staticmethod
     def _make_compact_combo(parent=None) -> ComboBox:
         cb = ComboBox(parent)
-        cb.setMinimumWidth(200)
+        cb.setMinimumWidth(190)
+        cb.setFixedHeight(32)
         cb.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         return cb
 
-    @staticmethod
-    def _make_section_title(title: str, parent=None) -> QWidget:
-        lbl = SubtitleLabel(title, parent)
-        return lbl
-
     def _make_footer_icon_btn(self, icon, tooltip: str, slot) -> TransparentToolButton:
-        b = TransparentToolButton(icon, self.widget)
+        b = TransparentToolButton(icon, self.buttonGroup)
+        b.setFixedSize(32, 32)
+        b.setIconSize(QSize(16, 16))
         b.setToolTip(tooltip)
         b.clicked.connect(slot)
         return b
@@ -335,7 +409,7 @@ class GameDetailInjectDialog(MessageBoxBase):
 
     def _refresh_poster(self):
         pm = GameCoverManager.instance().render_cover_pixmap(
-            self.game, 210, 315, radius=8, is_dark=self.is_dark, trigger_async=True
+            self.game, 210, 315, radius=10, is_dark=self.is_dark, trigger_async=True
         )
         self.lbl_poster.setPixmap(pm)
         self.btn_clear_cover.setVisible(bool(self.game.custom_cover_image))
@@ -350,8 +424,10 @@ class GameDetailInjectDialog(MessageBoxBase):
         self._refresh_poster()
         self._refresh_fav_hide_buttons()
 
+        self.dot_mfg.set_active(bool(dual.get("mfg_injected")))
         self.lbl_live_mfg.setText(f"多帧生成: {dual['mfg_text']}")
 
+        self.dot_dlss5.set_active(bool(dual.get("dlss5_injected")))
         self.lbl_live_dlss5.setText(f"DLSS 5: {dual['dlss5_text']}")
 
         sl_parts = []
