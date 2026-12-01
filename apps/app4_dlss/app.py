@@ -1283,12 +1283,19 @@ class DLSSIndicatorWindow(DMBaseWindow):
 
 
 def main():
-    from common.fluent_icons import enable_windows_dpi_awareness
-    enable_windows_dpi_awareness()
+    os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     app = QApplication(sys.argv)
-    from common.ui_theme import install_combo_arrows
-    install_combo_arrows(app)
-    window = DLSSIndicatorWindow()
+    from dm_ui_core import DMStandaloneWindow
+    from qfluentwidgets import FluentIcon as FIF
+    from apps.app4_dlss.fluent_page import IndicatorModulePage
+
+    page = IndicatorModulePage()
+    window = DMStandaloneWindow(
+        page=page,
+        window_title="DM工具箱 - 全架构超分与插帧水印指示器",
+        nav_icon=FIF.VIEW,
+        nav_text="超分与插帧指示器",
+    )
     window.show()
     sys.exit(app.exec())
 

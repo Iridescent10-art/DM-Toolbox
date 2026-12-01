@@ -840,21 +840,25 @@ class AutoHDRWindow(BaseWindow):
 
 
 def main():
-    from common.fluent_icons import enable_windows_dpi_awareness
-    enable_windows_dpi_awareness()
+    os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     app = QApplication(sys.argv)
-    from common.ui_theme import install_combo_arrows
-    install_combo_arrows(app)
-
     app_font = QFont("Microsoft YaHei UI", 10)
     app_font.setStyleStrategy(QFont.PreferAntialias | QFont.PreferQuality)
     app.setFont(app_font)
 
-    icon_path = get_resource_path("icon.png")
-    if os.path.exists(icon_path):
-        app.setWindowIcon(QIcon(icon_path))
+    from dm_ui_core import DMStandaloneWindow
+    from qfluentwidgets import FluentIcon as FIF
+    from apps.app3_autohdr.fluent_page import AutoHDRModulePage
 
-    window = AutoHDRWindow()
+    icon_path = Path(get_resource_path("icon.png"))
+    page = AutoHDRModulePage()
+    window = DMStandaloneWindow(
+        page=page,
+        window_title="DM工具箱 - Windows Auto HDR 管理器",
+        nav_icon=FIF.BRIGHTNESS,
+        nav_text="Auto HDR 管理器",
+        icon_path=icon_path if icon_path.exists() else None,
+    )
     window.show()
     sys.exit(app.exec())
 

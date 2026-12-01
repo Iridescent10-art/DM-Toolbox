@@ -65,6 +65,31 @@ APP_EXACT_TITLES = {
     "app6_dlss5": "DM工具箱 - DLSS 5 插件一键注入",
 }
 
+ALLOWED_SUBPROCESS_EXECUTABLES = {"python.exe", "pythonw.exe", "dmbox.exe", "jxrconverter.exe"}
+
+
+def launch_external_exe(app_id: str, extra_args: Optional[list] = None):
+    """Launch an external standalone executable declared via `exe_rel` in APPS_METADATA."""
+    import subprocess
+    meta = next((m for m in APPS_METADATA if m["id"] == app_id), None)
+    if not meta:
+        return None
+    exe_rel = meta.get("exe_rel")
+    if not exe_rel:
+        return None
+    exe_path = ROOT_DIR / exe_rel
+    work_dir = ROOT_DIR / meta.get("work_dir", ".")
+    if not exe_path.exists():
+        return None
+    cmd = [str(exe_path)] + ([str(a) for a in extra_args] if extra_args else [])
+    return subprocess.Popen(
+        cmd,
+        cwd=str(work_dir),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
 APPS_METADATA = [
     {
         "id": "app1_hardware",
@@ -281,7 +306,7 @@ MODULE_NAV_SPECS: Tuple[Tuple[str, str, object, str, str, str], ...] = (
         FIF.PHOTO,
         "apps.app5_jxr.fluent_page",
         "JXRModulePage",
-        "拖拽 .jxr 截图或目录传参启动外部独立 HDR 转换引擎",
+        "JXR→Ultra HDR 转换 · 拖拽 .jxr 截图或目录传参启动独立引擎",
     ),
 )
 
