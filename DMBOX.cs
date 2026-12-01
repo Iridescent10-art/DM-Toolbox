@@ -41,8 +41,11 @@ namespace DMBOX
                 psi.FileName = pyExe;
                 psi.Arguments = "-B \"" + scriptPath + "\"";
                 psi.WorkingDirectory = baseDir;
-                psi.UseShellExecute = true;
-                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.WindowStyle = ProcessWindowStyle.Normal;
+                psi.EnvironmentVariables.Remove("PYTHONPATH");
+                psi.EnvironmentVariables.Remove("PYTHONHOME");
 
                 Process.Start(psi);
             }

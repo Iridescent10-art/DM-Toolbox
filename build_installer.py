@@ -83,8 +83,11 @@ namespace DMBOX
                 psi.FileName = pyExe;
                 psi.Arguments = "-B \\"" + scriptPath + "\\"";
                 psi.WorkingDirectory = baseDir;
-                psi.UseShellExecute = true;
-                psi.WindowStyle = ProcessWindowStyle.Hidden;
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.WindowStyle = ProcessWindowStyle.Normal;
+                psi.EnvironmentVariables.Remove("PYTHONPATH");
+                psi.EnvironmentVariables.Remove("PYTHONHOME");
 
                 Process.Start(psi);
             }
@@ -155,6 +158,9 @@ def step2_assemble_staging_tree():
 
     print(" -> 拷贝公共组件 common/ ...")
     shutil.copytree(ROOT_DIR / "common", DIST_DIR / "common", ignore=ignore_pycache)
+    app_ico = ROOT_DIR / "common" / "assets" / "app_icon.ico"
+    if app_ico.exists():
+        shutil.copy2(app_ico, DIST_DIR / "common" / "assets" / "app_icon_v4.ico")
 
     print(" -> 拷贝初始配置 defaults/ ...")
     shutil.copytree(ROOT_DIR / "defaults", DIST_DIR / "defaults", ignore=ignore_pycache)
@@ -352,7 +358,8 @@ PrivilegesRequired=admin
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableDirPage=no
 DisableProgramGroupPage=no
-UninstallDisplayIcon={{app}}\\DMBOX.exe
+ChangesAssociations=yes
+UninstallDisplayIcon={{app}}\\common\\assets\\app_icon_v4.ico
 CloseApplications=yes
 CloseApplicationsFilter=*.exe
 
@@ -383,9 +390,9 @@ Source: "{str(DIST_DIR)}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesu
 
 [Icons]
 ; 开始菜单与桌面快捷方式
-Name: "{{group}}\\DM工具箱"; Filename: "{{app}}\\DMBOX.exe"; IconFilename: "{{app}}\\common\\assets\\app_icon.ico"
+Name: "{{group}}\\DM工具箱"; Filename: "{{app}}\\DMBOX.exe"; IconFilename: "{{app}}\\common\\assets\\app_icon_v4.ico"
 Name: "{{group}}\\卸载 DM工具箱"; Filename: "{{uninstallexe}}"
-Name: "{{autodesktop}}\\DM工具箱"; Filename: "{{app}}\\DMBOX.exe"; IconFilename: "{{app}}\\common\\assets\\app_icon.ico"; Tasks: desktopicon
+Name: "{{autodesktop}}\\DM工具箱"; Filename: "{{app}}\\DMBOX.exe"; IconFilename: "{{app}}\\common\\assets\\app_icon_v4.ico"; Tasks: desktopicon
 
 [UninstallDelete]
 ; 彻底清除安装目录本体，不留任何临时生成文件与子文件夹
@@ -396,6 +403,17 @@ Type: filesandordirs; Name: "{{app}}"
 Filename: "{{app}}\\DMBOX.exe"; Description: "{{cm:LaunchProgram}}"; Flags: nowait postinstall skipifsilent runascurrentuser
 
 [Code]
+procedure SHChangeNotify(wEventId: LongInt; uFlags: Cardinal; dwItem1: LongInt; dwItem2: LongInt);
+  external 'SHChangeNotify@shell32.dll stdcall';
+
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then
+  begin
+    SHChangeNotify($08000000, $0000, 0, 0);
+  end;
+end;
+
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   AppDir: string;

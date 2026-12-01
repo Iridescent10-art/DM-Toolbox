@@ -717,6 +717,16 @@ def main():
 
     window = DMToolboxWindow()
     window.show()
+    window.showNormal()
+    window.raise_()
+    window.activateWindow()
+    if sys.platform == "win32":
+        try:
+            hwnd = int(window.winId())
+            if hwnd and not ctypes.windll.user32.IsWindowVisible(hwnd):
+                ctypes.windll.user32.ShowWindow(hwnd, 1)  # SW_SHOWNORMAL
+        except Exception:
+            pass
     sys.exit(app.exec())
 
 
