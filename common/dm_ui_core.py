@@ -1611,38 +1611,27 @@ class ModernDialog(QDialog):
 
     @classmethod
     def info(cls, parent, title: str, message: str, is_dark: Optional[bool] = None, ok_text: str = "我知道了"):
-        dlg = cls(parent, title, message, "info", is_dark, ok_text=ok_text)
-        return dlg.exec()
+        return fluent_message_box(parent, title, message, ok_text=ok_text, show_cancel=False)
 
     @classmethod
     def success(cls, parent, title: str, message: str, is_dark: Optional[bool] = None, ok_text: str = "我知道了"):
-        dlg = cls(parent, title, message, "success", is_dark, ok_text=ok_text)
-        return dlg.exec()
+        return fluent_message_box(parent, title, message, ok_text=ok_text, show_cancel=False)
 
     @classmethod
     def warning(cls, parent, title: str, message: str, is_dark: Optional[bool] = None, ok_text: str = "我知道了"):
-        dlg = cls(parent, title, message, "warning", is_dark, ok_text=ok_text)
-        return dlg.exec()
+        return fluent_message_box(parent, title, message, ok_text=ok_text, show_cancel=False)
 
     @classmethod
     def error(cls, parent, title: str, message: str, is_dark: Optional[bool] = None, ok_text: str = "我知道了"):
-        dlg = cls(parent, title, message, "error", is_dark, ok_text=ok_text)
-        return dlg.exec()
+        return fluent_message_box(parent, title, message, ok_text=ok_text, show_cancel=False)
 
     @classmethod
     def confirm(cls, parent, title: str, message: str, is_dark: Optional[bool] = None, ok_text: str = "确认", cancel_text: str = "取消") -> bool:
-        dlg = cls(parent, title, message, "question", is_dark, ok_text=ok_text, cancel_text=cancel_text)
-        return dlg.exec() == QDialog.DialogCode.Accepted
+        return fluent_message_box(parent, title, message, ok_text=ok_text, cancel_text=cancel_text, show_cancel=True) == QDialog.DialogCode.Accepted
 
     @classmethod
     def choice3(cls, parent, title: str, message: str, btn1_text: str, btn2_text: str, btn3_text: str = "取消", is_dark: Optional[bool] = None) -> int:
-        buttons = [
-            (btn3_text, 0, "cancel"),
-            (btn2_text, 2, "secondary"),
-            (btn1_text, 1, "primary")
-        ]
-        dlg = cls(parent, title, message, "question", is_dark, custom_buttons=buttons)
-        return dlg.exec()
+        return fluent_choice3_box(parent, title, message, btn1_text, btn2_text, btn3_text)
 
 
 # =========================================================================
@@ -1650,6 +1639,54 @@ class ModernDialog(QDialog):
 # =========================================================================
 
 DM_ACCENT_COLOR = "#2EC27E"
+
+
+def _fluent_dialog_parent(parent=None):
+    w = None
+    if parent is not None and hasattr(parent, "window"):
+        try:
+            w = parent.window()
+        except Exception:
+            w = None
+    if w is None:
+        w = QApplication.activeWindow()
+    return w
+
+
+def fluent_message_box(parent, title: str, message: str, ok_text: str = "确认",
+                       cancel_text: str = "取消", show_cancel: bool = True) -> int:
+    """Native qfluentwidgets MessageBox (theme-synced, no hand-written QSS)."""
+    from qfluentwidgets import MessageBox
+    host = _fluent_dialog_parent(parent)
+    if host is None:
+        host = QWidget()
+    box = MessageBox(title, message, host)
+    box.yesButton.setText(ok_text)
+    if show_cancel:
+        box.cancelButton.setText(cancel_text)
+    else:
+        box.cancelButton.hide()
+    return box.exec()
+
+
+def fluent_choice3_box(parent, title: str, message: str, btn1_text: str, btn2_text: str,
+                       btn3_text: str = "取消") -> int:
+    """Three-choice Fluent dialog. Returns 1 (primary), 2 (secondary), 0 (cancel)."""
+    from qfluentwidgets import MessageBox, PushButton
+    host = _fluent_dialog_parent(parent)
+    if host is None:
+        host = QWidget()
+    box = MessageBox(title, message, host)
+    box.yesButton.setText(btn1_text)
+    box.cancelButton.setText(btn3_text)
+    result = {"v": 0}
+    mid = PushButton(btn2_text, box.buttonGroup)
+    mid.clicked.connect(lambda: (result.__setitem__("v", 2), box.done(2)))
+    box.buttonLayout.insertWidget(1, mid, 1)
+    code = box.exec()
+    if result["v"] == 2:
+        return 2
+    return 1 if code == QDialog.DialogCode.Accepted else 0
 
 
 class _DMThemeSignal(QObject):
