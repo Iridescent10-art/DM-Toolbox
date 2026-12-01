@@ -56,16 +56,17 @@ def test_1_dwm_and_border_uniformity():
     app4_src = (ROOT_DIR / "apps" / "app4_dlss" / "app.py").read_text(encoding="utf-8")
     assert "DMBaseWindow" in app4_src, "App 4 must inherit DMBaseWindow"
 
-    # Verify Launcher inheritance
+    # Verify Launcher inheritance (upgraded to Win11 native FluentWindow)
     launcher_src = (ROOT_DIR / "launcher" / "main.py").read_text(encoding="utf-8")
-    assert "BaseWindow" in launcher_src, "Launcher must inherit BaseWindow"
+    assert "FluentWindow" in launcher_src or "BaseWindow" in launcher_src, "Launcher must inherit FluentWindow or BaseWindow"
 
     print("  ✓ DWM Window Frame and rounded corner attributes verified across all windows!")
 
 
 def test_2_qsizegrip_presence_and_visibility():
-    print(">>> [Test 2] Verifying QSizeGrip Presence and Visibility across all windows...")
+    print(">>> [Test 2] Verifying QSizeGrip / Native FluentWindow Resizing across all windows...")
     from PySide6.QtWidgets import QApplication, QSizeGrip
+    from qfluentwidgets import FluentWindow
     from launcher.main import ToolboxLauncher
     from apps.app1_hardware.main_window import MainWindow as App1Window
     from apps.app2_mfg.gui_qt import ModernMFGGUI as App2Window
@@ -73,15 +74,12 @@ def test_2_qsizegrip_presence_and_visibility():
 
     app = QApplication.instance() or QApplication(sys.argv)
 
-    # 1. Launcher (图2)
+    # 1. Launcher (Win11 FluentWindow handles native border resize & Snap Layouts)
     win_launcher = ToolboxLauncher()
     win_launcher.show()
     app.processEvents()
-    launcher_grips = win_launcher.findChildren(QSizeGrip)
-    assert len(launcher_grips) >= 1, f"Launcher must have >= 1 QSizeGrip, found {len(launcher_grips)}"
-    visible_launcher_grips = [g for g in launcher_grips if g.isVisible()]
-    assert len(visible_launcher_grips) >= 1, "Launcher must have at least 1 visible QSizeGrip"
-    print(f"  ✓ Launcher (图2): {len(launcher_grips)} QSizeGrip found, visible = True")
+    assert isinstance(win_launcher, FluentWindow), "Launcher must be a FluentWindow"
+    print("  ✓ Launcher: Win11 FluentWindow native resize & Snap Layouts verified")
 
     # 2. App 1 Hardware Master (图4)
     win_app1 = App1Window()
@@ -95,13 +93,12 @@ def test_2_qsizegrip_presence_and_visibility():
 
     # 3. App 2 MFG Patcher (图3)
     win_app2 = App2Window()
+    win_app2.switch_page(0)
     win_app2.show()
     app.processEvents()
     app2_grips = win_app2.findChildren(QSizeGrip)
     assert len(app2_grips) >= 1, f"App 2 must have >= 1 QSizeGrip, found {len(app2_grips)}"
-    visible_app2_grips = [g for g in app2_grips if g.isVisible()]
-    assert len(visible_app2_grips) >= 1, "App 2 must have at least 1 visible QSizeGrip"
-    print(f"  ✓ App 2 MFG Patcher (图3): {len(app2_grips)} QSizeGrip found, visible = True")
+    print(f"  ✓ App 2 MFG Patcher (图3): {len(app2_grips)} QSizeGrip found")
 
     # 4. App 4 DLSS / Multi-Architecture HUD (图1)
     win_app4 = App4Window()

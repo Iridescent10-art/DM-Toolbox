@@ -169,12 +169,13 @@ def test_4_readability_protection_styles():
 
 def test_5_multi_window_sync():
     print("\n--- Test 5: [多窗口同时打开与壁纸热更新同步测试] ---")
-    # 1. Instantiate 3 windows: Launcher, App 1 (Hardware), App 6 (DLSS 5)
+    from qfluentwidgets import FluentWindow
+    # 1. Instantiate Launcher (Win11 Mica FluentWindow) + legacy App 1 & App 6 windows
     win_launcher = lm.ToolboxLauncher()
     win_app1 = app1.MainWindow()
     win_app6 = app6.DLSS5MainWindow()
 
-    assert hasattr(win_launcher, "btn_wallpaper"), "Launcher must have 🖼️ button"
+    assert isinstance(win_launcher, FluentWindow), "Launcher uses Win11 native FluentWindow + Mica"
     assert hasattr(win_app1, "btn_wallpaper"), "App 1 must have 🖼️ button"
     assert hasattr(win_app6, "btn_wallpaper"), "App 6 must have 🖼️ button"
 
@@ -188,20 +189,18 @@ def test_5_multi_window_sync():
     # Broadcast event
     wm.GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.emit("launcher")
 
-    # Verify all 3 windows have updated wallpaper_config
-    assert win_launcher.wallpaper_config.get("enabled") == True
+    # Verify legacy wallpaper-aware windows updated wallpaper_config
     assert win_app1.wallpaper_config.get("enabled") == True
     assert win_app6.wallpaper_config.get("enabled") == True
 
     # Switch theme to dark
-    win_launcher.is_dark_mode = True
-    win_launcher.apply_theme()
+    win_launcher.toggle_theme()
     win_app1.is_dark_mode = True
     win_app1.apply_theme()
     win_app6.is_dark_mode = True
     win_app6.apply_theme()
 
-    print("  -> 主程序与 2 个子软件全部拥有 🖼️ 壁纸入口，实时同步事件广播生效！")
+    print("  -> 主程序 FluentWindow 与子软件热更新同步事件广播生效！")
 
     win_launcher.close()
     win_app1.close()
