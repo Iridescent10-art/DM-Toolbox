@@ -99,6 +99,8 @@ class _MFGSignals(QObject):
     rollback_done = Signal(bool, str)
     catalog_ready = Signal(str, bool, list, str)
     comp_download_done = Signal(str, bool, str)
+    batch_progress = Signal(str)
+    batch_done = Signal(int, int, int, dict)  # ok, skipped, failed, refreshed remote cache
 
 
 class MFGModulePage(DMModulePage):
@@ -128,6 +130,9 @@ class MFGModulePage(DMModulePage):
         self._signals.rollback_done.connect(self._on_rollback_done)
         self._signals.catalog_ready.connect(self._on_catalog_ready)
         self._signals.comp_download_done.connect(self._on_comp_download_done)
+        self._signals.batch_progress.connect(self._on_batch_progress)
+        self._signals.batch_done.connect(self._on_batch_done)
+        self._batch_running = False
 
         self.speed_test_worker: Optional[MirrorSpeedTestWorker] = None
         self.mirror_speed_results: Dict[str, Any] = {}
@@ -414,9 +419,13 @@ class MFGModulePage(DMModulePage):
         self.lbl_cache_summary.setWordWrap(True)
         top_bar.addWidget(self.lbl_cache_summary, 1)
 
-        btn_check_all = PrimaryPushButton("全部检查更新", comp_card, FIF.UPDATE)
-        btn_check_all.clicked.connect(self._check_all_components)
-        top_bar.addWidget(btn_check_all)
+        self.btn_check_all = PushButton("全部检查更新", comp_card, FIF.UPDATE)
+        self.btn_check_all.clicked.connect(self._check_all_components)
+        top_bar.addWidget(self.btn_check_all)
+
+        self.btn_update_all = PrimaryPushButton("一键全部更新", comp_card, FIF.DOWNLOAD)
+        self.btn_update_all.clicked.connect(self._update_all_components)
+        top_bar.addWidget(self.btn_update_all)
 
         btn_open_cache = PushButton("打开缓存目录", comp_card, FIF.FOLDER)
         btn_open_cache.clicked.connect(self._open_cache_dir)
@@ -438,12 +447,12 @@ class MFGModulePage(DMModulePage):
             r_lay.setSpacing(10)
 
             lbl_t = StrongBodyLabel(title, row_card)
-            lbl_t.setMinimumWidth(220)
-            r_lay.addWidget(lbl_t)
+            lbl_t.setMinimumWidth(240)
+            r_lay.addWidget(lbl_t, 2)
 
             combo_ver = ComboBox(row_card)
-            combo_ver.setMinimumWidth(200)
-            r_lay.addWidget(combo_ver, 1)
+            combo_ver.setMinimumWidth(380)
+            r_lay.addWidget(combo_ver, 5)
 
             lbl_st = CaptionLabel("本地就绪", row_card)
             r_lay.addWidget(lbl_st)
@@ -1087,6 +1096,89 @@ class MFGModulePage(DMModulePage):
                         combo.setCurrentIndex(idx)
                         break
             combo.blockSignals(False)
+
+    def _set_batch_enabled(self, enabled: bool) -> None:
+        self.btn_check_all.setEnabled(enabled)
+        self.btn_update_all.setEnabled(enabled)
+        for row in self._comp_rows.values():
+            row["btn_chk"].setEnabled(enabled)
+            row["btn_apply"].setEnabled(enabled)
+
+    def _update_all_components(self) -> None:
+        """Background: auto-check (concurrently) if needed, then download every outdated/missing component."""
+        if self._batch_running:
+            return
+        self._batch_running = True
+        self._set_batch_enabled(False)
+        self._show_state_tip("一键全部更新", "正在准备...")
+        prefix = self._get_mirror_prefix()
+        rows = [(k, r["backend"], r["title"]) for k, r in self._comp_rows.items()]
+        cache = {k: list(v) for k, v in self._remote_releases_cache.items()}
+
+        def _worker():
+            from concurrent.futures import ThreadPoolExecutor
+            ok_n = skip_n = fail_n = 0
+            failed: list = []
+            try:
+                missing = [x for x in rows if x[0] not in cache]
+
+                def _fetch(x):
+                    k, b, t = x
+                    self._signals.batch_progress.emit(f"检查云端版本：{t}")
+                    return k, self.updater.fetch_available_releases(b, mirror_prefix=prefix, max_results=12)
+
+                if missing:
+                    with ThreadPoolExecutor(max_workers=min(5, len(missing))) as ex:
+                        for k, (ok, rels, _err) in ex.map(_fetch, missing):
+                            if ok and rels:
+                                cache[k] = rels
+                for k, b, t in rows:
+                    rels = cache.get(k)
+                    if not rels:
+                        fail_n += 1
+                        failed.append(k)
+                        continue
+                    local = self.updater.get_cached_versions(b)
+                    has_local = bool(local.get("versions"))
+                    newest = rels[0]
+                    if has_local and not newest.get("is_newer"):
+                        skip_n += 1
+                        continue
+                    self._signals.batch_progress.emit(f"更新 {t} → {newest.get('tag_name', '')}")
+                    ok, _msg = self.updater.download_and_cache(b, newest, mirror_prefix=prefix)
+                    if ok:
+                        ok_n += 1
+                    else:
+                        fail_n += 1
+                        failed.append(k)
+            except Exception:
+                fail_n += 1
+            cache["__failed__"] = failed
+            self._signals.batch_done.emit(ok_n, skip_n, fail_n, cache)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_batch_progress(self, text: str) -> None:
+        if self._state_tip is not None:
+            self._state_tip.setContent(text)
+
+    def _on_batch_done(self, ok_n: int, skip_n: int, fail_n: int, cache: dict) -> None:
+        self._batch_running = False
+        failed_keys = set(cache.pop("__failed__", []))
+        self._remote_releases_cache.update(cache)
+        self._set_batch_enabled(True)
+        for k, row in self._comp_rows.items():
+            rels = self._remote_releases_cache.get(k)
+            if not rels:
+                row["status"].setText("离线/失败")
+            elif k in failed_keys:
+                row["status"].setText("更新失败")
+            else:
+                row["status"].setText("已是最新")
+        self._refresh_cache_summary()
+        summary = f"成功 {ok_n} 项 · 已是最新跳过 {skip_n} 项 · 失败 {fail_n} 项"
+        self._finish_state_tip("一键更新完成", summary)
+        (self.show_warning if fail_n else self.show_success)("一键全部更新", summary)
 
     def _check_all_components(self) -> None:
         for b_key in self._comp_rows:

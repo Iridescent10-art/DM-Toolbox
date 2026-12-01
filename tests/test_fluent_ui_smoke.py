@@ -68,6 +68,8 @@ def test_fluent_mainwindow_all_8_pages_smoke():
     win = None
     try:
         win = DMToolboxWindow()
+        win.show()
+        app.processEvents()
         assert list(win.pages.keys()) == EXPECTED_ALL_PAGES
 
         # 1. Verify unique objectNames and lazy initialization on switch
@@ -106,6 +108,40 @@ def test_fluent_mainwindow_all_8_pages_smoke():
         for tab in ("library", "inject", "hook_patches", "cloud"):
             dlss5_inner._switch_tab(tab)
             app.processEvents()
+
+        # 3b. Real pivot clicks must switch QStackedWidget (all Pivot/SegmentedWidget pages)
+        for inner, keys in (
+            (hw_inner, ("overview", "cpu", "gpu", "board", "memory", "disk", "extras")),
+            (mfg_inner, ("library", "inject", "updates", "rollback")),
+            (dlss5_inner, ("library", "inject", "hook_patches", "cloud")),
+        ):
+            win.navigate_to(inner.page_id)
+            app.processEvents()
+            for idx, key in enumerate(keys):
+                inner.pivot.widget(key).click()
+                app.processEvents()
+                assert inner.sub_stack.currentIndex() == idx
+                assert inner.sub_stack.currentWidget() is inner._sub_pages[key]
+                assert inner.sub_stack.currentWidget().isVisible()
+
+        # 3c. Cloud update toolbars: one-click update buttons + 3 bases + 2 models rows
+        from qfluentwidgets import PrimaryPushButton, PushButton
+        assert mfg_inner.btn_update_all.text() == "一键全部更新"
+        assert isinstance(mfg_inner.btn_update_all, PrimaryPushButton)
+        assert type(mfg_inner.btn_check_all) is PushButton
+        assert dlss5_inner.btn_update_all.text() == "一键全部更新"
+        assert isinstance(dlss5_inner.btn_update_all, PrimaryPushButton)
+        assert list(dlss5_inner._cloud_rows.keys()) == [
+            "MODE_A", "MODE_B", "MODE_C", "NR_RTX20_30_40", "NR_RTX50",
+        ]
+        for row in dlss5_inner._cloud_rows.values():
+            assert row["combo"].minimumWidth() >= 380
+            assert row["btn_chk"].text() == "检查"
+            assert row["btn_apply"].text() == "应用/下载"
+            assert row["btn_imp"].text() == "导入"
+        for row in mfg_inner._comp_rows.values():
+            assert row["combo"].minimumWidth() >= 380
+        assert "三底座" in dlss5_inner.header.subtitle_text() if hasattr(dlss5_inner.header, "subtitle_text") else True
 
         # 4. Toggle Dark <-> Light theme back and forth & verify app5_jxr settings.json sync
         jxr_settings = ROOT_DIR / "apps" / "app5_jxr" / "settings.json"

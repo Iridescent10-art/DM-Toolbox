@@ -102,6 +102,15 @@ from apps.app6_dlss5.engine.patches import (
 )
 
 
+CLOUD_CHANNEL_ROWS = (
+    ("MODE_A", "模式 A · SF PLUS 底座"),
+    ("MODE_B", "模式 B · DLSS5 NR Dev 底座"),
+    ("MODE_C", "模式 C · GITC Uplift 底座"),
+    ("NR_RTX20_30_40", "RTX 20/30/40 神经重构模型运行库（nvngx_dlssnr.dll）"),
+    ("NR_RTX50", "RTX 50 (Blackwell) 神经重构模型运行库（nvngx_dlssnr.dll）"),
+)
+
+
 class _DLSS5Signals(QObject):
     scan_done = Signal(list)
     inject_done = Signal(bool, str, str, bool)  # ok, msg, mode, check_lecram_rt
@@ -110,6 +119,8 @@ class _DLSS5Signals(QObject):
     download_done = Signal(str, bool, str)
     lecram_rt_done = Signal(bool, str)
     refw_done = Signal(bool, str)
+    batch_progress = Signal(str)
+    batch_done = Signal(int, int, int, dict)
 
 
 class _DelayedMonitorWorker(QThread):
@@ -144,7 +155,7 @@ class DLSS5ModulePage(DMModulePage):
         super().__init__(
             page_id="dlss5_page",
             title="DLSS 5 神经重构",
-            subtitle="双底座自由切换（SF PLUS / DLSS5 NR Dev / GITC Uplift）· 离线挂钩控制台 · PE 依赖自愈 · 共享多帧生成游戏库",
+            subtitle="三底座自由切换（SF PLUS / DLSS5 NR Dev / GITC Uplift）· 离线挂钩控制台 · PE 依赖自愈 · 共享多帧生成游戏库",
             parent=parent,
         )
         self.rhi = RHIInstaller()
@@ -173,6 +184,10 @@ class DLSS5ModulePage(DMModulePage):
         self._signals.download_done.connect(self._on_download_done)
         self._signals.lecram_rt_done.connect(self._on_lecram_rt_done)
         self._signals.refw_done.connect(self._on_refw_done)
+        self._signals.batch_progress.connect(self._on_batch_progress)
+        self._signals.batch_done.connect(self._on_batch_done)
+        self._batch_running = False
+        self._cloud_rows: Dict[str, Dict[str, Any]] = {}
 
     def init_ui(self) -> None:
         # Page header actions (max 2)
@@ -565,45 +580,74 @@ class DLSS5ModulePage(DMModulePage):
         grp_m.addSettingCard(self.card_speed)
         lay.addWidget(grp_m)
 
-        # Active Base Addon Upgrade Card
+        # 3 base addons + 2 neural-reconstruction runtimes (all listed independently)
         addon_card = HeaderCardWidget(page)
-        addon_card.setTitle("当前底座插件与神经重构运行库在线升级")
+        addon_card.setTitle("3 个底座插件与 2 个神经重构运行库云端升级")
         c_col = QVBoxLayout()
-        c_col.setSpacing(12)
+        c_col.setSpacing(10)
 
-        c_col.addWidget(StrongBodyLabel("当前底座插件版本（随当前所选模式 A / B / C 联动）", addon_card))
-        r1 = QHBoxLayout()
-        r1.setSpacing(8)
-        self.combo_addon_ver = ComboBox(addon_card)
-        r1.addWidget(self.combo_addon_ver, 1)
-        self.btn_chk_addon = PushButton("检查更新", addon_card, FIF.SYNC)
-        self.btn_chk_addon.clicked.connect(lambda: self._check_channel_online(self._current_mode()))
-        r1.addWidget(self.btn_chk_addon)
-        self.btn_dl_addon = PrimaryPushButton("下载 / 切换", addon_card, FIF.DOWNLOAD)
-        self.btn_dl_addon.clicked.connect(lambda: self._apply_or_download_channel(self._current_mode(), self.combo_addon_ver))
-        r1.addWidget(self.btn_dl_addon)
-        c_col.addLayout(r1)
+        top_bar = QHBoxLayout()
+        top_bar.setSpacing(8)
+        self.lbl_cloud_summary = CaptionLabel("支持 3 个底座 + 2 个架构模型独立检查、下载、切换与导入", addon_card)
+        self.lbl_cloud_summary.setWordWrap(True)
+        top_bar.addWidget(self.lbl_cloud_summary, 1)
 
-        self.lbl_nr_title = StrongBodyLabel("神经重构运行库 (nvngx_dlssnr.dll)", addon_card)
-        c_col.addWidget(self.lbl_nr_title)
-        r2 = QHBoxLayout()
-        r2.setSpacing(8)
-        self.combo_nr_ver = ComboBox(addon_card)
-        r2.addWidget(self.combo_nr_ver, 1)
-        self.btn_chk_nr = PushButton("检查更新", addon_card, FIF.SYNC)
-        self.btn_chk_nr.clicked.connect(lambda: self._check_channel_online(self._current_nr_channel()))
-        r2.addWidget(self.btn_chk_nr)
-        self.btn_dl_nr = PrimaryPushButton("下载 / 切换", addon_card, FIF.DOWNLOAD)
-        self.btn_dl_nr.clicked.connect(lambda: self._apply_or_download_channel(self._current_nr_channel(), self.combo_nr_ver))
-        r2.addWidget(self.btn_dl_nr)
-        c_col.addLayout(r2)
+        self.btn_check_all = PushButton("全部检查更新", addon_card, FIF.UPDATE)
+        self.btn_check_all.clicked.connect(self._check_all_channels)
+        top_bar.addWidget(self.btn_check_all)
+
+        self.btn_update_all = PrimaryPushButton("一键全部更新", addon_card, FIF.DOWNLOAD)
+        self.btn_update_all.clicked.connect(self._update_all_channels)
+        top_bar.addWidget(self.btn_update_all)
+
+        btn_open_cache = PushButton("打开缓存目录", addon_card, FIF.FOLDER)
+        btn_open_cache.clicked.connect(self._open_cache_dir)
+        top_bar.addWidget(btn_open_cache)
+        c_col.addLayout(top_bar)
+
+        for channel, title in CLOUD_CHANNEL_ROWS:
+            row_card = SimpleCardWidget(addon_card)
+            r_lay = QHBoxLayout(row_card)
+            r_lay.setContentsMargins(14, 10, 14, 10)
+            r_lay.setSpacing(10)
+
+            lbl_t = StrongBodyLabel(title, row_card)
+            lbl_t.setMinimumWidth(240)
+            lbl_t.setWordWrap(True)
+            r_lay.addWidget(lbl_t, 2)
+
+            combo_ver = ComboBox(row_card)
+            combo_ver.setMinimumWidth(380)
+            r_lay.addWidget(combo_ver, 5)
+
+            lbl_st = CaptionLabel("本地就绪", row_card)
+            r_lay.addWidget(lbl_st)
+
+            btn_chk = PushButton("检查", row_card)
+            btn_chk.clicked.connect(lambda _=False, ch=channel: self._check_channel_online(ch))
+            r_lay.addWidget(btn_chk)
+
+            btn_apply = PrimaryPushButton("应用/下载", row_card)
+            btn_apply.clicked.connect(lambda _=False, ch=channel: self._apply_or_download_channel(ch, self._cloud_rows[ch]["combo"]))
+            r_lay.addWidget(btn_apply)
+
+            btn_imp = PushButton("导入", row_card)
+            btn_imp.clicked.connect(lambda _=False, ch=channel: self._import_local_file(ch))
+            r_lay.addWidget(btn_imp)
+
+            self._cloud_rows[channel] = {
+                "title": title,
+                "row_card": row_card,
+                "combo": combo_ver,
+                "status": lbl_st,
+                "btn_chk": btn_chk,
+                "btn_apply": btn_apply,
+                "btn_imp": btn_imp,
+            }
+            c_col.addWidget(row_card)
 
         r3 = QHBoxLayout()
         r3.setSpacing(8)
-        btn_import = PushButton("导入本地 .addon64 / .dll", addon_card, FIF.ADD)
-        btn_import.clicked.connect(self._import_local_file)
-        r3.addWidget(btn_import)
-
         btn_reset_builtin = PushButton("清理缓存并恢复随包内置版本", addon_card, FIF.HISTORY)
         btn_reset_builtin.clicked.connect(self._reset_builtin_cache)
         r3.addWidget(btn_reset_builtin)
@@ -1253,14 +1297,10 @@ class DLSS5ModulePage(DMModulePage):
         combo.blockSignals(False)
 
     def _refresh_cloud_combos(self) -> None:
-        if not hasattr(self, "combo_addon_ver"):
+        if not self._cloud_rows:
             return
-        self._populate_channel(self._current_mode(), self.combo_addon_ver)
-        nr_ch = self._current_nr_channel()
-        self.lbl_nr_title.setText(
-            "RTX 50 神经重构运行库 (nvngx_dlssnr.dll)" if nr_ch == "NR_RTX50" else "RTX 20/30/40 神经重构运行库 (nvngx_dlssnr.dll)"
-        )
-        self._populate_channel(nr_ch, self.combo_nr_ver)
+        for channel, row in self._cloud_rows.items():
+            self._populate_channel(channel, row["combo"])
 
     def _check_channel_online(self, channel: str) -> None:
         prefix = self._get_mirror_prefix()
@@ -1274,12 +1314,20 @@ class DLSS5ModulePage(DMModulePage):
 
     def _on_catalog_ready(self, channel: str, ok: bool, rels: list, err: str) -> None:
         self._finish_state_tip("检查完成" if ok else "检查失败", f"找到 {len(rels)} 个版本" if ok else err[:80])
+        row = self._cloud_rows.get(channel)
         if ok:
             self._remote_catalogs[channel] = rels
             self._refresh_cloud_combos()
-            self.show_success("云端版本已刷新", f"{channel} 共检索到 {len(rels)} 个版本。")
+            if row is not None:
+                newest = rels[0] if rels else {}
+                row["status"].setText(f"新版 {newest.get('tag_name')}" if newest.get("is_newer") else "已是最新")
+            if not self._batch_running:
+                self.show_success("云端版本已刷新", f"{channel} 共检索到 {len(rels)} 个版本。")
         else:
-            self.show_warning("检查更新失败", err or "网络连接超时")
+            if row is not None:
+                row["status"].setText("离线/失败")
+            if not self._batch_running:
+                self.show_warning("检查更新失败", err or "网络连接超时")
 
     def _apply_or_download_channel(self, channel: str, combo: ComboBox) -> None:
         data = combo.currentData()
@@ -1288,8 +1336,7 @@ class DLSS5ModulePage(DMModulePage):
             return
         if data.get("kind") == "local":
             ok, msg = self.model_updater.set_active_version(channel, data["tag"])
-            self._refresh_plugin_assets()
-            self._refresh_cloud_combos()
+            self._sync_after_component_change()
             (self.show_success if ok else self.show_warning)("版本切换", msg)
             return
 
@@ -1305,28 +1352,138 @@ class DLSS5ModulePage(DMModulePage):
 
     def _on_download_done(self, channel: str, ok: bool, msg: str) -> None:
         self._finish_state_tip("更新成功" if ok else "下载失败", msg[:90])
-        self._refresh_plugin_assets()
-        self._refresh_cloud_combos()
+        row = self._cloud_rows.get(channel)
+        if row is not None:
+            row["status"].setText("已激活" if ok else "下载失败")
+        self._sync_after_component_change()
         (self.show_success if ok else self.show_error)("在线升级", msg)
 
-    def _import_local_file(self) -> None:
+    def _sync_after_component_change(self) -> None:
+        """Sync updated base/model versions to the inject tab and the shared game library."""
+        self._refresh_plugin_assets()
+        self._refresh_cloud_combos()
+        try:
+            self._refresh_patches_status()
+            self._load_cached_games()
+        except Exception:
+            pass
+
+    def _open_cache_dir(self) -> None:
+        try:
+            cache_dir = Path(self.model_updater.cache_dir)
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(cache_dir))
+        except Exception as exc:
+            self.show_error("打开失败", str(exc))
+
+    def _set_batch_enabled(self, enabled: bool) -> None:
+        self.btn_check_all.setEnabled(enabled)
+        self.btn_update_all.setEnabled(enabled)
+        for row in self._cloud_rows.values():
+            row["btn_chk"].setEnabled(enabled)
+            row["btn_apply"].setEnabled(enabled)
+
+    def _check_all_channels(self) -> None:
+        prefix = self._get_mirror_prefix()
+        self._show_state_tip("正在检查全部云端版本", "3 个底座 + 2 个架构模型并发检查中...")
+
+        def _one(ch):
+            ok, rels, err = self.model_updater.fetch_available_releases(ch, mirror_prefix=prefix, max_results=12)
+            self._signals.catalog_ready.emit(ch, ok, rels, err)
+
+        for ch, _t in CLOUD_CHANNEL_ROWS:
+            threading.Thread(target=_one, args=(ch,), daemon=True).start()
+
+    def _update_all_channels(self) -> None:
+        if self._batch_running:
+            return
+        self._batch_running = True
+        self._set_batch_enabled(False)
+        self._show_state_tip("一键全部更新", "正在准备...")
+        prefix = self._get_mirror_prefix()
+        cache = {k: list(v) for k, v in self._remote_catalogs.items()}
+
+        def _worker():
+            from concurrent.futures import ThreadPoolExecutor
+            ok_n = skip_n = fail_n = 0
+            failed: list = []
+            try:
+                channels = [ch for ch, _t in CLOUD_CHANNEL_ROWS]
+                missing = [ch for ch in channels if ch not in cache]
+
+                def _fetch(ch):
+                    self._signals.batch_progress.emit(f"检查云端版本：{ch}")
+                    return ch, self.model_updater.fetch_available_releases(ch, mirror_prefix=prefix, max_results=12)
+
+                if missing:
+                    with ThreadPoolExecutor(max_workers=min(5, len(missing))) as ex:
+                        for ch, (ok, rels, _err) in ex.map(_fetch, missing):
+                            if ok:
+                                cache[ch] = rels
+                for ch in channels:
+                    rels = cache.get(ch)
+                    if not rels:
+                        fail_n += 1
+                        failed.append(ch)
+                        continue
+                    local = self.model_updater.get_local_versions(ch)
+                    has_local = bool(local.get("versions"))
+                    newest = rels[0]
+                    if has_local and not newest.get("is_newer"):
+                        skip_n += 1
+                        continue
+                    self._signals.batch_progress.emit(f"更新 {ch} → {newest.get('tag_name', '')}")
+                    ok, _msg = self.model_updater.download_and_activate(ch, newest, mirror_prefix=prefix)
+                    if ok:
+                        ok_n += 1
+                    else:
+                        fail_n += 1
+                        failed.append(ch)
+            except Exception:
+                fail_n += 1
+            cache["__failed__"] = failed
+            self._signals.batch_done.emit(ok_n, skip_n, fail_n, cache)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_batch_progress(self, text: str) -> None:
+        if self._state_tip is not None:
+            self._state_tip.setContent(text)
+
+    def _on_batch_done(self, ok_n: int, skip_n: int, fail_n: int, cache: dict) -> None:
+        self._batch_running = False
+        failed_keys = set(cache.pop("__failed__", []))
+        self._remote_catalogs.update(cache)
+        self._set_batch_enabled(True)
+        for ch, row in self._cloud_rows.items():
+            if ch in failed_keys:
+                row["status"].setText("更新失败")
+            else:
+                row["status"].setText("已是最新")
+        self._sync_after_component_change()
+        summary = f"成功 {ok_n} 项 · 已是最新跳过 {skip_n} 项 · 失败 {fail_n} 项"
+        self._finish_state_tip("一键更新完成", summary)
+        (self.show_warning if fail_n else self.show_success)("一键全部更新", summary)
+
+    def _import_local_file(self, channel: Optional[str] = None) -> None:
         fp, _ = QFileDialog.getOpenFileName(
             self, "导入本地 DLSS 5 插件或运行库", "", "DLSS 5 插件/运行库 (*.addon64 *.addon32 *.dll)"
         )
         if not fp:
             return
-        pref = self._current_nr_channel() if fp.lower().endswith(".dll") else self._current_mode()
+        if channel:
+            pref = channel
+        else:
+            pref = self._current_nr_channel() if fp.lower().endswith(".dll") else self._current_mode()
         ok, ch, msg = self.model_updater.import_local_file(fp, preferred_channel=pref)
-        self._refresh_plugin_assets()
-        self._refresh_cloud_combos()
+        self._sync_after_component_change()
         (self.show_success if ok else self.show_warning)("本地导入", msg)
 
     def _reset_builtin_cache(self) -> None:
         if not self.confirm_action("恢复随包内置版本", "确定要清空在线下载与本地导入缓存，恢复为随包内置版本吗？", yes_text="立即恢复", cancel_text="取消"):
             return
         ok, msg = self.model_updater.clear_downloaded_cache()
-        self._refresh_plugin_assets()
-        self._refresh_cloud_combos()
+        self._sync_after_component_change()
         (self.show_success if ok else self.show_warning)("恢复内置版本", msg)
 
     # ------------------------------------------------------------------
