@@ -201,14 +201,26 @@ def step2_assemble_staging_tree():
     if ordlookup_src.exists():
         shutil.copytree(ordlookup_src, sp_dest / "ordlookup", ignore=ignore_pycache)
 
-    # PySide6 (剔除未使用的大型模块如 WebEngine/3D/Quick 等，体积由 630MB 骤降至 ~60MB)
+    # PySide6-Fluent-Widgets 基础版及其最小依赖 (qfluentwidgets / qframelesswindow / darkdetect / pywin32 核心)
+    sp_src = PYTHON_SYS_DIR / "Lib" / "site-packages"
+    for pkg_name in ["qfluentwidgets", "qframelesswindow", "darkdetect", "win32", "pywin32_system32"]:
+        pkg_src = sp_src / pkg_name
+        if pkg_src.exists():
+            shutil.copytree(pkg_src, sp_dest / pkg_name, ignore=ignore_pycache)
+    pywin32_pth = sp_src / "pywin32.pth"
+    if pywin32_pth.exists():
+        shutil.copy2(pywin32_pth, sp_dest / "pywin32.pth")
+
+    # PySide6 (剔除未使用的大型模块如 WebEngine/3D/Quick 等，保留 Fluent 图标/SVG 所需的 QtSvg/QtXml)
     pyside_src = PYTHON_SYS_DIR / "Lib" / "site-packages" / "PySide6"
     pyside_dest = sp_dest / "PySide6"
     pyside_dest.mkdir(parents=True)
 
     essential_names = {
         "QtCore.pyd", "QtGui.pyd", "QtWidgets.pyd",
+        "QtSvg.pyd", "QtSvgWidgets.pyd", "QtXml.pyd",
         "Qt6Core.dll", "Qt6Gui.dll", "Qt6Widgets.dll",
+        "Qt6Svg.dll", "Qt6SvgWidgets.dll", "Qt6Xml.dll",
         "pyside6.abi3.dll", "opengl32sw.dll", "d3dcompiler_47.dll",
         "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_codecvt_ids.dll",
         "concrt140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll"
@@ -221,7 +233,7 @@ def step2_assemble_staging_tree():
         elif item.is_dir() and item.name == "plugins":
             plugins_dest = pyside_dest / "plugins"
             plugins_dest.mkdir(parents=True)
-            for sub in ["platforms", "imageformats", "styles"]:
+            for sub in ["platforms", "imageformats", "iconengines", "styles"]:
                 sub_src = item / sub
                 if sub_src.exists():
                     shutil.copytree(sub_src, plugins_dest / sub, ignore=ignore_pycache)
@@ -247,14 +259,16 @@ def step3_validate_runtime():
         test_code = (
             "import sys;"
             "sys.path.insert(0, r'" + str(temp_validate).replace('\\', '/') + "');"
-            "from PySide6 import QtCore, QtGui, QtWidgets;"
+            "from PySide6 import QtCore, QtGui, QtWidgets, QtSvg, QtSvgWidgets, QtXml;"
+            "import qfluentwidgets; import qframelesswindow; import darkdetect; import win32api;"
+            "import dm_ui_core;"
             "import common.ui_theme;"
             "import common.config_manager;"
             "import launcher.main;"
             "import common.wallpaper_manager; import apps.app2_mfg.gui_qt;"
             "import common.addon_updater_core; import common.incremental_updater; import common.app_updater; import apps.app6_dlss5.engine.updater; import apps.app6_dlss5.engine.patches; import apps.app6_dlss5.app;"
             "import pefile; import ordlookup;"
-                        "print('VERIFIED_OK');"
+            "print('VERIFIED_OK');"
         )
         res = subprocess.run([str(test_rt_py), "-c", test_code], capture_output=True, text=True, env=clean_env)
         if "VERIFIED_OK" not in res.stdout:
