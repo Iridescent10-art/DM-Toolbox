@@ -46,6 +46,7 @@ from qfluentwidgets import (
 )
 
 from dm_ui_core import DMModulePage, DMStandaloneWindow
+from common.fluent_dialogs import FrostedMessageBoxBase
 from apps.app1_hardware.main_window import (
     load_config,
     save_config,
@@ -67,7 +68,7 @@ from apps.app1_hardware.main_window import (
 )
 
 
-class _TextInputDialog(MessageBoxBase):
+class _TextInputDialog(FrostedMessageBoxBase):
     """Native Fluent input dialog for entering custom hardware model names."""
 
     def __init__(self, title: str, prompt: str, initial: str = "", parent=None):

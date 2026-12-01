@@ -17,7 +17,7 @@ import subprocess
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Tuple, Callable, Union
 
-from PySide6.QtCore import Qt, QThread, Signal, QSize
+from PySide6.QtCore import Qt, QObject, QThread, Signal, QSize
 from PySide6.QtGui import QIcon, QPixmap, QFont, QColor
 from PySide6.QtWidgets import (
     QDialog, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
@@ -30,6 +30,7 @@ from common.version import (
     GITHUB_API_RELEASES, GITHUB_WEB_RELEASES
 )
 from common.config_manager import CONFIG_ROOT, CACHE_ROOT, get_global_theme
+from common.fluent_dialogs import FrostedMessageBoxBase
 from common.ui_theme import ModernDialog
 from common.incremental_updater import (
     MANIFEST_FILENAME,
@@ -70,6 +71,76 @@ MIRROR_SOURCES = [
         "prefix": ""
     }
 ]
+
+
+MIRROR_DISPLAY_NAMES = {
+    "auto": "智能测速优选",
+    "ghproxy_com": "GHProxy 镜像",
+    "ghfast": "GHFast 镜像",
+    "ghproxy_net": "GHProxy 公共镜像",
+    "direct": "官方直连",
+}
+
+
+class _AppUpdateSignalBus(QObject):
+    """Global update availability signal bus: (latest_tag, releases_list). Empty tag clears badges."""
+    update_status_changed = Signal(str, list)
+
+
+APP_UPDATE_SIGNAL = _AppUpdateSignalBus()
+
+
+def get_mirror_display_name(mirror_id: str) -> str:
+    """Map internal mirror IDs (`direct`, `ghproxy_com`, ...) to readable display labels."""
+    if mirror_id in MIRROR_DISPLAY_NAMES:
+        return MIRROR_DISPLAY_NAMES[mirror_id]
+    for m in MIRROR_SOURCES:
+        if m.get("id") == mirror_id:
+            clean = re.sub(r"\s*\(.*?\)", "", m.get("name", mirror_id)).strip()
+            return clean or mirror_id
+    return mirror_id
+
+
+def format_speedtest_summary(
+    results: Optional[Dict[str, Any]],
+    best_id: str = "",
+) -> Tuple[bool, str, str]:
+    """
+    Normalize MirrorSpeedTestWorker results into user-facing single-notification strings:
+    returns `(has_available_node, title, detail)`.
+    """
+    entries: List[Tuple[str, bool, int]] = []
+    for mid, info in (results or {}).items():
+        if isinstance(info, dict):
+            lat = info.get("latency", info.get("latency_ms", -1))
+            ok = bool(info.get("ok")) and isinstance(lat, (int, float)) and lat >= 0
+            entries.append((mid, ok, int(round(lat)) if ok else -1))
+        elif isinstance(info, (int, float)):
+            ok = info >= 0
+            entries.append((mid, ok, int(round(info)) if ok else -1))
+
+    ok_entries = [e for e in entries if e[1]]
+    if not ok_entries:
+        parts = [f"{get_mirror_display_name(mid)} 超时" for mid, _, _ in entries]
+        detail = " · ".join(parts) if parts else "未能连接到任何镜像节点，请检查网络或代理设置后重试"
+        return False, "所有镜像节点均超时或不可用", detail
+
+    best_entry = next((e for e in ok_entries if e[0] == best_id), None)
+    if best_entry is None:
+        best_entry = min(ok_entries, key=lambda x: x[2])
+    win_id, _, win_lat = best_entry
+    win_name = get_mirror_display_name(win_id)
+
+    other_parts = []
+    for mid, ok, lat in entries:
+        if mid == win_id:
+            continue
+        label = get_mirror_display_name(mid)
+        other_parts.append(f"{label} {lat}ms" if ok else f"{label} 超时")
+
+    title = f"已优选最快节点：{win_name} ({win_lat}ms)"
+    detail = " · ".join(other_parts) if other_parts else f"全部测试通过，延迟 {win_lat}ms"
+    return True, title, detail
 
 
 def get_updater_config() -> Dict[str, Any]:
@@ -296,8 +367,8 @@ class MirrorSpeedTestWorker(QThread):
         finally:
             executor.shutdown(wait=False)
 
-        # Determine best mirror (lowest latency among ok=True)
-        best_id = "ghproxy_com"
+        # Determine best mirror (lowest latency among ok=True; empty if none reachable)
+        best_id = ""
         best_lat = 999999
         for m_id, data in results.items():
             if data["ok"] and 0 <= data["latency"] < best_lat:
@@ -640,11 +711,9 @@ class DownloadIncrementalWorker(QThread):
         self.finished.emit(True, str(self.work_dir), "")
 
 
-class AppUpdateDialog(
-    __import__("qfluentwidgets").MessageBoxBase
-):
+class AppUpdateDialog(FrostedMessageBoxBase):
     """
-    Native Fluent Dialog for DM-Toolbox Application Updates (MessageBoxBase).
+    Native Fluent Dialog for DM-Toolbox Application Updates (FrostedMessageBoxBase).
     Zero hand-written QSS; preserves all public attributes and worker lifecycle hooks.
     """
 
@@ -904,20 +973,26 @@ class AppUpdateDialog(
         self.best_mirror_id = best_id
         self.btn_speed_test.setEnabled(True)
 
-        best_info = results.get(best_id, {})
-        best_lat = best_info.get("latency", 0)
+        best_info = results.get(best_id, {}) if best_id else {}
+        best_ok = bool(best_id and best_info.get("ok"))
+        best_lat = best_info.get("latency", -1)
 
         # Update auto option text
         idx_auto = self.combo_mirror.findData("auto")
         if idx_auto >= 0:
-            self.combo_mirror.setItemText(idx_auto, f"智能测速优选 (已自动优选: {self._get_mirror_name(best_id)} · {best_lat}ms)")
+            if best_ok:
+                self.combo_mirror.setItemText(idx_auto, f"智能测速优选 (已自动优选: {self._get_mirror_name(best_id)} · {best_lat}ms)")
+            else:
+                self.combo_mirror.setItemText(idx_auto, "智能测速优选 (当前全部节点超时/不可用)")
 
         # Update status message
         cur_id = self.combo_mirror.currentData()
-        if cur_id == "auto":
-            self.lbl_mirror_status.setText(f"测速完成！智能优选已锁定最快可用节点: [{self._get_mirror_name(best_id)}] (延迟 {best_lat}ms · 即开即下)")
+        if not best_ok:
+            self.lbl_mirror_status.setText("全部镜像节点连接超时或不可用，请检查网络连接或代理设置")
+        elif cur_id == "auto":
+            self.lbl_mirror_status.setText(f"测速完成！智能优选已锁定最快可用节点: [{self._get_mirror_name(best_id)}] ({best_lat}ms · 即开即下)")
         elif cur_id in results and results[cur_id].get("ok"):
-            self.lbl_mirror_status.setText(f"当前手动指定节点 [{self._get_mirror_name(cur_id)}] 连接正常 (延迟 {results[cur_id]['latency']}ms)")
+            self.lbl_mirror_status.setText(f"当前手动指定节点 [{self._get_mirror_name(cur_id)}] 连接正常 ({results[cur_id]['latency']}ms)")
         else:
             self.lbl_mirror_status.setText(f"当前手动指定节点不可用！下载时将自动无缝故障转移至可用节点: [{self._get_mirror_name(best_id)}]")
 
@@ -1005,9 +1080,17 @@ class AppUpdateDialog(
         if has_new:
             self.badge_status.setText(f"发现新版本 ({latest_tag})")
             self.badge_status.setLevel(InfoLevel.WARNING)
+            try:
+                APP_UPDATE_SIGNAL.update_status_changed.emit(latest_tag, releases)
+            except Exception:
+                pass
         else:
             self.badge_status.setText(f"已是最新版本 (v{APP_VERSION})")
             self.badge_status.setLevel(InfoLevel.SUCCESS)
+            try:
+                APP_UPDATE_SIGNAL.update_status_changed.emit("", releases)
+            except Exception:
+                pass
 
         for idx, r in enumerate(releases):
             tag = r.get("tag_name", "Unknown")

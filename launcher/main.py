@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple, Type
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont, QIcon, QImage, QPainter, QPixmap
+from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
 # Ensure repo root is importable
@@ -44,6 +44,7 @@ from dm_ui_core import (
     DM_THEME_SIGNAL,
 )
 from common.config_manager import get_global_theme
+from common.app_updater import APP_UPDATE_SIGNAL
 from common.wallpaper_manager import (
     GLOBAL_WALLPAPER_NOTIFIER,
     compose_wallpaper_pixmap,
@@ -319,6 +320,25 @@ MODULE_NAV_SPECS: Tuple[Tuple[str, str, object, str, str, str], ...] = (
 )
 
 
+class _NavUpdateDotBadge(QWidget):
+    """High-DPI anti-aliased notification dot anchored to the sidebar settings gear icon."""
+
+    def __init__(self, parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        self.setFixedSize(10, 10)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.hide()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        ring = QColor(24, 26, 32, 230) if isDarkTheme() else QColor(248, 250, 252, 240)
+        painter.setPen(QPen(ring, 1.2))
+        painter.setBrush(QColor("#FF4D4F"))
+        painter.drawEllipse(1, 1, 8, 8)
+
+
 class DMToolboxWindow(FluentWindow):
     """Main single-window Fluent shell hosting all DM-Toolbox pages."""
 
@@ -330,6 +350,8 @@ class DMToolboxWindow(FluentWindow):
     _wallpaper_pixmap: Optional[QPixmap] = None
     _wallpaper_cache_key: Optional[tuple] = None
     _live_tint_override: Optional[float] = None
+    _pending_update_tag: str = ""
+    _settings_nav_badge: Optional[_NavUpdateDotBadge] = None
 
     def __init__(self):
         super().__init__()
@@ -433,6 +455,17 @@ class DMToolboxWindow(FluentWindow):
         # Comfortable expanded sidebar width
         self.navigationInterface.setExpandWidth(220)
 
+        # Attach high-DPI notification dot onto the bottom Settings gear icon
+        try:
+            nav_item = self.navigationInterface.widget("settings_page")
+            target = getattr(nav_item, "itemWidget", None) or nav_item
+            if target is not None:
+                self._settings_nav_badge = _NavUpdateDotBadge(target)
+                self._settings_nav_badge.move(24, 6)
+                self._settings_nav_badge.hide()
+        except Exception:
+            self._settings_nav_badge = None
+
     def _register_page(
         self,
         page: DMModulePage,
@@ -448,6 +481,7 @@ class DMToolboxWindow(FluentWindow):
         self.stackedWidget.currentChanged.connect(self._on_stacked_changed)
         GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.connect(self._on_wallpaper_changed)
         DM_THEME_SIGNAL.theme_changed.connect(self._on_theme_changed_for_wallpaper)
+        APP_UPDATE_SIGNAL.update_status_changed.connect(self.set_update_available_badge)
 
     def set_mica_preference(self, enabled: bool) -> None:
         self._mica_enabled_pref = bool(enabled)
@@ -611,9 +645,23 @@ class DMToolboxWindow(FluentWindow):
         except Exception:
             pass
 
+    def set_update_available_badge(self, latest_tag: str = "", releases: Optional[list] = None) -> None:
+        """Show/hide sidebar settings dot badge & sync SettingsPage new-version highlight."""
+        tag = str(latest_tag or "").strip()
+        self._pending_update_tag = tag
+        if releases is not None:
+            self.preloaded_releases = list(releases)
+        if self._settings_nav_badge is not None:
+            if tag:
+                self._settings_nav_badge.show()
+                self._settings_nav_badge.raise_()
+            else:
+                self._settings_nav_badge.hide()
+        if hasattr(self, "settings_page") and self.settings_page is not None:
+            self.settings_page.set_preloaded_releases(tag, self.preloaded_releases)
+
     def on_update_found_silently(self, latest_tag: str, releases: list) -> None:
-        self.preloaded_releases = releases
-        self.settings_page.set_preloaded_releases(latest_tag, releases)
+        self.set_update_available_badge(latest_tag, releases)
         InfoBar.info(
             title=f"发现新版本 {latest_tag}",
             content="可在左侧「数据与设置」页面查看更新日志并一键在线升级。",
@@ -625,14 +673,15 @@ class DMToolboxWindow(FluentWindow):
         )
 
     def closeEvent(self, event):
-        try:
-            GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.disconnect(self._on_wallpaper_changed)
-        except Exception:
-            pass
-        try:
-            DM_THEME_SIGNAL.theme_changed.disconnect(self._on_theme_changed_for_wallpaper)
-        except Exception:
-            pass
+        for sig, slot in (
+            (GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed, self._on_wallpaper_changed),
+            (DM_THEME_SIGNAL.theme_changed, self._on_theme_changed_for_wallpaper),
+            (APP_UPDATE_SIGNAL.update_status_changed, self.set_update_available_badge),
+        ):
+            try:
+                sig.disconnect(slot)
+            except Exception:
+                pass
         self.cleanup_all_pages()
         if self.silent_updater is not None:
             try:

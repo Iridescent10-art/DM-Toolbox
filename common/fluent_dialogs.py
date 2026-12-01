@@ -13,8 +13,8 @@ import os
 import subprocess
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QDragEnterEvent, QDropEvent
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
+from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QHeaderView,
     QTableWidgetItem, QVBoxLayout, QWidget,
@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
 from qfluentwidgets import (
     BodyLabel, CaptionLabel, ComboBox, FluentIcon as FIF, LineEdit, MessageBoxBase,
     PrimaryPushButton, PushButton, SearchLineEdit, SimpleCardWidget, StrongBodyLabel,
-    SubtitleLabel, TableWidget,
+    SubtitleLabel, TableWidget, isDarkTheme,
 )
 
 
@@ -82,7 +82,180 @@ class _FluentDropZone(SimpleCardWidget):
             self.on_click()
 
 
-class RunningProcessPickerDialog(MessageBoxBase):
+class FrostedMessageBoxBase(MessageBoxBase):
+    """
+    Shared Fluent modal base (`MessageBoxBase` subclass) with wallpaper frosted-glass surface:
+    - Rounded 12px `QPainterPath` clip + `WA_TranslucentBackground`
+    - Aligned Gaussian-blurred active wallpaper crop relative to host window (cached, zero per-frame blur)
+    - Translucent dark/light glass tint + 1px highlight border + `rgba(0, 0, 0, 0.45)` modal dimming mask
+    - Layered translucent glass card/input tokens (zero opaque gray surfaces)
+    """
+
+    def __init__(self, parent=None, is_dark: Optional[bool] = None):
+        super().__init__(parent)
+        self._frosted_is_dark_hint = is_dark
+        self._frosted_cache_key = None
+        self._frosted_bg_pixmap = None
+
+        self.widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.widget.setAutoFillBackground(False)
+        self.widget.installEventFilter(self)
+
+        # Modal dim backdrop & soft elevated shadow
+        self.setMaskColor(QColor(0, 0, 0, 115))
+        self.setShadowEffect(48, (0, 12), QColor(0, 0, 0, 140))
+
+        self._apply_frosted_tokens()
+        try:
+            from common.dm_ui_core import DM_THEME_SIGNAL
+            DM_THEME_SIGNAL.theme_changed.connect(self._on_frosted_theme_changed)
+        except Exception:
+            pass
+
+    def _effective_is_dark(self) -> bool:
+        try:
+            return bool(isDarkTheme())
+        except Exception:
+            return True if self._frosted_is_dark_hint is None else bool(self._frosted_is_dark_hint)
+
+    def _on_frosted_theme_changed(self, *_args) -> None:
+        self._frosted_cache_key = None
+        self._apply_frosted_tokens()
+        self.widget.update()
+
+    def _apply_frosted_tokens(self) -> None:
+        dark = self._effective_is_dark()
+        self.windowMask.setStyleSheet("background: rgba(0, 0, 0, 0.45);")
+        if dark:
+            card_bg = "rgba(255, 255, 255, 0.055)"
+            card_border = "rgba(255, 255, 255, 0.09)"
+            input_bg = "rgba(0, 0, 0, 0.28)"
+            input_hover = "rgba(255, 255, 255, 0.20)"
+            sep_col = "rgba(255, 255, 255, 0.10)"
+            fg_col = "#F3F4F6"
+        else:
+            card_bg = "rgba(255, 255, 255, 0.58)"
+            card_border = "rgba(0, 0, 0, 0.08)"
+            input_bg = "rgba(255, 255, 255, 0.72)"
+            input_hover = "rgba(0, 0, 0, 0.18)"
+            sep_col = "rgba(0, 0, 0, 0.08)"
+            fg_col = "#18181B"
+
+        self.widget.setStyleSheet(
+            f"QFrame#centerWidget {{ background: transparent; border: none; }}"
+            f"QFrame#buttonGroup {{ background: transparent; border: none; }}"
+            f"QFrame#centerWidget SimpleCardWidget, QFrame#centerWidget ElevatedCardWidget {{"
+            f"  background-color: {card_bg}; border: 1px solid {card_border}; border-radius: 10px;"
+            f"}}"
+            f"QFrame#centerWidget LineEdit, QFrame#centerWidget SearchLineEdit, "
+            f"QFrame#centerWidget ComboBox, QFrame#centerWidget TextBrowser, QFrame#centerWidget TableWidget {{"
+            f"  background-color: {input_bg}; border: 1px solid {card_border}; border-radius: 6px; color: {fg_col};"
+            f"}}"
+            f"QFrame#centerWidget LineEdit:hover, QFrame#centerWidget ComboBox:hover {{"
+            f"  border: 1px solid {input_hover};"
+            f"}}"
+            f"QFrame#centerWidget HorizontalSeparator {{"
+            f"  background-color: {sep_col}; border: none; max-height: 1px;"
+            f"}}"
+        )
+
+    def _ensure_frosted_pixmap(self):
+        from common.wallpaper_manager import (
+            compose_frosted_dialog_pixmap,
+            get_cached_blurred_wallpaper_qimage,
+            load_wallpaper_config,
+            resolve_cached_image_path,
+        )
+
+        w, h = self.widget.width(), self.widget.height()
+        if w <= 0 or h <= 0:
+            return None
+        try:
+            dpr = float(self.widget.devicePixelRatioF() or 1.0)
+        except Exception:
+            dpr = 1.0
+
+        dark = self._effective_is_dark()
+        cfg = {}
+        try:
+            cfg = load_wallpaper_config("launcher")
+        except Exception:
+            cfg = {}
+        enabled = bool(cfg.get("enabled", True))
+        tint_dark = float(cfg.get("tint_opacity_dark", 0.60))
+        tint_light = float(cfg.get("tint_opacity_light", 0.55))
+
+        resolved = resolve_cached_image_path(str(cfg.get("cached_image_path", ""))) if enabled else None
+        resolved_str = str(resolved) if (resolved and resolved.exists()) else ""
+
+        host = self.parentWidget()
+        host_w = host.width() if host is not None and host.width() > 0 else max(1200, w)
+        host_h = host.height() if host is not None and host.height() > 0 else max(760, h)
+        if host is not None:
+            try:
+                rel = self.widget.mapTo(host, QPoint(0, 0))
+                crop_x, crop_y = rel.x(), rel.y()
+            except Exception:
+                crop_x = (host_w - w) // 2
+                crop_y = (host_h - h) // 2
+        else:
+            crop_x = (host_w - w) // 2
+            crop_y = (host_h - h) // 2
+
+        key = (
+            resolved_str,
+            host_w,
+            host_h,
+            crop_x,
+            crop_y,
+            w,
+            h,
+            round(dpr, 2),
+            dark,
+            round(tint_dark, 3),
+            round(tint_light, 3),
+        )
+        if key == self._frosted_cache_key and self._frosted_bg_pixmap is not None:
+            return self._frosted_bg_pixmap
+
+        blurred = get_cached_blurred_wallpaper_qimage(resolved, blur_radius=28) if resolved_str else None
+        self._frosted_bg_pixmap = compose_frosted_dialog_pixmap(
+            blurred_image=blurred,
+            host_width=host_w,
+            host_height=host_h,
+            crop_x=crop_x,
+            crop_y=crop_y,
+            dialog_w=w,
+            dialog_h=h,
+            is_dark=dark,
+            tint_dark=tint_dark,
+            tint_light=tint_light,
+            corner_radius=12.0,
+            dpr=dpr,
+        )
+        self._frosted_cache_key = key
+        return self._frosted_bg_pixmap
+
+    def eventFilter(self, obj, event):
+        if obj is getattr(self, "widget", None) and event.type() == QEvent.Type.Paint:
+            pix = self._ensure_frosted_pixmap()
+            if pix is not None and not pix.isNull():
+                painter = QPainter(self.widget)
+                painter.drawPixmap(0, 0, pix)
+                painter.end()
+                return True
+        return super().eventFilter(obj, event)
+
+    def closeEvent(self, event):
+        try:
+            from common.dm_ui_core import DM_THEME_SIGNAL
+            DM_THEME_SIGNAL.theme_changed.disconnect(self._on_frosted_theme_changed)
+        except Exception:
+            pass
+        super().closeEvent(event)
+
+
+class RunningProcessPickerDialog(FrostedMessageBoxBase):
     """Lists running processes with a visible window; returns the chosen executable path."""
 
     def __init__(self, parent=None, is_dark: bool = True):
@@ -172,7 +345,7 @@ class RunningProcessPickerDialog(MessageBoxBase):
         return self._selected_path
 
 
-class AddGameDialog(MessageBoxBase):
+class AddGameDialog(FrostedMessageBoxBase):
     """Smart add-game dialog. Sets `selected_exe_path` / `selected_game_name` on accept."""
 
     def __init__(self, is_dark: bool = True, initial_path: Optional[str] = None, parent: Optional[QWidget] = None):
@@ -307,7 +480,7 @@ class AddGameDialog(MessageBoxBase):
         self.accept()
 
 
-class ModernRHIGuideDialog(MessageBoxBase):
+class ModernRHIGuideDialog(FrostedMessageBoxBase):
     """ReShade / RHI path navigation assistant (copy exe path / folder path / open explorer)."""
 
     def __init__(self, parent=None, game_info=None, rhi_installer=None, is_dark: bool = False):

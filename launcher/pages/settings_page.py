@@ -16,10 +16,12 @@ from pathlib import Path
 from typing import Optional, List, Dict, Any, Callable
 
 from PySide6.QtCore import Qt, QThread, Signal, QTimer
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QWidget, QFileDialog
 
 from qfluentwidgets import (
     FluentIcon as FIF,
+    InfoBadge,
     SettingCard,
     SettingCardGroup,
     PushSettingCard,
@@ -51,7 +53,9 @@ from common.wallpaper_manager import (
     save_wallpaper_config,
 )
 from common.app_updater import (
+    APP_UPDATE_SIGNAL,
     MIRROR_SOURCES,
+    format_speedtest_summary,
     get_updater_config,
     save_updater_config,
     MirrorSpeedTestWorker,
@@ -112,6 +116,24 @@ class _WallpaperTintSettingCard(SettingCard):
         self.slider.blockSignals(False)
 
 
+class _UpdateStatusDot(QWidget):
+    """Anti-aliased inline status dot displayed next to new-version pill in SettingsPage."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(10, 10)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.hide()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#FF4D4F"))
+        painter.drawEllipse(1, 1, 8, 8)
+
+
 class SettingsPage(DMModulePage):
     """Global Data Center, Updater, Theme & About Settings Page."""
 
@@ -128,6 +150,7 @@ class SettingsPage(DMModulePage):
         )
         self._cleanup_pages_callback = cleanup_pages_callback
         self._preloaded_releases: List[Dict[str, Any]] = []
+        self._pending_update_tag: str = ""
         self._reset_worker: Optional[_ResetDataWorker] = None
         self._speed_worker: Optional[MirrorSpeedTestWorker] = None
         self._state_tip: Optional[StateToolTip] = None
@@ -140,13 +163,35 @@ class SettingsPage(DMModulePage):
         self._tint_save_timer.setInterval(200)
         self._tint_save_timer.timeout.connect(self._commit_wallpaper_tint)
 
-    def set_preloaded_releases(self, latest_tag: str, releases: List[Dict[str, Any]]) -> None:
-        self._preloaded_releases = list(releases or [])
-        if self.is_initialized and hasattr(self, "card_check_update"):
+    def set_preloaded_releases(self, latest_tag: str, releases: Optional[List[Dict[str, Any]]] = None) -> None:
+        if releases is not None:
+            self._preloaded_releases = list(releases)
+        self._pending_update_tag = str(latest_tag or "").strip()
+        self._apply_update_badge_ui()
+
+    def _apply_update_badge_ui(self) -> None:
+        if not self.is_initialized or not hasattr(self, "card_check_update"):
+            return
+        tag = self._pending_update_tag
+        if tag:
+            if hasattr(self, "update_status_dot"):
+                self.update_status_dot.show()
+            if hasattr(self, "badge_new_version"):
+                self.badge_new_version.setText(f"发现新版本 {tag}")
+                self.badge_new_version.show()
             self.card_check_update.setContent(
-                f"发现新版本 {latest_tag} 可供下载，点击立即查看更新日志并在线安装"
+                f"检测到官方新版本 {tag}（当前 v{APP_VERSION}），点击查看更新日志并一键升级"
             )
-            self.card_check_update.button.setText(f"升级至 {latest_tag}")
+            self.card_check_update.button.setText(f"立即升级 {tag}")
+        else:
+            if hasattr(self, "update_status_dot"):
+                self.update_status_dot.hide()
+            if hasattr(self, "badge_new_version"):
+                self.badge_new_version.hide()
+            self.card_check_update.setContent(
+                "检查 GitHub 官方发布的最新版本，支持增量热更新与完整安装包升级"
+            )
+            self.card_check_update.button.setText("检查更新")
 
     def init_ui(self) -> None:
         # =====================================================================
@@ -284,8 +329,22 @@ class SettingsPage(DMModulePage):
             "检查 GitHub 官方发布的最新版本，支持增量热更新与完整安装包升级",
             parent=self.grp_update,
         )
+        self.update_status_dot = _UpdateStatusDot(self.card_check_update)
+        self.badge_new_version = InfoBadge.error("", self.card_check_update)
+        self.badge_new_version.hide()
+        btn_idx = self.card_check_update.hBoxLayout.indexOf(self.card_check_update.button)
+        if btn_idx >= 0:
+            self.card_check_update.hBoxLayout.insertWidget(
+                btn_idx, self.update_status_dot, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+            self.card_check_update.hBoxLayout.insertSpacing(btn_idx + 1, 6)
+            self.card_check_update.hBoxLayout.insertWidget(
+                btn_idx + 2, self.badge_new_version, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            )
+            self.card_check_update.hBoxLayout.insertSpacing(btn_idx + 3, 10)
         self.card_check_update.clicked.connect(self._on_check_update_clicked)
         self.grp_update.addSettingCard(self.card_check_update)
+        self._apply_update_badge_ui()
 
         self.content_layout.addWidget(self.grp_update)
 
@@ -605,27 +664,28 @@ class SettingsPage(DMModulePage):
 
     def _on_speedtest_finished(self, results: dict, best_id: str) -> None:
         self.card_speedtest.button.setEnabled(True)
-        if self._state_tip is not None:
-            self._state_tip.setTitle("测速完成")
-            self._state_tip.setContent(f"已优选最快节点: {best_id or 'auto'}")
-            self._state_tip.setState(True)
-            self._state_tip = None
+        # Dismiss progress StateToolTip cleanly so only one result notification appears
+        self._close_state_tip()
 
-        if best_id:
-            cfg = get_updater_config()
-            cfg["mirror_id"] = best_id
-            cfg["use_mirror"] = (best_id != "direct")
-            save_updater_config(cfg)
-            self._load_updater_prefs()
-
-        parts = []
-        for mid, info in (results or {}).items():
-            if isinstance(info, dict) and info.get("ok"):
-                parts.append(f"{mid}: {info.get('latency_ms', '?')}ms")
-            elif isinstance(info, int) and info > 0:
-                parts.append(f"{mid}: {info}ms")
-        summary = " · ".join(parts[:4]) if parts else f"已优选节点: {best_id or 'auto'}"
-        self.show_success("镜像节点测速完成", summary)
+        has_ok, title, detail = format_speedtest_summary(results, best_id)
+        if has_ok:
+            ok_entries = [
+                (mid, info)
+                for mid, info in (results or {}).items()
+                if isinstance(info, dict) and info.get("ok")
+            ]
+            win_id = best_id if (best_id and best_id in dict(ok_entries)) else (
+                min(ok_entries, key=lambda x: x[1].get("latency", 999999))[0] if ok_entries else ""
+            )
+            if win_id:
+                cfg = get_updater_config()
+                cfg["mirror_id"] = win_id
+                cfg["use_mirror"] = (win_id != "direct")
+                save_updater_config(cfg)
+                self._load_updater_prefs()
+            self.show_success(title, detail, duration=4500)
+        else:
+            self.show_warning(title, detail, duration=5500)
 
     def _on_check_update_clicked(self) -> None:
         try:

@@ -1635,7 +1635,10 @@ class DLSSSwapperGameLibraryWidget(QWidget):
 # =========================================================================
 # 7. Spacious Modal Game Library Picker Dialog (for DLSS 5 "⤢ 大窗浏览")
 # =========================================================================
-class DLSSSwapperGamePickerDialog(QWidget if False else __import__("qfluentwidgets").MessageBoxBase):
+from common.fluent_dialogs import FrostedMessageBoxBase
+
+
+class DLSSSwapperGamePickerDialog(FrostedMessageBoxBase):
     """Spacious native Fluent full-library modal dialog for browsing large game libraries."""
 
     def __init__(

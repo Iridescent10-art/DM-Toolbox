@@ -24,11 +24,12 @@ from PySide6.QtWidgets import (
 )
 from qfluentwidgets import (
     CaptionLabel, ComboBox, FluentIcon as FIF, HorizontalSeparator, LineEdit,
-    MessageBoxBase, PrimaryPushButton, PushButton, SimpleCardWidget,
+    PrimaryPushButton, PushButton, SimpleCardWidget,
     SmoothScrollArea, StrongBodyLabel, TransparentToolButton,
 )
 
 from common.dm_ui_core import ModernDialog
+from common.fluent_dialogs import FrostedMessageBoxBase
 from common.fluent_icons import strip_leading_emoji
 from common.game_cover_manager import GameCoverManager
 from common.game_library_widget import resolve_dual_game_badges
@@ -66,8 +67,8 @@ class _DotIndicator(QWidget):
         painter.drawEllipse(1, 1, 8, 8)
 
 
-class GameDetailInjectDialog(MessageBoxBase):
-    """Native Fluent modal for MFG + DLSS 5 dual injection (qfluentwidgets MessageBoxBase)."""
+class GameDetailInjectDialog(FrostedMessageBoxBase):
+    """Native Fluent frosted-glass modal for MFG + DLSS 5 dual injection."""
 
     game_changed = Signal(object)
 
@@ -120,28 +121,30 @@ class GameDetailInjectDialog(MessageBoxBase):
         body_row = QHBoxLayout()
         body_row.setSpacing(20)
 
-        # ===== LEFT COLUMN (210px fixed balance) =====
+        # ===== LEFT COLUMN (224px fixed balance matching right cards) =====
         left_col = QVBoxLayout()
         left_col.setSpacing(8)
         left_col.setContentsMargins(0, 0, 0, 0)
 
         self.lbl_poster = QLabel(self.widget)
-        self.lbl_poster.setFixedSize(210, 315)
+        self.lbl_poster.setFixedSize(224, 336)
         self.lbl_poster.setAlignment(Qt.AlignmentFlag.AlignCenter)
         left_col.addWidget(self.lbl_poster)
 
         self.btn_custom_cover = PushButton("自定义封面", self.widget, FIF.PHOTO)
-        self.btn_custom_cover.setFixedSize(210, 32)
+        self.btn_custom_cover.setFixedSize(224, 32)
         self.btn_custom_cover.clicked.connect(self._pick_custom_cover)
         left_col.addWidget(self.btn_custom_cover)
 
         self.btn_clear_cover = PushButton("恢复默认封面", self.widget, FIF.CANCEL)
-        self.btn_clear_cover.setFixedSize(210, 30)
+        self.btn_clear_cover.setFixedSize(224, 30)
         self.btn_clear_cover.clicked.connect(self._clear_custom_cover)
         left_col.addWidget(self.btn_clear_cover)
 
+        left_col.addStretch(1)
+
         self.status_box = SimpleCardWidget(self.widget)
-        self.status_box.setFixedWidth(210)
+        self.status_box.setFixedWidth(224)
         self.status_box.setBorderRadius(8)
         sb_l = QVBoxLayout(self.status_box)
         sb_l.setContentsMargins(12, 10, 12, 10)
@@ -172,7 +175,6 @@ class GameDetailInjectDialog(MessageBoxBase):
         sb_l.addWidget(self.lbl_live_sl)
 
         left_col.addWidget(self.status_box)
-        left_col.addStretch(1)
         body_row.addLayout(left_col, 0)
 
         # ===== RIGHT COLUMN =====
@@ -185,9 +187,11 @@ class GameDetailInjectDialog(MessageBoxBase):
 
         right_widget = QWidget()
         right_widget.setObjectName("DetailRightCanvas")
+        right_widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        right_widget.setStyleSheet("QWidget#DetailRightCanvas { background: transparent; }")
         rf = QVBoxLayout(right_widget)
-        rf.setContentsMargins(0, 0, 4, 2)
-        rf.setSpacing(8)
+        rf.setContentsMargins(0, 0, 4, 0)
+        rf.setSpacing(6)
 
         # Compact Name + Path block
         meta_block = QVBoxLayout()
@@ -222,8 +226,8 @@ class GameDetailInjectDialog(MessageBoxBase):
         self.mfg_card = SimpleCardWidget(right_widget)
         self.mfg_card.setBorderRadius(9)
         mfg_card_lay = QVBoxLayout(self.mfg_card)
-        mfg_card_lay.setContentsMargins(14, 12, 14, 12)
-        mfg_card_lay.setSpacing(8)
+        mfg_card_lay.setContentsMargins(14, 10, 14, 10)
+        mfg_card_lay.setSpacing(6)
         mfg_card_lay.addWidget(StrongBodyLabel("多帧生成 (MFG) 注入", self.mfg_card))
 
         mfg_grid = QGridLayout()
@@ -267,8 +271,8 @@ class GameDetailInjectDialog(MessageBoxBase):
         self.d5_card = SimpleCardWidget(right_widget)
         self.d5_card.setBorderRadius(9)
         d5_card_lay = QVBoxLayout(self.d5_card)
-        d5_card_lay.setContentsMargins(14, 12, 14, 12)
-        d5_card_lay.setSpacing(8)
+        d5_card_lay.setContentsMargins(14, 10, 14, 10)
+        d5_card_lay.setSpacing(6)
 
         d5_hdr = QHBoxLayout()
         d5_hdr.setContentsMargins(0, 0, 0, 0)
@@ -409,7 +413,7 @@ class GameDetailInjectDialog(MessageBoxBase):
 
     def _refresh_poster(self):
         pm = GameCoverManager.instance().render_cover_pixmap(
-            self.game, 210, 315, radius=10, is_dark=self.is_dark, trigger_async=True
+            self.game, 224, 336, radius=10, is_dark=self.is_dark, trigger_async=True
         )
         self.lbl_poster.setPixmap(pm)
         self.btn_clear_cover.setVisible(bool(self.game.custom_cover_image))

@@ -1758,6 +1758,30 @@ def apply_fluent_theme(mode: Optional[str] = None, save: bool = False) -> str:
     return effective
 
 
+def _install_top_right_infobar_titlebar_clearance() -> None:
+    """Ensure TopRight InfoBar notifications never overlap the 48px FluentTitleBar caption buttons."""
+    try:
+        from qfluentwidgets.components.widgets.info_bar import TopRightInfoBarManager
+        if getattr(TopRightInfoBarManager, "_dm_clearance_patched", False):
+            return
+        orig_pos = TopRightInfoBarManager._pos
+
+        def _patched_pos(self, infoBar, parentSize=None):
+            pt = orig_pos(self, infoBar, parentSize)
+            p = infoBar.parent()
+            if p is not None and (hasattr(p, "titleBar") or p.isWindow()):
+                pt.setY(pt.y() + max(0, 54 - self.margin))
+            return pt
+
+        TopRightInfoBarManager._pos = _patched_pos
+        TopRightInfoBarManager._dm_clearance_patched = True
+    except Exception:
+        pass
+
+
+_install_top_right_infobar_titlebar_clearance()
+
+
 class DMPageHeader(QWidget):
     """
     Standard top page header for all DMModulePage views:

@@ -26,6 +26,7 @@ from qfluentwidgets import (
 )
 
 from common.dm_ui_core import ModernDialog
+from common.fluent_dialogs import FrostedMessageBoxBase
 from apps.app2_mfg.core.ini_sync import IniConfigManager
 from apps.app2_mfg.core.models import GameInfo
 from apps.app2_mfg.core.optiscaler_config import (
@@ -85,7 +86,7 @@ _DLSS_PRESET_ITEMS = [
 ]
 
 
-class ModernTranslationGuideDialog(MessageBoxBase):
+class ModernTranslationGuideDialog(FrostedMessageBoxBase):
     """Fluent interactive guide & English-Chinese translation modal (Mode A/B/C/D)."""
 
     def __init__(self, parent=None, is_dark: Optional[bool] = None, initial_tab: int = 0):
@@ -200,7 +201,7 @@ class ModernTranslationGuideDialog(MessageBoxBase):
         """
 
 
-class OptiScalerPresetDialog(MessageBoxBase):
+class OptiScalerPresetDialog(FrostedMessageBoxBase):
     """
     Native Fluent modal for Mode A / B / C / D presets + bi-directional INI sync.
     Retains all public attributes & slots expected by backend & automated verification tests.

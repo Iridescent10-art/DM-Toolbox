@@ -737,6 +737,134 @@ def compose_wallpaper_pixmap(
     return result
 
 
+_BLURRED_WALLPAPER_CACHE: Dict[Tuple[str, float, int], QImage] = {}
+
+
+def get_cached_blurred_wallpaper_qimage(
+    image_path: Union[str, Path],
+    blur_radius: int = 28,
+) -> Optional[QImage]:
+    """
+    Decode and Gaussian-blur a wallpaper once (capped <= 1920px wide for speed),
+    caching the QImage in memory so dialogs never blur per-frame.
+    """
+    p = Path(image_path)
+    if not p.exists():
+        return None
+    try:
+        mtime = float(p.stat().st_mtime)
+    except Exception:
+        mtime = 0.0
+    radius = max(12, min(48, int(blur_radius)))
+    cache_key = (str(p.resolve()), mtime, radius)
+    cached = _BLURRED_WALLPAPER_CACHE.get(cache_key)
+    if cached is not None and not cached.isNull():
+        return cached
+
+    qimg: Optional[QImage] = None
+    try:
+        from PIL import Image, ImageFilter
+        with Image.open(p) as pil_im:
+            im = pil_im.convert("RGBA")
+            if im.width > 1920:
+                new_h = max(1, int(round(im.height * (1920.0 / im.width))))
+                im = im.resize((1920, new_h), Image.Resampling.BILINEAR)
+            blurred = im.filter(ImageFilter.GaussianBlur(radius=radius))
+            raw = blurred.tobytes("raw", "RGBA")
+            tmp = QImage(raw, blurred.width, blurred.height, blurred.width * 4, QImage.Format.Format_RGBA8888)
+            qimg = tmp.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied).copy()
+    except Exception:
+        qimg = load_source_wallpaper_image(p)
+
+    if qimg is None or qimg.isNull():
+        return None
+
+    if len(_BLURRED_WALLPAPER_CACHE) >= 3:
+        _BLURRED_WALLPAPER_CACHE.clear()
+    _BLURRED_WALLPAPER_CACHE[cache_key] = qimg
+    return qimg
+
+
+def compose_frosted_dialog_pixmap(
+    blurred_image: Optional[QImage],
+    host_width: int,
+    host_height: int,
+    crop_x: int,
+    crop_y: int,
+    dialog_w: int,
+    dialog_h: int,
+    is_dark: bool,
+    tint_dark: float,
+    tint_light: float,
+    corner_radius: float = 12.0,
+    dpr: float = 1.0,
+) -> Optional[QPixmap]:
+    """
+    Render a 12px rounded frosted-glass surface aligned to `(crop_x, crop_y)` within
+    the host window (`host_width x host_height`), overlaid with a dark/light glass
+    mask and 1px highlight stroke. Falls back to translucent Fluent frosted glass
+    when no wallpaper is active.
+    """
+    if dialog_w <= 0 or dialog_h <= 0:
+        return None
+    dpr = max(1.0, float(dpr or 1.0))
+    pw = max(1, int(round(dialog_w * dpr)))
+    ph = max(1, int(round(dialog_h * dpr)))
+
+    result = QPixmap(pw, ph)
+    result.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(result)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
+
+    clip_path = QPainterPath()
+    clip_path.addRoundedRect(QRectF(0.0, 0.0, float(pw), float(ph)), corner_radius * dpr, corner_radius * dpr)
+    painter.setClipPath(clip_path)
+
+    if blurred_image is not None and not blurred_image.isNull():
+        painter.fillRect(0, 0, pw, ph, QColor(14, 16, 20) if is_dark else QColor(246, 248, 252))
+        ref_w = max(dialog_w, host_width) * dpr
+        ref_h = max(dialog_h, host_height) * dpr
+        img_w = float(blurred_image.width())
+        img_h = float(blurred_image.height())
+        if img_w > 0 and img_h > 0:
+            scale = max(ref_w / img_w, ref_h / img_h)
+            draw_w = img_w * scale
+            draw_h = img_h * scale
+            origin_x = (ref_w - draw_w) * 0.5 - (crop_x * dpr)
+            origin_y = (ref_h - draw_h) * 0.5 - (crop_y * dpr)
+            painter.drawImage(QRectF(origin_x, origin_y, draw_w, draw_h), blurred_image)
+
+        if is_dark:
+            veil_alpha = int(max(168, min(230, 152 + float(tint_dark) * 84)))
+            veil_color = QColor(20, 24, 28, veil_alpha)
+        else:
+            veil_alpha = int(max(188, min(238, 174 + float(tint_light) * 80)))
+            veil_color = QColor(246, 248, 252, veil_alpha)
+        painter.fillRect(0, 0, pw, ph, veil_color)
+    else:
+        fallback = QColor(28, 31, 37, 234) if is_dark else QColor(248, 250, 252, 242)
+        painter.fillRect(0, 0, pw, ph, fallback)
+
+    # 1px crisp inner highlight border
+    painter.setClipping(False)
+    border_col = QColor(255, 255, 255, 31) if is_dark else QColor(0, 0, 0, 22)
+    pen = QPen(border_col, max(1.0, dpr))
+    painter.setPen(pen)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    half = 0.5 * dpr
+    painter.drawRoundedRect(
+        QRectF(half, half, pw - dpr, ph - dpr),
+        max(1.0, corner_radius * dpr - half),
+        max(1.0, corner_radius * dpr - half),
+    )
+    painter.end()
+
+    result.setDevicePixelRatio(dpr)
+    return result
+
+
 # =========================================================================
 # AspectFill Wallpaper Painter Engine
 # =========================================================================
