@@ -305,12 +305,21 @@ class SettingsPage(DMModulePage):
 
         self.card_auto_check = SwitchSettingCard(
             FIF.SYNC,
-            "启动时静默检查更新",
-            "后台低优先级检测 GitHub 官方最新 Release，不阻塞启动",
+            "启动时自动检查更新",
+            "默认开启；打开软件后自动在后台检测 GitHub 最新版本，发现新版将在主页顶部与右上角提示",
             parent=self.grp_update,
         )
         self.card_auto_check.checkedChanged.connect(self._on_auto_check_changed)
         self.grp_update.addSettingCard(self.card_auto_check)
+
+        self.card_auto_popup = SwitchSettingCard(
+            FIF.UPDATE,
+            "发现新版本时自动弹出更新窗口",
+            "开启后启动检测到新版本时直接弹出升级窗口（默认关闭，仅以横幅和通知条提示）",
+            parent=self.grp_update,
+        )
+        self.card_auto_popup.checkedChanged.connect(self._on_auto_popup_changed)
+        self.grp_update.addSettingCard(self.card_auto_popup)
 
         self.card_speedtest = PushSettingCard(
             "立即测速优选",
@@ -597,6 +606,10 @@ class SettingsPage(DMModulePage):
         self.card_auto_check.setChecked(bool(cfg.get("auto_check", True)))
         self.card_auto_check.switchButton.blockSignals(False)
 
+        self.card_auto_popup.switchButton.blockSignals(True)
+        self.card_auto_popup.setChecked(bool(cfg.get("auto_popup_update", False)))
+        self.card_auto_popup.switchButton.blockSignals(False)
+
     def _on_mirror_changed(self, index: int) -> None:
         if 0 <= index < len(MIRROR_SOURCES):
             cfg = get_updater_config()
@@ -607,6 +620,18 @@ class SettingsPage(DMModulePage):
     def _on_auto_check_changed(self, checked: bool) -> None:
         cfg = get_updater_config()
         cfg["auto_check"] = bool(checked)
+        save_updater_config(cfg)
+        if checked and not self._pending_update_tag:
+            win = self.window()
+            if win is not None and hasattr(win, "start_background_update_check"):
+                try:
+                    win.start_background_update_check()
+                except Exception:
+                    pass
+
+    def _on_auto_popup_changed(self, checked: bool) -> None:
+        cfg = get_updater_config()
+        cfg["auto_popup_update"] = bool(checked)
         save_updater_config(cfg)
 
     def _open_data_center(self) -> None:

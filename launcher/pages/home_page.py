@@ -33,7 +33,7 @@ from qfluentwidgets import (
     IconWidget,
 )
 
-from dm_ui_core import DMModulePage
+from dm_ui_core import DMModulePage, DM_THEME_SIGNAL
 from common.config_manager import (
     get_real_gpu_info,
     get_total_cache_size_mb,
@@ -232,7 +232,7 @@ class _ModuleQuickCard(ElevatedCardWidget):
 class HomePage(DMModulePage):
     """DM-Toolbox Overview Home Page."""
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, open_update_callback=None):
         super().__init__(
             page_id="home_page",
             title="DM工具箱",
@@ -240,6 +240,10 @@ class HomePage(DMModulePage):
             parent=parent,
         )
         self._probe_worker: Optional[_SystemProbeWorker] = None
+        self._open_update_callback = open_update_callback
+        self._pending_update_tag: str = ""
+        self._preloaded_releases: List[Dict[str, Any]] = []
+        self._theme_signal_connected: bool = False
 
     def init_ui(self) -> None:
         # Top-right header actions (max 2)
@@ -250,6 +254,41 @@ class HomePage(DMModulePage):
         self.btn_settings = PrimaryPushButton("数据与设置", self.header, FIF.SETTING)
         self.btn_settings.clicked.connect(lambda: self.navigate_requested.emit("settings_page"))
         self.header.add_action(self.btn_settings)
+
+        # Persistent top update banner (shown when a newer GitHub Release is detected)
+        self.card_update_banner = SimpleCardWidget(self.view)
+        banner_lay = QHBoxLayout(self.card_update_banner)
+        banner_lay.setContentsMargins(18, 12, 14, 12)
+        banner_lay.setSpacing(12)
+
+        banner_ico = IconWidget(FIF.UPDATE, self.card_update_banner)
+        banner_ico.setFixedSize(24, 24)
+        banner_lay.addWidget(banner_ico, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        banner_text_col = QVBoxLayout()
+        banner_text_col.setContentsMargins(0, 0, 0, 0)
+        banner_text_col.setSpacing(2)
+        self.lbl_update_banner_title = StrongBodyLabel("发现官方新版本", self.card_update_banner)
+        banner_text_col.addWidget(self.lbl_update_banner_title)
+        self.lbl_update_banner_desc = CaptionLabel(
+            "点击查看更新日志，支持一键增量热更新或完整包升级",
+            self.card_update_banner,
+        )
+        self.lbl_update_banner_desc.setWordWrap(True)
+        banner_text_col.addWidget(self.lbl_update_banner_desc)
+        banner_lay.addLayout(banner_text_col, 1)
+
+        self.btn_update_banner_now = PrimaryPushButton("立即更新", self.card_update_banner, FIF.DOWNLOAD)
+        self.btn_update_banner_now.clicked.connect(self._on_open_update_clicked)
+        banner_lay.addWidget(self.btn_update_banner_now, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.btn_update_banner_close = TransparentToolButton(FIF.CLOSE, self.card_update_banner)
+        self.btn_update_banner_close.setToolTip("本次暂不提示")
+        self.btn_update_banner_close.clicked.connect(self.card_update_banner.hide)
+        banner_lay.addWidget(self.btn_update_banner_close, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.card_update_banner.hide()
+        self.content_layout.addWidget(self.card_update_banner)
 
         # Section 1: Hardware & Environment Summary
         self.content_layout.addWidget(SubtitleLabel("本机硬件与运行环境", self.view))
@@ -296,7 +335,44 @@ class HomePage(DMModulePage):
         self.content_layout.addStretch(1)
 
     def init_data(self) -> None:
+        if not self._theme_signal_connected:
+            try:
+                DM_THEME_SIGNAL.theme_changed.connect(self._refresh_env_card_lightweight)
+                self._theme_signal_connected = True
+            except Exception:
+                pass
         self.refresh_system_probe()
+
+    def set_update_available(
+        self,
+        latest_tag: str = "",
+        releases: Optional[List[Dict[str, Any]]] = None,
+    ) -> None:
+        tag = str(latest_tag or "").strip()
+        self._pending_update_tag = tag
+        if releases is not None:
+            self._preloaded_releases = list(releases)
+        if not self.is_initialized or not hasattr(self, "card_update_banner"):
+            return
+        if tag:
+            self.lbl_update_banner_title.setText(f"发现官方新版本 {tag}")
+            self.lbl_update_banner_desc.setText(
+                f"当前安装版本 v{APP_VERSION} · 点击「立即更新」查看更新日志并一键升级"
+            )
+            self.btn_update_banner_now.setText(f"升级到 {tag}")
+            self.card_update_banner.show()
+        else:
+            self.card_update_banner.hide()
+
+    def _on_open_update_clicked(self) -> None:
+        if callable(self._open_update_callback):
+            self._open_update_callback()
+            return
+        try:
+            from common.app_updater import show_update_dialog
+            show_update_dialog(self.window() or self, preloaded_releases=self._preloaded_releases or None)
+        except Exception:
+            self.navigate_requested.emit("settings_page")
 
     def on_page_entered(self) -> None:
         was_init = self.is_initialized
@@ -349,6 +425,12 @@ class HomePage(DMModulePage):
         )
 
     def cleanup(self) -> None:
+        if self._theme_signal_connected:
+            try:
+                DM_THEME_SIGNAL.theme_changed.disconnect(self._refresh_env_card_lightweight)
+            except Exception:
+                pass
+            self._theme_signal_connected = False
         if self._probe_worker is not None and self._probe_worker.isRunning():
             try:
                 self._probe_worker.quit()

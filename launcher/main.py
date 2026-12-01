@@ -34,6 +34,7 @@ from qfluentwidgets import (
     BodyLabel,
     InfoBar,
     InfoBarPosition,
+    PushButton,
     isDarkTheme,
 )
 
@@ -379,7 +380,7 @@ class DMToolboxWindow(FluentWindow):
 
         # Background silent update check (skipped in headless tests)
         if os.environ.get("DM_DISABLE_AUTO_UPDATE_CHECK") != "1":
-            QTimer.singleShot(2500, self.start_background_update_check)
+            QTimer.singleShot(800, self.start_background_update_check)
 
     @property
     def is_dark_mode(self) -> bool:
@@ -420,7 +421,7 @@ class DMToolboxWindow(FluentWindow):
 
     def _init_navigation(self) -> None:
         # 1. Home page (TOP)
-        self.home_page = HomePage(self)
+        self.home_page = HomePage(self, open_update_callback=self.open_update_dialog)
         self._register_page(self.home_page, FIF.HOME, "概览主页", NavigationItemPosition.TOP)
 
         # 2. Six separated module pages (TOP, lazy-loaded)
@@ -637,16 +638,24 @@ class DMToolboxWindow(FluentWindow):
                 except Exception:
                     pass
 
+    def open_update_dialog(self) -> None:
+        try:
+            from common.app_updater import show_update_dialog
+            show_update_dialog(self, preloaded_releases=self.preloaded_releases or None)
+        except Exception:
+            self.navigate_to("settings_page")
+
     def start_background_update_check(self) -> None:
         try:
             from common.app_updater import SilentUpdateChecker
-            self.silent_updater = SilentUpdateChecker(self.on_update_found_silently)
+            if self.silent_updater is None:
+                self.silent_updater = SilentUpdateChecker(self.on_update_found_silently, parent=self)
             self.silent_updater.start_check()
         except Exception:
             pass
 
     def set_update_available_badge(self, latest_tag: str = "", releases: Optional[list] = None) -> None:
-        """Show/hide sidebar settings dot badge & sync SettingsPage new-version highlight."""
+        """Show/hide sidebar settings dot badge, HomePage banner & SettingsPage highlight."""
         tag = str(latest_tag or "").strip()
         self._pending_update_tag = tag
         if releases is not None:
@@ -657,20 +666,35 @@ class DMToolboxWindow(FluentWindow):
                 self._settings_nav_badge.raise_()
             else:
                 self._settings_nav_badge.hide()
+        if hasattr(self, "home_page") and self.home_page is not None:
+            self.home_page.set_update_available(tag, self.preloaded_releases)
         if hasattr(self, "settings_page") and self.settings_page is not None:
             self.settings_page.set_preloaded_releases(tag, self.preloaded_releases)
 
     def on_update_found_silently(self, latest_tag: str, releases: list) -> None:
         self.set_update_available_badge(latest_tag, releases)
-        InfoBar.info(
+        bar = InfoBar.info(
             title=f"发现新版本 {latest_tag}",
-            content="可在左侧「数据与设置」页面查看更新日志并一键在线升级。",
+            content="点击右侧按钮立即更新，或在主页顶部查看版本说明。",
             orient=Qt.Orientation.Horizontal,
             isClosable=True,
             position=InfoBarPosition.TOP_RIGHT,
-            duration=6000,
+            duration=10000,
             parent=self,
         )
+        try:
+            btn_now = PushButton("立即更新", bar)
+            btn_now.clicked.connect(bar.close)
+            btn_now.clicked.connect(self.open_update_dialog)
+            bar.addWidget(btn_now)
+        except Exception:
+            pass
+        try:
+            from common.app_updater import get_updater_config
+            if get_updater_config().get("auto_popup_update", False):
+                QTimer.singleShot(300, self.open_update_dialog)
+        except Exception:
+            pass
 
     def closeEvent(self, event):
         for sig, slot in (

@@ -144,9 +144,10 @@ def format_speedtest_summary(
 
 
 def get_updater_config() -> Dict[str, Any]:
-    """Load updater preferences, defaults to auto_check=True, mirror_id='auto'."""
+    """Load updater preferences, defaults to auto_check=True, auto_popup_update=False, mirror_id='auto'."""
     defaults = {
         "auto_check": True,
+        "auto_popup_update": False,
         "mirror_id": "auto",
         "use_mirror": True,
         "last_checked_tag": "",
@@ -1552,18 +1553,25 @@ def show_update_dialog(parent=None, preloaded_releases: Optional[List[Dict[str, 
     dlg.exec()
 
 
-class SilentUpdateChecker:
+class SilentUpdateChecker(QObject):
     """
     Non-blocking silent update checker for software startup.
-    Runs silently in the background and calls callback only when a newer release is found.
+    Inherits QObject so worker finished signals always dispatch cleanly onto the GUI thread.
     """
-    def __init__(self, callback_on_update_found: Callable[[str, List[Dict[str, Any]]], None]):
+    def __init__(
+        self,
+        callback_on_update_found: Callable[[str, List[Dict[str, Any]]], None],
+        parent: Optional[QObject] = None,
+    ):
+        super().__init__(parent)
         self.callback = callback_on_update_found
         self.worker: Optional[CheckUpdateWorker] = None
 
     def start_check(self):
         cfg = get_updater_config()
         if not cfg.get("auto_check", True):
+            return
+        if self.worker is not None and self.worker.isRunning():
             return
 
         self.worker = CheckUpdateWorker()
@@ -1591,8 +1599,22 @@ class SilentUpdateChecker:
         if not success or not releases:
             return
 
-        latest_rel = releases[0]
-        latest_tag = latest_rel.get("tag_name", "")
+        stable = next(
+            (r for r in releases if isinstance(r, dict) and not r.get("draft") and not r.get("prerelease")),
+            releases[0],
+        )
+        latest_tag = str(stable.get("tag_name", "") or "").strip() if isinstance(stable, dict) else ""
+        if not latest_tag:
+            return
+
+        try:
+            cfg = get_updater_config()
+            cfg["last_checked_tag"] = latest_tag
+            cfg["last_check_time"] = int(time.time())
+            save_updater_config(cfg)
+        except Exception:
+            pass
+
         if parse_version_tuple(latest_tag) > parse_version_tuple(APP_VERSION):
             try:
                 self.callback(latest_tag, releases)

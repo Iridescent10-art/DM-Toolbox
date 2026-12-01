@@ -81,7 +81,10 @@ def test_frosted_dialogs_and_titlebar_infobar_and_update_badges():
     bar1.close()
     bar2.close()
 
-    # 2. Update dot badge on sidebar Settings gear + SettingsPage pill highlight
+    # 2. Update dot badge on sidebar Settings gear + HomePage banner + SettingsPage pill highlight
+    hp = win.home_page
+    assert hp.card_update_banner.isHidden()
+
     win.navigate_to("settings_page")
     app.processEvents()
     sp = win.pages["settings_page"]
@@ -93,14 +96,22 @@ def test_frosted_dialogs_and_titlebar_infobar_and_update_badges():
     APP_UPDATE_SIGNAL.update_status_changed.emit("v9.9.9", dummy_rel)
     app.processEvents()
     assert win._settings_nav_badge.isVisible()
+    assert not hp.card_update_banner.isHidden()
+    assert "v9.9.9" in hp.lbl_update_banner_title.text()
     assert sp.update_status_dot.isVisible()
     assert sp.badge_new_version.isVisible()
     assert "v9.9.9" in sp.badge_new_version.text()
     assert "v9.9.9" in sp.card_check_update.button.text()
+    win.navigate_to("home_page")
+    app.processEvents()
+    assert hp.card_update_banner.isVisible()
 
     APP_UPDATE_SIGNAL.update_status_changed.emit("", [])
     app.processEvents()
     assert not win._settings_nav_badge.isVisible()
+    assert hp.card_update_banner.isHidden()
+    win.navigate_to("settings_page")
+    app.processEvents()
     assert not sp.update_status_dot.isVisible()
     assert not sp.badge_new_version.isVisible()
     assert sp.card_check_update.button.text() == "检查更新"
@@ -118,3 +129,48 @@ def test_frosted_dialogs_and_titlebar_infobar_and_update_badges():
     dlg.close()
 
     win.close()
+
+
+def test_auto_update_defaults_settings_and_silent_checker(tmp_path, monkeypatch):
+    from PySide6.QtCore import QObject
+    import common.app_updater as au
+
+    cfg_path = tmp_path / "updater.json"
+    monkeypatch.setattr(au, "UPDATER_CONFIG_FILE", cfg_path)
+
+    cfg = au.get_updater_config()
+    assert cfg["auto_check"] is True
+    assert cfg["auto_popup_update"] is False
+
+    # SilentUpdateChecker inherits QObject and picks first non-draft/non-prerelease release
+    seen = []
+    checker = au.SilentUpdateChecker(lambda tag, rels: seen.append((tag, len(rels))))
+    assert isinstance(checker, QObject)
+
+    releases = [
+        {"tag_name": "v99.0.0-rc1", "draft": False, "prerelease": True},
+        {"tag_name": "v98.0.0", "draft": True, "prerelease": False},
+        {"tag_name": "v97.1.0", "draft": False, "prerelease": False},
+    ]
+    checker._on_check_finished(True, releases, "")
+    assert seen == [("v97.1.0", 3)]
+    saved = au.get_updater_config()
+    assert saved["last_checked_tag"] == "v97.1.0"
+    assert saved["last_check_time"] > 0
+
+    # SettingsPage exposes both toggles cleanly and persists them
+    app = QApplication.instance() or QApplication(sys.argv)
+    win = DMToolboxWindow()
+    try:
+        win.navigate_to("settings_page")
+        app.processEvents()
+        sp = win.pages["settings_page"]
+        assert sp.card_auto_check.switchButton.isChecked() is True
+        assert sp.card_auto_popup.switchButton.isChecked() is False
+
+        sp._on_auto_popup_changed(True)
+        assert au.get_updater_config()["auto_popup_update"] is True
+        sp._on_auto_check_changed(False)
+        assert au.get_updater_config()["auto_check"] is False
+    finally:
+        win.close()
