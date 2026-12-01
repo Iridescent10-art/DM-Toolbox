@@ -1,12 +1,13 @@
 {
   "enabled": true,
   "sync_mode": "unified",
-  "source_hash": "51a11db7f98b",
-  "source_path": "默认壁纸",
-  "cached_image_path": "%APPDATA%\\ToolboxMaster\\cache\\wallpapers\\bg_51a11db7f98b_blur0.png",
+  "preset_id": "shimanqian_4k",
+  "source_hash": "shimanqian_4k",
+  "source_path": "内置预设 · 祀满潜 (4K)",
+  "cached_image_path": "assets/wallpapers/shimanqian_4k.webp",
   "blur_radius": 0,
-  "tint_opacity_dark": 0.2,
-  "tint_opacity_light": 0.2,
+  "tint_opacity_dark": 0.60,
+  "tint_opacity_light": 0.55,
   "card_opacity": 0.5,
   "scale_mode": "aspect_fill",
   "subapp_overrides": {

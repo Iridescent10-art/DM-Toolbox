@@ -151,6 +151,10 @@ def step2_assemble_staging_tree():
     print(" -> 拷贝初始配置 defaults/ ...")
     shutil.copytree(ROOT_DIR / "defaults", DIST_DIR / "defaults", ignore=ignore_pycache)
 
+    if (ROOT_DIR / "assets").exists():
+        print(" -> 拷贝内置壁纸与资源 assets/ ...")
+        shutil.copytree(ROOT_DIR / "assets", DIST_DIR / "assets", ignore=ignore_pycache)
+
     print(" -> 拷贝主程序 launcher/ ...")
     shutil.copytree(ROOT_DIR / "launcher", DIST_DIR / "launcher", ignore=ignore_pycache)
 

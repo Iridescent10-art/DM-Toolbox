@@ -32,7 +32,7 @@ from PySide6.QtCore import (
     QFileSystemWatcher, QThread
 )
 from PySide6.QtGui import (
-    QPixmap, QImage, QPainter, QColor, QPen, QBrush, QPainterPath,
+    QPixmap, QImage, QImageReader, QPainter, QColor, QPen, QBrush, QPainterPath,
     QFont, QIcon, QCursor, QGuiApplication
 )
 from PySide6.QtWidgets import (
@@ -47,13 +47,35 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from common.config_manager import (
-    resolve_toolbox_root, CACHE_ROOT, CONFIG_ROOT,
+    TOOLBOX_ROOT, resolve_toolbox_root, CACHE_ROOT, CONFIG_ROOT,
     get_global_theme, set_global_theme, register_reset_hook
 )
 
 # Dedicated storage paths in AppData
+USER_WALLPAPERS_DIR = TOOLBOX_ROOT / "wallpapers"
 WALLPAPERS_CACHE_DIR = CACHE_ROOT / "wallpapers"
 GLOBAL_WALLPAPER_CONFIG_PATH = CONFIG_ROOT / "wallpaper_config.json"
+
+SUPPORTED_WALLPAPER_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+
+BUILTIN_WALLPAPER_PRESETS: List[Dict[str, Any]] = [
+    {
+        "id": "shimanqian_4k",
+        "name": "祀满潜 · 4K 原画 (3840×2160)",
+        "path": "assets/wallpapers/shimanqian_4k.webp",
+        "source_hash": "shimanqian_4k",
+        "default_tint_dark": 0.60,
+        "default_tint_light": 0.55,
+    },
+    {
+        "id": "default_classic",
+        "name": "经典极简星云 (默认)",
+        "path": "%APPDATA%/ToolboxMaster/cache/wallpapers/bg_51a11db7f98b_blur0.png",
+        "source_hash": "51a11db7f98b",
+        "default_tint_dark": 0.25,
+        "default_tint_light": 0.20,
+    },
+]
 
 # App ID / SubApp name normalization mappings
 APP_ID_MAPPING = {
@@ -86,12 +108,13 @@ SUBAPP_TITLES = {
 DEFAULT_WALLPAPER_CONFIG = {
     "enabled": True,
     "sync_mode": "unified",  # "unified" | "main_only" | "per_app"
-    "source_hash": "51a11db7f98b",
-    "source_path": "默认壁纸",
-    "cached_image_path": "%APPDATA%/ToolboxMaster/cache/wallpapers/bg_51a11db7f98b_blur0.png",
+    "preset_id": "shimanqian_4k",
+    "source_hash": "shimanqian_4k",
+    "source_path": "内置预设 · 祀满潜 (4K)",
+    "cached_image_path": "assets/wallpapers/shimanqian_4k.webp",
     "blur_radius": 0,
-    "tint_opacity_dark": 0.20,
-    "tint_opacity_light": 0.20,
+    "tint_opacity_dark": 0.60,
+    "tint_opacity_light": 0.55,
     "card_opacity": 0.50,
     "scale_mode": "aspect_fill",
     "subapp_overrides": {
@@ -106,8 +129,9 @@ DEFAULT_WALLPAPER_CONFIG = {
 
 
 def ensure_wallpaper_dirs():
-    """Ensure wallpapers cache directory exists in %APPDATA%/ToolboxMaster/cache/wallpapers."""
+    """Ensure wallpapers cache and user custom wallpaper directories exist in %APPDATA%/ToolboxMaster."""
     try:
+        USER_WALLPAPERS_DIR.mkdir(parents=True, exist_ok=True)
         WALLPAPERS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         CONFIG_ROOT.mkdir(parents=True, exist_ok=True)
 
@@ -158,25 +182,128 @@ def get_subapp_override_path(subapp_id: str) -> Path:
 
 
 def resolve_cached_image_path(path_str: str) -> Optional[Path]:
-    """Expands %APPDATA% or relative paths and verifies file existence."""
+    """Expands %APPDATA%, relative preset paths (assets/defaults), or user wallpapers and verifies existence."""
     if not path_str:
         return None
     expanded = os.path.expandvars(str(path_str))
     p = Path(expanded)
+    if p.is_absolute() and p.exists():
+        return p
+
+    # Relative project preset path (e.g., assets/wallpapers/shimanqian_4k.webp or defaults/wallpapers/...)
     if not p.is_absolute():
-        p = WALLPAPERS_CACHE_DIR / p.name
-    if not p.exists():
-        fallback = WALLPAPERS_CACHE_DIR / p.name
-        if fallback.exists():
-            return fallback
-        defaults_f = ROOT_DIR / "defaults" / "wallpapers" / p.name
-        if defaults_f.exists():
-            try:
-                shutil.copy2(defaults_f, fallback)
-                return fallback
-            except Exception:
-                return defaults_f
+        rel_root = ROOT_DIR / p
+        if rel_root.exists():
+            return rel_root
+
+    # User persistent wallpapers directory (%APPDATA%/ToolboxMaster/wallpapers/)
+    user_f = USER_WALLPAPERS_DIR / p.name
+    if user_f.exists():
+        return user_f
+
+    # Cache wallpapers directory (%APPDATA%/ToolboxMaster/cache/wallpapers/)
+    cache_f = WALLPAPERS_CACHE_DIR / p.name
+    if cache_f.exists():
+        return cache_f
+
+    # Built-in assets/defaults fallbacks by basename
+    assets_f = ROOT_DIR / "assets" / "wallpapers" / p.name
+    if assets_f.exists():
+        return assets_f
+
+    defaults_f = ROOT_DIR / "defaults" / "wallpapers" / p.name
+    if defaults_f.exists():
+        try:
+            WALLPAPERS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(defaults_f, cache_f)
+            return cache_f
+        except Exception:
+            return defaults_f
+
     return p if p.exists() else None
+
+
+def list_available_wallpapers() -> List[Dict[str, Any]]:
+    """Return all built-in presets and user-imported persistent wallpapers."""
+    ensure_wallpaper_dirs()
+    items: List[Dict[str, Any]] = []
+    seen_paths = set()
+
+    for preset in BUILTIN_WALLPAPER_PRESETS:
+        resolved = resolve_cached_image_path(preset["path"])
+        if resolved and resolved.exists():
+            items.append({
+                "id": preset["id"],
+                "name": preset["name"],
+                "path": preset["path"],
+                "resolved_path": str(resolved),
+                "source_hash": preset.get("source_hash", preset["id"]),
+                "default_tint_dark": preset.get("default_tint_dark", 0.60),
+                "default_tint_light": preset.get("default_tint_light", 0.55),
+                "is_custom": False,
+            })
+            seen_paths.add(str(resolved.resolve()).lower())
+
+    if USER_WALLPAPERS_DIR.exists():
+        user_files = [
+            f for f in USER_WALLPAPERS_DIR.iterdir()
+            if f.is_file() and f.suffix.lower() in SUPPORTED_WALLPAPER_EXTS
+        ]
+        user_files.sort(key=lambda f: f.stat().st_mtime, reverse=True)
+        for uf in user_files:
+            canon = str(uf.resolve()).lower()
+            if canon in seen_paths:
+                continue
+            seen_paths.add(canon)
+            display_stem = uf.stem
+            # Strip prefix "custom_<12hex>_" for clean UI label when present
+            if display_stem.startswith("custom_") and len(display_stem) > 20 and display_stem[19] == "_":
+                display_stem = display_stem[20:]
+            items.append({
+                "id": f"custom:{uf.name}",
+                "name": f"自定义 · {display_stem}",
+                "path": f"%APPDATA%/ToolboxMaster/wallpapers/{uf.name}",
+                "resolved_path": str(uf),
+                "source_hash": uf.stem[:12],
+                "default_tint_dark": 0.60,
+                "default_tint_light": 0.55,
+                "is_custom": True,
+            })
+
+    return items
+
+
+def import_user_wallpaper(source_file: Union[str, Path]) -> Tuple[bool, str, Dict[str, Any]]:
+    """Copy a local image (png/jpg/webp/bmp) into %APPDATA%/ToolboxMaster/wallpapers/ for persistence."""
+    ensure_wallpaper_dirs()
+    src = Path(source_file)
+    if not src.exists() or not src.is_file():
+        return False, "所选图片文件不存在。", {}
+    ext = src.suffix.lower()
+    if ext not in SUPPORTED_WALLPAPER_EXTS:
+        return False, f"不支持的图片格式 {ext}，仅支持 png/jpg/webp/bmp。", {}
+
+    try:
+        data = src.read_bytes()
+        short_hash = hashlib.sha256(data).hexdigest()[:12]
+        clean_stem = "".join(
+            ch if (ch.isalnum() or ch in ("-", "_", " ")) else "_"
+            for ch in src.stem
+        ).strip() or "wallpaper"
+        dest_name = f"custom_{short_hash}_{clean_stem[:48]}{ext}"
+        dest = USER_WALLPAPERS_DIR / dest_name
+        if not dest.exists():
+            shutil.copy2(src, dest)
+        stored_rel = f"%APPDATA%/ToolboxMaster/wallpapers/{dest_name}"
+        return True, "已持久化导入到本地壁纸目录", {
+            "preset_id": f"custom:{dest_name}",
+            "source_hash": short_hash,
+            "source_path": dest_name,
+            "cached_image_path": stored_rel,
+            "resolved_path": str(dest),
+        }
+    except Exception as exc:
+        return False, f"导入壁纸失败: {exc}", {}
 
 
 # Windows that watch the wallpaper config for cross-process hot reload. A factory
@@ -496,6 +623,7 @@ def cleanup_unused_wallpapers() -> int:
     # Always preserve the default system wallpaper
     if DEFAULT_WALLPAPER_CONFIG.get("source_hash"):
         active_hashes.add(DEFAULT_WALLPAPER_CONFIG["source_hash"])
+    active_hashes.add("51a11db7f98b")
     active_hashes.add("1d529e28b4d9")
 
     # Collect hashes from global config
@@ -544,6 +672,69 @@ def get_wallpaper_cache_size_bytes() -> int:
             except Exception:
                 pass
     return total
+
+
+def load_source_wallpaper_image(image_path: Union[str, Path]) -> Optional[QImage]:
+    """Decode an image file once into an ARGB32_Premultiplied QImage for fast resizing/caching."""
+    p = Path(image_path)
+    if not p.exists():
+        return None
+    reader = QImageReader(str(p))
+    reader.setAutoTransform(True)
+    img = reader.read()
+    if img.isNull():
+        return None
+    if img.format() != QImage.Format.Format_ARGB32_Premultiplied:
+        img = img.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+    return img
+
+
+def compose_wallpaper_pixmap(
+    source_image: Optional[QImage],
+    width: int,
+    height: int,
+    is_dark: bool,
+    tint_dark: float,
+    tint_light: float,
+    dpr: float = 1.0,
+) -> Optional[QPixmap]:
+    """
+    Pre-render a Cover-scaled (aspect_fill) + theme-tinted QPixmap sized to (width, height, dpr).
+    Intended to be cached by the host window so paintEvent performs only a single drawPixmap blit.
+    """
+    if source_image is None or source_image.isNull() or width <= 0 or height <= 0:
+        return None
+    dpr = max(1.0, float(dpr or 1.0))
+    pw = max(1, int(round(width * dpr)))
+    ph = max(1, int(round(height * dpr)))
+
+    scaled = source_image.scaled(
+        pw, ph,
+        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    crop_x = max(0, (scaled.width() - pw) // 2)
+    crop_y = max(0, (scaled.height() - ph) // 2)
+    cropped = scaled.copy(crop_x, crop_y, pw, ph)
+
+    result = QPixmap(pw, ph)
+    result.fill(QColor(16, 17, 22) if is_dark else QColor(246, 248, 252))
+
+    painter = QPainter(result)
+    painter.drawImage(0, 0, cropped)
+
+    raw_tint = tint_dark if is_dark else tint_light
+    alpha = int(max(0.0, min(0.95, float(raw_tint))) * 255)
+    if is_dark:
+        tint_col = QColor(14, 16, 21, alpha)
+    else:
+        tint_col = QColor(246, 248, 252, alpha)
+    if alpha > 0:
+        painter.fillRect(0, 0, pw, ph, tint_col)
+    painter.end()
+
+    result.setDevicePixelRatio(dpr)
+    return result
 
 
 # =========================================================================

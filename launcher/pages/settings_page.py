@@ -15,11 +15,12 @@ import subprocess
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Callable
 
-from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QWidget
+from PySide6.QtCore import Qt, QThread, Signal, QTimer
+from PySide6.QtWidgets import QVBoxLayout, QHBoxLayout, QWidget, QFileDialog
 
 from qfluentwidgets import (
     FluentIcon as FIF,
+    SettingCard,
     SettingCardGroup,
     PushSettingCard,
     PrimaryPushSettingCard,
@@ -27,8 +28,10 @@ from qfluentwidgets import (
     HeaderCardWidget,
     BodyLabel,
     CaptionLabel,
+    Slider,
     StateToolTip,
     HyperlinkButton,
+    isDarkTheme,
 )
 
 from dm_ui_core import DMModulePage, DMComboSettingCard, apply_fluent_theme, DM_THEME_SIGNAL
@@ -38,7 +41,15 @@ from common.config_manager import (
     get_global_theme_mode,
     reset_all_data,
 )
-from common.wallpaper_manager import cleanup_unused_wallpapers
+from common.wallpaper_manager import (
+    GLOBAL_WALLPAPER_NOTIFIER,
+    USER_WALLPAPERS_DIR,
+    cleanup_unused_wallpapers,
+    import_user_wallpaper,
+    list_available_wallpapers,
+    load_wallpaper_config,
+    save_wallpaper_config,
+)
 from common.app_updater import (
     MIRROR_SOURCES,
     get_updater_config,
@@ -67,6 +78,40 @@ class _ResetDataWorker(QThread):
             self.finished_result.emit(False, f"重置数据时发生异常: {exc}", 0.0)
 
 
+class _WallpaperTintSettingCard(SettingCard):
+    """Native Fluent SettingCard hosting an inline horizontal Slider and live % label."""
+
+    tintChanged = Signal(int)
+
+    def __init__(self, icon, title: str, content: str, parent=None):
+        super().__init__(icon, title, content, parent)
+        self.slider = Slider(Qt.Orientation.Horizontal, self)
+        self.slider.setRange(0, 90)
+        self.slider.setFixedWidth(180)
+
+        self.value_label = BodyLabel("60%", self)
+        self.value_label.setFixedWidth(42)
+        self.value_label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+
+        self.hBoxLayout.addWidget(self.slider, 0, Qt.AlignmentFlag.AlignRight)
+        self.hBoxLayout.addSpacing(8)
+        self.hBoxLayout.addWidget(self.value_label, 0, Qt.AlignmentFlag.AlignRight)
+        self.hBoxLayout.addSpacing(16)
+
+        self.slider.valueChanged.connect(self._on_val)
+
+    def _on_val(self, val: int) -> None:
+        self.value_label.setText(f"{val}%")
+        self.tintChanged.emit(val)
+
+    def set_percent(self, pct: int) -> None:
+        clamped = max(0, min(90, int(pct)))
+        self.slider.blockSignals(True)
+        self.slider.setValue(clamped)
+        self.value_label.setText(f"{clamped}%")
+        self.slider.blockSignals(False)
+
+
 class SettingsPage(DMModulePage):
     """Global Data Center, Updater, Theme & About Settings Page."""
 
@@ -87,6 +132,13 @@ class SettingsPage(DMModulePage):
         self._speed_worker: Optional[MirrorSpeedTestWorker] = None
         self._state_tip: Optional[StateToolTip] = None
         self._syncing_theme_combo = False
+        self._syncing_wallpaper_ui = False
+        self._signals_connected = False
+        self._wallpaper_choices: List[Dict[str, Any]] = []
+        self._tint_save_timer = QTimer(self)
+        self._tint_save_timer.setSingleShot(True)
+        self._tint_save_timer.setInterval(200)
+        self._tint_save_timer.timeout.connect(self._commit_wallpaper_tint)
 
     def set_preloaded_releases(self, latest_tag: str, releases: List[Dict[str, Any]]) -> None:
         self._preloaded_releases = list(releases or [])
@@ -116,12 +168,50 @@ class SettingsPage(DMModulePage):
         self.card_mica = SwitchSettingCard(
             FIF.TRANSPARENT,
             "Windows 11 原生 Mica 材质",
-            "在 Win11 上启用半透明云母背景，Win10 自动降级为 Fluent 纯色背景",
+            "关闭自定义壁纸后生效；在 Win11 上启用半透明云母背景，Win10 自动降级为 Fluent 纯色背景",
             parent=self.grp_appearance,
         )
         self.card_mica.setChecked(True)
         self.card_mica.checkedChanged.connect(self._on_mica_toggled)
         self.grp_appearance.addSettingCard(self.card_mica)
+
+        self.card_wallpaper_enable = SwitchSettingCard(
+            FIF.PHOTO,
+            "启用背景壁纸",
+            "以 Cover 模式全屏铺满窗口底层，通过预渲染缓存绘制以保障界面 60fps 流畅度",
+            parent=self.grp_appearance,
+        )
+        self.card_wallpaper_enable.checkedChanged.connect(self._on_wallpaper_toggled)
+        self.grp_appearance.addSettingCard(self.card_wallpaper_enable)
+
+        self.card_wallpaper_preset = DMComboSettingCard(
+            FIF.PALETTE,
+            "壁纸选择 (预设 / 本地导入)",
+            "切换内置 4K 预设或已持久化到 AppData 的自定义图片",
+            texts=[],
+            parent=self.grp_appearance,
+        )
+        self.card_wallpaper_preset.currentIndexChanged.connect(self._on_wallpaper_preset_changed)
+        self.grp_appearance.addSettingCard(self.card_wallpaper_preset)
+
+        self.card_wallpaper_import = PushSettingCard(
+            "导入本地图片",
+            FIF.FOLDER_ADD,
+            "导入本地自定义壁纸",
+            f"支持 PNG / JPG / WEBP / BMP，导入后将复制持久化到 {USER_WALLPAPERS_DIR}",
+            parent=self.grp_appearance,
+        )
+        self.card_wallpaper_import.clicked.connect(self._on_import_wallpaper_clicked)
+        self.grp_appearance.addSettingCard(self.card_wallpaper_import)
+
+        self.card_wallpaper_tint = _WallpaperTintSettingCard(
+            FIF.BRIGHTNESS,
+            "背景遮罩浓度 (可读性保护)",
+            "实时调节壁纸上方半透明遮罩浓度（默认 60%，避免明亮背景干扰前景文字阅读）",
+            parent=self.grp_appearance,
+        )
+        self.card_wallpaper_tint.tintChanged.connect(self._on_wallpaper_tint_changed)
+        self.grp_appearance.addSettingCard(self.card_wallpaper_tint)
 
         self.content_layout.addWidget(self.grp_appearance)
 
@@ -247,15 +337,20 @@ class SettingsPage(DMModulePage):
         self.content_layout.addStretch(1)
 
         DM_THEME_SIGNAL.theme_changed.connect(self._sync_theme_selection)
+        DM_THEME_SIGNAL.theme_changed.connect(self._sync_tint_slider_only)
+        GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.connect(self._on_external_wallpaper_changed)
+        self._signals_connected = True
 
     def init_data(self) -> None:
         self._sync_theme_selection()
+        self._load_wallpaper_prefs()
         self._refresh_cache_size()
         self._load_updater_prefs()
 
     def on_page_entered(self) -> None:
         super().on_page_entered()
         self._sync_theme_selection()
+        self._load_wallpaper_prefs()
         self._refresh_cache_size()
         self._load_updater_prefs()
 
@@ -279,11 +374,130 @@ class SettingsPage(DMModulePage):
 
     def _on_mica_toggled(self, checked: bool) -> None:
         win = self.window()
+        if win is not None and hasattr(win, "set_mica_preference"):
+            try:
+                win.set_mica_preference(bool(checked))
+                return
+            except Exception:
+                pass
         if win is not None and hasattr(win, "setMicaEffectEnabled"):
             try:
                 win.setMicaEffectEnabled(bool(checked))
             except Exception:
                 pass
+
+    def _on_external_wallpaper_changed(self, *_args) -> None:
+        self._load_wallpaper_prefs()
+
+    def _sync_tint_slider_only(self, *_args) -> None:
+        if not self.is_initialized or not hasattr(self, "card_wallpaper_tint"):
+            return
+        cfg = load_wallpaper_config("launcher")
+        val = cfg.get("tint_opacity_dark", 0.60) if isDarkTheme() else cfg.get("tint_opacity_light", 0.55)
+        self.card_wallpaper_tint.set_percent(int(round(float(val) * 100)))
+
+    def _load_wallpaper_prefs(self) -> None:
+        if not self.is_initialized or not hasattr(self, "card_wallpaper_enable"):
+            return
+        self._syncing_wallpaper_ui = True
+        try:
+            cfg = load_wallpaper_config("launcher")
+            enabled = bool(cfg.get("enabled", True))
+            self.card_wallpaper_enable.setChecked(enabled)
+
+            choices = list_available_wallpapers()
+            self._wallpaper_choices = choices
+            labels = [c["name"] for c in choices]
+
+            cur_path = str(cfg.get("cached_image_path", ""))
+            cur_preset_id = str(cfg.get("preset_id", ""))
+            selected_idx = -1
+            for i, c in enumerate(choices):
+                if cur_preset_id and c["id"] == cur_preset_id:
+                    selected_idx = i
+                    break
+                if cur_path and (c["path"] == cur_path or Path(c["resolved_path"]).name == Path(cur_path).name):
+                    selected_idx = i
+                    break
+            if selected_idx < 0 and choices:
+                selected_idx = 0
+
+            self.card_wallpaper_preset.set_items(labels, max(0, selected_idx))
+            val = cfg.get("tint_opacity_dark", 0.60) if isDarkTheme() else cfg.get("tint_opacity_light", 0.55)
+            self.card_wallpaper_tint.set_percent(int(round(float(val) * 100)))
+        finally:
+            self._syncing_wallpaper_ui = False
+
+    def _on_wallpaper_toggled(self, checked: bool) -> None:
+        if self._syncing_wallpaper_ui:
+            return
+        cfg = load_wallpaper_config("launcher")
+        cfg["enabled"] = bool(checked)
+        save_wallpaper_config(cfg, "launcher")
+        GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.emit("launcher")
+
+    def _on_wallpaper_preset_changed(self, index: int) -> None:
+        if self._syncing_wallpaper_ui:
+            return
+        if not (0 <= index < len(self._wallpaper_choices)):
+            return
+        choice = self._wallpaper_choices[index]
+        cfg = load_wallpaper_config("launcher")
+        cfg["enabled"] = True
+        cfg["preset_id"] = choice["id"]
+        cfg["source_hash"] = choice.get("source_hash", choice["id"])
+        cfg["source_path"] = choice["name"]
+        cfg["cached_image_path"] = choice["path"]
+        save_wallpaper_config(cfg, "launcher")
+        GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.emit("launcher")
+
+    def _on_import_wallpaper_clicked(self) -> None:
+        file_path, _ = QFileDialog.getOpenFileName(
+            self.window() or self,
+            "选择本地壁纸图片",
+            str(Path.home() / "Pictures"),
+            "图片文件 (*.png *.jpg *.jpeg *.webp *.bmp)",
+        )
+        if not file_path:
+            return
+        ok, msg, meta = import_user_wallpaper(file_path)
+        if not ok:
+            self.show_error("导入壁纸失败", msg)
+            return
+        cfg = load_wallpaper_config("launcher")
+        cfg["enabled"] = True
+        cfg["preset_id"] = meta["preset_id"]
+        cfg["source_hash"] = meta["source_hash"]
+        cfg["source_path"] = meta["source_path"]
+        cfg["cached_image_path"] = meta["cached_image_path"]
+        save_wallpaper_config(cfg, "launcher")
+        self._load_wallpaper_prefs()
+        GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.emit("launcher")
+        self.show_success("壁纸导入成功", f"已持久化保存到 {USER_WALLPAPERS_DIR}")
+
+    def _on_wallpaper_tint_changed(self, pct: int) -> None:
+        if self._syncing_wallpaper_ui:
+            return
+        win = self.window()
+        if win is not None and hasattr(win, "preview_wallpaper_tint"):
+            try:
+                win.preview_wallpaper_tint(pct / 100.0)
+            except Exception:
+                pass
+        self._tint_save_timer.start()
+
+    def _commit_wallpaper_tint(self) -> None:
+        if not self.is_initialized or not hasattr(self, "card_wallpaper_tint"):
+            return
+        pct = self.card_wallpaper_tint.slider.value()
+        alpha = round(max(0.0, min(0.90, pct / 100.0)), 2)
+        cfg = load_wallpaper_config("launcher")
+        if isDarkTheme():
+            cfg["tint_opacity_dark"] = alpha
+        else:
+            cfg["tint_opacity_light"] = alpha
+        save_wallpaper_config(cfg, "launcher")
+        GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.emit("launcher")
 
     def _refresh_cache_size(self) -> None:
         try:
@@ -368,6 +582,8 @@ class SettingsPage(DMModulePage):
             self._state_tip = None
         self._refresh_cache_size()
         self._sync_theme_selection()
+        self._load_wallpaper_prefs()
+        GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.emit("launcher")
         if ok:
             self.show_success("清理与还原成功", f"已释放 {freed_mb:.2f} MB 空间并恢复默认配置。")
         else:
@@ -426,6 +642,18 @@ class SettingsPage(DMModulePage):
             self._state_tip = None
 
     def cleanup(self) -> None:
+        self._tint_save_timer.stop()
+        if getattr(self, "_signals_connected", False):
+            self._signals_connected = False
+            for sig, slot in (
+                (DM_THEME_SIGNAL.theme_changed, self._sync_theme_selection),
+                (DM_THEME_SIGNAL.theme_changed, self._sync_tint_slider_only),
+                (GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed, self._on_external_wallpaper_changed),
+            ):
+                try:
+                    sig.disconnect(slot)
+                except Exception:
+                    pass
         self._close_state_tip()
         if self._speed_worker is not None and self._speed_worker.isRunning():
             try:

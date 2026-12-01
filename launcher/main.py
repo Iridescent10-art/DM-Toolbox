@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Dict, Optional, Tuple, Type
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QFont, QIcon
+from PySide6.QtGui import QFont, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QWidget
 
 # Ensure repo root is importable
@@ -41,8 +41,16 @@ from dm_ui_core import (
     DMModulePage,
     apply_fluent_theme,
     DM_ACCENT_COLOR,
+    DM_THEME_SIGNAL,
 )
 from common.config_manager import get_global_theme
+from common.wallpaper_manager import (
+    GLOBAL_WALLPAPER_NOTIFIER,
+    compose_wallpaper_pixmap,
+    load_source_wallpaper_image,
+    load_wallpaper_config,
+    resolve_cached_image_path,
+)
 from common.version import APP_NAME, APP_VERSION
 from launcher.pages.home_page import HomePage
 from launcher.pages.settings_page import SettingsPage
@@ -321,9 +329,18 @@ class DMToolboxWindow(FluentWindow):
         self.silent_updater = None
         self.preloaded_releases = []
 
+        self._mica_enabled_pref: bool = True
+        self._wallpaper_cfg: Dict[str, object] = {}
+        self._wallpaper_source_path: str = ""
+        self._wallpaper_source_image: Optional[QImage] = None
+        self._wallpaper_pixmap: Optional[QPixmap] = None
+        self._wallpaper_cache_key: Optional[tuple] = None
+        self._live_tint_override: Optional[float] = None
+
         self._init_window()
         self._init_navigation()
         self._connect_signals()
+        self.reload_wallpaper(force_reload_image=True)
 
         # Enter home_page immediately so landing view is ready
         self.home_page.on_page_entered()
@@ -420,6 +437,126 @@ class DMToolboxWindow(FluentWindow):
 
     def _connect_signals(self) -> None:
         self.stackedWidget.currentChanged.connect(self._on_stacked_changed)
+        GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.connect(self._on_wallpaper_changed)
+        DM_THEME_SIGNAL.theme_changed.connect(self._on_theme_changed_for_wallpaper)
+
+    def set_mica_preference(self, enabled: bool) -> None:
+        self._mica_enabled_pref = bool(enabled)
+        if not (self._wallpaper_cfg.get("enabled", True) and self._wallpaper_pixmap is not None):
+            try:
+                self.setMicaEffectEnabled(self._mica_enabled_pref)
+            except Exception:
+                pass
+
+    def _on_wallpaper_changed(self, _subapp_id: str = "") -> None:
+        self._live_tint_override = None
+        self.reload_wallpaper()
+
+    def _on_theme_changed_for_wallpaper(self, _effective: str = "") -> None:
+        self._live_tint_override = None
+        self._rebuild_wallpaper_pixmap()
+        self.update()
+
+    def preview_wallpaper_tint(self, tint_alpha: float) -> None:
+        """Instant live overlay opacity preview without writing JSON or decoding image."""
+        self._live_tint_override = max(0.0, min(0.95, float(tint_alpha)))
+        self._rebuild_wallpaper_pixmap()
+        self.update()
+
+    def reload_wallpaper(self, force_reload_image: bool = False) -> None:
+        try:
+            cfg = load_wallpaper_config("launcher")
+        except Exception:
+            cfg = {}
+        self._wallpaper_cfg = cfg if isinstance(cfg, dict) else {}
+        enabled = bool(self._wallpaper_cfg.get("enabled", True))
+        resolved = resolve_cached_image_path(str(self._wallpaper_cfg.get("cached_image_path", ""))) if enabled else None
+
+        if not enabled or resolved is None or not resolved.exists():
+            self._wallpaper_pixmap = None
+            self._wallpaper_cache_key = None
+            try:
+                self.setMicaEffectEnabled(self._mica_enabled_pref)
+            except Exception:
+                pass
+            self.update()
+            return
+
+        resolved_str = str(resolved)
+        if force_reload_image or resolved_str != self._wallpaper_source_path or self._wallpaper_source_image is None:
+            self._wallpaper_source_image = load_source_wallpaper_image(resolved)
+            self._wallpaper_source_path = resolved_str
+            self._wallpaper_cache_key = None
+
+        if self._wallpaper_source_image is None or self._wallpaper_source_image.isNull():
+            self._wallpaper_pixmap = None
+            self._wallpaper_cache_key = None
+            self.update()
+            return
+
+        try:
+            if self.isMicaEffectEnabled():
+                self.setMicaEffectEnabled(False)
+        except Exception:
+            pass
+        self._rebuild_wallpaper_pixmap()
+        self.update()
+
+    def _rebuild_wallpaper_pixmap(self) -> None:
+        if not self._wallpaper_cfg.get("enabled", True) or self._wallpaper_source_image is None:
+            self._wallpaper_pixmap = None
+            self._wallpaper_cache_key = None
+            return
+        w, h = self.width(), self.height()
+        if w <= 0 or h <= 0:
+            return
+        try:
+            dpr = float(self.devicePixelRatioF() or 1.0)
+        except Exception:
+            dpr = 1.0
+        dark = isDarkTheme()
+        tint_dark = float(
+            self._live_tint_override
+            if (dark and self._live_tint_override is not None)
+            else self._wallpaper_cfg.get("tint_opacity_dark", 0.60)
+        )
+        tint_light = float(
+            self._live_tint_override
+            if ((not dark) and self._live_tint_override is not None)
+            else self._wallpaper_cfg.get("tint_opacity_light", 0.55)
+        )
+        key = (
+            self._wallpaper_source_path,
+            w,
+            h,
+            round(dpr, 2),
+            dark,
+            round(tint_dark, 3),
+            round(tint_light, 3),
+        )
+        if key == self._wallpaper_cache_key and self._wallpaper_pixmap is not None:
+            return
+        self._wallpaper_pixmap = compose_wallpaper_pixmap(
+            self._wallpaper_source_image,
+            w,
+            h,
+            is_dark=dark,
+            tint_dark=tint_dark,
+            tint_light=tint_light,
+            dpr=dpr,
+        )
+        self._wallpaper_cache_key = key
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._wallpaper_cfg.get("enabled", True) and self._wallpaper_source_image is not None:
+            self._rebuild_wallpaper_pixmap()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._wallpaper_pixmap is not None and not self._wallpaper_pixmap.isNull():
+            painter = QPainter(self)
+            painter.drawPixmap(0, 0, self._wallpaper_pixmap)
 
     def _on_stacked_changed(self, index: int) -> None:
         new_widget = self.stackedWidget.widget(index)
@@ -477,6 +614,14 @@ class DMToolboxWindow(FluentWindow):
         )
 
     def closeEvent(self, event):
+        try:
+            GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.disconnect(self._on_wallpaper_changed)
+        except Exception:
+            pass
+        try:
+            DM_THEME_SIGNAL.theme_changed.disconnect(self._on_theme_changed_for_wallpaper)
+        except Exception:
+            pass
         self.cleanup_all_pages()
         if self.silent_updater is not None:
             try:
