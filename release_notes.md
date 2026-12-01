@@ -1,3 +1,28 @@
+# DM-Toolbox (DM工具箱) v4.0.0 · Win11 Fluent 原生架构重塑、毛玻璃壁纸弹窗、图形接口自动探针与双热键直改
+
+**基于 `PySide6-Fluent-Widgets` 全面重构主启动器与六大应用为 Windows 11 原生 `FluentWindow` 单窗体一体化界面，引入 4K 预置毛玻璃壁纸系统与全套 `DMMessageBoxBase` 毛玻璃弹窗、嵌入式 `JxrNative` 原生 HDR 工作台、DLSS 5 三底座 5 通道云同步，以及纯 Python PE 图形接口自动检测、ReShade/OptiScaler 代理防冲突隔离与面板快捷键免重装实时直改。**
+
+---
+
+### 本次更新内容
+
+1. **Win11 原生 `FluentWindow` 单窗体架构、4K 毛玻璃壁纸与全新应用图标 (`launcher/` / `common/dm_ui_core.py` / `common/fluent_dialogs.py` / `common/assets/app_icon.*`)**
+   - 主启动器与全部 6 个功能模块（全硬件配置大师、DLSS 多帧生成、Auto HDR、超分指示器、JXR 转换器、DLSS 5 神经重构）及首页/设置页全面迁移至原生 `FluentWindow` + `DMModulePage` 单窗体布局，补齐 `SegmentedWidget` 双向同步、`PassThrough` 多倍 DPI 缩放及 `resizeEvent` 启动保护。
+   - 壁纸设置收敛为 4K 预置壁纸与“不使用壁纸”精简方案，深色/浅色遮罩浓度预设调优（`0.60` / `0.55`）；全部核心弹窗升级为真实壁纸背景透传毛玻璃样式，标题栏通知吐司自动避让窗口控制按钮。
+   - 更新程序多镜像并发测速补全延迟徽章与状态展示，侧边导航同步新增待更新提示徽章；更换全新透明多尺寸主应用图标（`common/assets/app_icon.ico` / `app_icon.png`）。
+2. **PE 图形接口自动探针、代理槽位隔离与双热键免重装热读写 (`apps/app6_dlss5/engine/graphics_probe.py` / `injector.py` / `common/game_detail_dialog.py`)**
+   - 新增纯 Python `struct` PE32/PE32+ 位数与导入表探针，自动识别 **DXGI (DX12/11/10)、DirectX 9、DirectX 8、DirectDraw、OpenGL、Vulkan**，在详情弹窗直观标示 `64 位` / `32 位` 与绿色「检测推荐」标签。
+   - 严格隔离 ReShade 与 OptiScaler 代理名称白名单（ReShade 严禁选用 `winmm.dll` / `version.dll`，防止因缺少导出函数触发 `0xC0000139` 闪退），更换代理重装自动清理旧代理 DLL，并提供 `?` 毛玻璃排查速查浮窗。
+   - 详情弹窗拆分为相互独立的 **OptiScaler 快捷键行**（`OptiScaler.ini [Menu] ShortcutKey`）与 **ReShade 快捷键行**（`ReShade.ini [INPUT] KeyOverlay=<VK>,0,0,0`），保留原文件配置与注释实时写回、支持未注入偏好保存及打开弹窗反向回显。
+   - 所有 4 个注入/还原操作全部接入后台 `QThread` 异步执行与 4px 顶部不定量进度条反馈，同步修复 `PatchEngine(ComponentUpdater())` 传参缺陷与多帧生成/DLSS 5 共存回滚误删问题。
+3. **嵌入式 JXR 原生工作台与 DLSS 5 三底座 5 通道云同步 (`apps/app5_jxr/` / `apps/app6_dlss5/`)**
+   - `app5_jxr` 不再拉起外部 EXE，改为直接在工具箱内通过 `ctypes` 调用 `JxrNative.dll` 完成批量 HDR/PNG 转换，并采用 3:2 平衡布局完整呈现路径与参数。
+   - `app6_dlss5` 云端管理扩展为 3 大底座（SF PLUS `4.2.0` / DLSS5 NR `15.3.0` / GITC Uplift `2.1.0`）+ 2 套架构专用 `nvngx_dlssnr.dll` (`310.9.16`) 共 5 个独立更新通道，与 `app2_mfg`（`MFG-Unlocker v1.7.2` / `OptiScaler nightly-20261129` / `dlssg_for_sm86 0.4.2` / `MFGAdaUnlock-RenoDX 1.12.1`）均支持一键全部更新。
+4. **Fluent 2 双栏四引擎参数预设弹窗重设 (`apps/app2_mfg/fluent_dialogs.py`)**
+   - `OptiScalerPresetDialog` 与 `ModernTranslationGuideDialog` 全面改为真通透滚动区与 6px 极细滚动条，重构为 Fluent 2 紧凑双栏卡片与简洁选项标签，修复 `SegmentedWidget` 高亮指示条首次定位偏差，统一 `HorizontalSeparator` 底栏。
+
+---
+
 # DM-Toolbox (DM工具箱) v3.5.0 · DLSS Swapper 极简 WinUI 3 全界面重构 & 智能游戏库升级
 
 **参考 DLSS Swapper 原生 WinUI 3 / Fluent 2 设计语言，全面重构工具箱全部软件主界面、子页面与弹窗，引入平铺海报墙游戏库、双功能一站式注入面板、主文件夹自动识别主程序、全平台 Windows DPI 精确缩放同步与平滑过渡动画。**

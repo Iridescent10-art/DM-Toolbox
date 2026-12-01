@@ -25,6 +25,14 @@ DIST_DIR = ROOT_DIR / "dist" / "DMBOX"
 SETUP_OUTPUT_DIR = ROOT_DIR / "dist_setup"
 
 
+def _four_part_version(v: str) -> str:
+    """Normalize a 2- or 3-part version string into a 4-part Windows version (a.b.c.d)."""
+    parts = [p for p in str(v).strip().split(".") if p]
+    while len(parts) < 4:
+        parts.append("0")
+    return ".".join(parts[:4])
+
+
 def step1_compile_native_launcher():
     print("[1/5] 正在编译原生 C# 启动引导器 DMBOX.exe...")
     cs_file = ROOT_DIR / "DMBOX.cs"
@@ -48,8 +56,8 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyTrademark("DM-Toolbox")]
 [assembly: AssemblyCulture("")]
 [assembly: ComVisible(false)]
-[assembly: AssemblyVersion("3.3.10.0")]
-[assembly: AssemblyFileVersion("3.3.10.0")]
+[assembly: AssemblyVersion("4.0.0.0")]
+[assembly: AssemblyFileVersion("4.0.0.0")]
 
 namespace DMBOX
 {
@@ -88,7 +96,7 @@ namespace DMBOX
     }
 }
 """
-    cs_source = cs_source.replace("3.3.10.0", f"{APP_VERSION}.0")
+    cs_source = cs_source.replace("4.0.0.0", _four_part_version(APP_VERSION))
     cs_file.write_text(cs_source, encoding="utf-8")
 
     manifest_content = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -274,7 +282,7 @@ def step3_validate_runtime():
             "import apps.app5_jxr.engine as _jxr_engine; assert _jxr_engine.native_available(); _jxr_engine.load_native();"
             "import common.fluent_dialogs; import apps.app2_mfg.fluent_dialogs;"
             "import common.wallpaper_manager; import apps.app2_mfg.gui_qt;"
-            "import common.addon_updater_core; import common.incremental_updater; import common.app_updater; import apps.app6_dlss5.engine.updater; import apps.app6_dlss5.engine.patches; import apps.app6_dlss5.app;"
+            "import common.addon_updater_core; import common.incremental_updater; import common.app_updater; import common.game_detail_dialog; import apps.app6_dlss5.engine.updater; import apps.app6_dlss5.engine.patches; import apps.app6_dlss5.engine.graphics_probe; import apps.app6_dlss5.app;"
             "import pefile; import ordlookup;"
             "print('VERIFIED_OK');"
         )
@@ -322,11 +330,11 @@ AppPublisher=DM Studio
 AppPublisherURL=https://github.com/Iridescent10-art/DM-Toolbox
 AppSupportURL=https://github.com/Iridescent10-art/DM-Toolbox
 AppUpdatesURL=https://github.com/Iridescent10-art/DM-Toolbox/releases
-VersionInfoVersion={APP_VERSION}.0
+VersionInfoVersion={_four_part_version(APP_VERSION)}
 VersionInfoCompany=DM Studio
 VersionInfoDescription=DM工具箱 安装向导
 VersionInfoProductName=DM工具箱
-VersionInfoProductVersion={APP_VERSION}.0
+VersionInfoProductVersion={_four_part_version(APP_VERSION)}
 VersionInfoCopyright=Copyright (C) 2026 DM Studio
 DefaultDirName={{autopf}}\\DMBOX
 DefaultGroupName=DM工具箱

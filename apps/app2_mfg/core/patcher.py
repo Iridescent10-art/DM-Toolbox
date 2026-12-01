@@ -25,7 +25,9 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
 PROXY_PRIORITY = ["version.dll", "winmm.dll", "dinput8.dll", "wininet.dll", "dxgi.dll"]
 
 class PatchEngine:
-    def __init__(self, updater: ComponentUpdater):
+    def __init__(self, updater: Optional[ComponentUpdater] = None):
+        if updater is None or not hasattr(updater, "get_latest_cached_dir"):
+            updater = ComponentUpdater()
         self.updater = updater
         self.rollback_engine = RollbackEngine()
 
@@ -73,23 +75,27 @@ class PatchEngine:
             return False, f"游戏 '{game.name}' ({game.exe_name}) 正在运行中！\n请先完全退出游戏，防止文件写入损坏或共享冲突。"
 
         # 2. Check DLSS-G qualification
-        if game.qualification == QualificationStatus.NOT_SUPPORTED:
+        qual_val = game.qualification.value if hasattr(game.qualification, "value") else str(game.qualification)
+        if qual_val == QualificationStatus.NOT_SUPPORTED.value:
             return False, f"该游戏未检测到 NVIDIA Streamline (缺少 sl.interposer.dll)，原生不支持 DLSS-G 帧生成！"
 
         # 3. Clean prior patch if present (prevent cross-pollution)
         manifest_file = os.path.join(game.target_dir, ".mfg_patch_manifest.json")
-        if game.is_patched or os.path.exists(manifest_file):
-            if os.path.exists(manifest_file):
-                ok, msg = self.rollback_engine.rollback(game.target_dir, game.exe_name)
+        had_prior_manifest = os.path.exists(manifest_file)
+        if game.is_patched or had_prior_manifest:
+            if had_prior_manifest:
+                ok, msg = self.rollback_engine.rollback(game.target_dir, game.exe_name, clean_all=False)
                 if not ok:
                     return False, f"自动回滚已有补丁失败: {msg}"
             game.is_patched = False
             game.patched_backend = None
+            had_prior_manifest = False
 
-        # 4. Normalize and resolve backend
-        if isinstance(requested_backend, str):
+        # 4. Normalize and resolve backend (handles cross-module BackendType enums as well)
+        if requested_backend is not None and not isinstance(requested_backend, BackendType):
+            req_val = requested_backend.value if hasattr(requested_backend, "value") else str(requested_backend)
             for b in BackendType:
-                if b.value == requested_backend or b.name.lower() == requested_backend.lower():
+                if b.value == req_val or b.name.lower() == str(req_val).lower():
                     requested_backend = b
                     break
             else:
@@ -293,9 +299,11 @@ class PatchEngine:
             return True, f"游戏 '{game.name}' 修补成功！\n使用模式: {display_mode}\n{callout}"
 
         except Exception as e:
-            # Atomic rollback on exception
-            self.rollback_engine.rollback(game.target_dir, game.exe_name)
-            return False, f"修补过程发生异常，已自动回滚: {e}"
+            # Atomic rollback on exception ONLY if manifest exists (preserve pre-existing DLSS 5)
+            if os.path.exists(manifest_file):
+                self.rollback_engine.rollback(game.target_dir, game.exe_name, clean_all=False)
+                return False, f"修补过程发生异常，已自动回滚: {e}"
+            return False, f"修补过程发生异常: {e}"
 
     def _apply_standalone_patch(self, game: GameInfo, manifest: PatchManifest, prefer_bink_hook: bool = False) -> Tuple[bool, str]:
         source_dll = self.updater.get_latest_cached_file(BackendType.STANDALONE)

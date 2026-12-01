@@ -98,8 +98,9 @@ def test_3_patch_engine_deployment_mode_c():
         (td / "XeSS" / "libxess.dll").write_text("old xess", encoding="utf-8")
         (td / "OptiScaler.ini").write_text("old opti ini", encoding="utf-8")
         (td / "libxess_fg.dll").write_text("old fg", encoding="utf-8")
-        (td / "winmm.dll").write_text("stale winmm proxy", encoding="utf-8")
-        (td / "dxgi.dll").write_text("stale dxgi proxy", encoding="utf-8")
+        (td / "winmm.dll").write_bytes(b"MZ\x90\x00OptiScaler stale winmm proxy")
+        (td / "dxgi.dll").write_bytes(b"MZ\x90\x00MFGUnlocker stale dxgi proxy")
+        (td / "dinput8.dll").write_bytes(b"MZ\x90\x00third-party mod")
 
         game_exe = td / "game.exe"
         game_exe.write_text("dummy exe", encoding="utf-8")
@@ -137,6 +138,7 @@ def test_3_patch_engine_deployment_mode_c():
         assert not (td / "libxess_fg.dll").exists(), "Old libxess_fg.dll was not cleaned"
         assert not (td / "winmm.dll").exists(), "Rogue winmm.dll was not cleaned (single proxy rule violated!)"
         assert not (td / "dxgi.dll").exists(), "Rogue dxgi.dll was not cleaned (single proxy rule violated!)"
+        assert (td / "dinput8.dll").exists(), "Unrelated third-party DLL should not be removed blindly"
 
         # 4. Verify manifest
         manifest_file = td / ".mfg_patch_manifest.json"

@@ -13,16 +13,17 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import (
-    QApplication, QFrame, QGridLayout, QHBoxLayout, QSizePolicy, QStackedWidget,
-    QVBoxLayout, QWidget,
+    QApplication, QFrame, QGridLayout, QHBoxLayout, QLabel, QSizePolicy,
+    QStackedWidget, QVBoxLayout, QWidget,
 )
 from qfluentwidgets import (
-    BodyLabel, CaptionLabel, CheckBox, ComboBox, FluentIcon as FIF, MessageBoxBase,
-    PushButton, SegmentedWidget, SimpleCardWidget, Slider, SmoothScrollArea,
-    StrongBodyLabel, SubtitleLabel, TextBrowser, isDarkTheme,
+    BodyLabel, CaptionLabel, CheckBox, ComboBox, FluentIcon as FIF,
+    HorizontalSeparator, MessageBoxBase, PushButton, SegmentedWidget,
+    SimpleCardWidget, Slider, SmoothScrollArea, StrongBodyLabel,
+    SubtitleLabel, TextBrowser, isDarkTheme,
 )
 
 from common.dm_ui_core import ModernDialog
@@ -61,7 +62,8 @@ def _host_window(parent: Optional[QWidget]):
 
 def _make_combo(parent: QWidget) -> ComboBox:
     cb = ComboBox(parent)
-    cb.setMinimumWidth(280)
+    cb.setMinimumWidth(180)
+    cb.setFixedHeight(32)
     cb.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
     return cb
 
@@ -71,18 +73,46 @@ def _add_combo_items(combo: ComboBox, items: list) -> None:
         combo.addItem(text, userData=data)
 
 
+def _style_transparent_scroll_and_stack(stack: QStackedWidget) -> None:
+    stack.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+    stack.setStyleSheet("QStackedWidget { background: transparent; border: none; }")
+
+
+def _wrap_transparent_scroll(parent_stack: QStackedWidget, inner: QWidget) -> SmoothScrollArea:
+    inner.setObjectName("PresetTabInner")
+    inner.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+    inner.setStyleSheet("QWidget#PresetTabInner { background: transparent; }")
+    scroll = SmoothScrollArea(parent_stack)
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    scroll.setWidget(inner)
+    scroll.enableTransparentBackground()
+    scroll.viewport().setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+    scroll.viewport().setStyleSheet("background: transparent;")
+    scroll.setStyleSheet(
+        "QScrollArea { background: transparent; border: none; }"
+        "QScrollBar:vertical { background: transparent; width: 6px; margin: 4px 0; }"
+        "QScrollBar::handle:vertical { background: rgba(128, 128, 128, 0.35); border-radius: 3px; min-height: 28px; }"
+        "QScrollBar::handle:vertical:hover { background: rgba(128, 128, 128, 0.55); }"
+        "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
+        "QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; }"
+    )
+    return scroll
+
+
 _DLSS_PRESET_ITEMS = [
     ("Default (直通 · 不覆盖游戏或驱动模型)", "Default"),
-    ("Preset M (DLSS 4.5 第二代 Transformer · 40/50系默认推荐)", "M"),
-    ("Preset L (DLSS 4.5 第二代 Transformer · 专为高倍超分与 4K 优化)", "L"),
-    ("Preset K (DLSS 4 第一代 Transformer · 20/30系默认推荐)", "K"),
-    ("Preset J (DLSS 4 第一代 Transformer · 植被与铁丝网细节强化)", "J"),
-    ("Preset F (传统 CNN 模型 · 适用于 DLAA 与超性能模式)", "F"),
-    ("Preset E (DLSS 3.7 改进型 CNN · 动态与静态平衡最佳)", "E"),
-    ("Preset D (传统 CNN 模型 · 经典默认档位)", "D"),
-    ("Preset C (传统 CNN 模型 · 适合高速移动射击游戏)", "C"),
-    ("Preset B (早期 CNN 模型 · 偏向长距离纹理细节)", "B"),
-    ("Preset A (早期 CNN 模型 · 偏向静态画面稳定性)", "A"),
+    ("Preset M · DLSS 4.5 Transformer (40/50系推荐)", "M"),
+    ("Preset L · DLSS 4.5 (高倍超分 / 4K 优化)", "L"),
+    ("Preset K · DLSS 4 Transformer (20/30系推荐)", "K"),
+    ("Preset J · DLSS 4 (植被与铁丝网细节强化)", "J"),
+    ("Preset F · CNN (DLAA 与超性能模式)", "F"),
+    ("Preset E · DLSS 3.7 CNN (动静平衡最佳)", "E"),
+    ("Preset D · CNN (经典默认档位)", "D"),
+    ("Preset C · CNN (高速移动射击游戏)", "C"),
+    ("Preset B · CNN (长距离纹理细节)", "B"),
+    ("Preset A · CNN (静态画面稳定性)", "A"),
 ]
 
 
@@ -109,7 +139,9 @@ class ModernTranslationGuideDialog(FrostedMessageBoxBase):
         self.viewLayout.addWidget(sub)
 
         self.pivot = SegmentedWidget(self)
+        self.pivot.setFixedHeight(34)
         self.tabs_stack = QStackedWidget(self)
+        _style_transparent_scroll_and_stack(self.tabs_stack)
         specs = [
             ("mode_a", "模式 A · dashdogy (Backspace)", self._html_a()),
             ("mode_b", "模式 B · OptiScaler (Insert)", self._html_b()),
@@ -135,8 +167,27 @@ class ModernTranslationGuideDialog(FrostedMessageBoxBase):
         idx = max(0, min(len(self._keys) - 1, int(initial_tab)))
         self._switch(self._keys[idx])
 
+        self.vBoxLayout.insertWidget(1, HorizontalSeparator(self.widget))
+        self.buttonGroup.setFixedHeight(54)
+        self.buttonLayout.setContentsMargins(24, 10, 24, 10)
         self.yesButton.setText("我知道了")
+        self.yesButton.setFixedSize(116, 34)
         self.cancelButton.hide()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._resync_pivot_indicator)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._resync_pivot_indicator)
+
+    def _resync_pivot_indicator(self) -> None:
+        try:
+            self.pivot._adjustIndicatorPos()
+            self.pivot.update()
+        except Exception:
+            pass
 
     def _switch(self, key: str) -> None:
         if key not in self._keys:
@@ -232,12 +283,12 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
         self.detected_gpu_name = getattr(parent, "detected_gpu_name", None) or get_system_gpu_name()
 
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
-        w, h = 1040, 740
+        w, h = 840, 590
         if screen:
             avail = screen.availableGeometry()
-            w = max(940, min(1140, int(avail.width() * 0.72)))
-            h = min(int(avail.height() * 0.90), 780)
-        self.widget.setMinimumSize(w, min(640, h))
+            w = max(800, min(900, int(avail.width() * 0.72)))
+            h = max(560, min(660, int(avail.height() * 0.84)))
+        self.widget.setMinimumSize(w, h)
         self.widget.resize(w, h)
 
         # Load presets: Mode A (dashdogy), Mode B (OptiScaler), Mode C (dlssg_for_sm86), Mode D (RenoDX)
@@ -321,37 +372,127 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
         self.initial_tab_index = target_idx
 
         self._build_ui()
+        self._apply_frosted_tokens()
 
     def _wrap_scroll(self, inner: QWidget) -> SmoothScrollArea:
-        scroll = SmoothScrollArea(self.stacked_widget)
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.enableTransparentBackground()
-        inner.setObjectName("PresetTabInner")
-        scroll.setWidget(inner)
-        return scroll
+        return _wrap_transparent_scroll(self.stacked_widget, inner)
+
+    def _apply_frosted_tokens(self) -> None:
+        super()._apply_frosted_tokens()
+        if not hasattr(self, "lbl_sync_badge"):
+            return
+        dark = self._effective_is_dark()
+        if dark:
+            card_bg = "rgba(255, 255, 255, 0.065)"
+            card_border = "rgba(255, 255, 255, 0.10)"
+            input_bg = "rgba(10, 14, 20, 0.50)"
+            input_border = "rgba(255, 255, 255, 0.14)"
+            input_hover = "rgba(255, 255, 255, 0.28)"
+            sep_col = "rgba(255, 255, 255, 0.10)"
+            fg_col = "#F3F4F6"
+            sub_col = "#A1A1AA"
+            seg_bg = "rgba(255, 255, 255, 0.045)"
+            pill_bg = "rgba(255, 255, 255, 0.08)"
+            pill_fg = "#D1D5DB"
+            sync_bg = "rgba(46, 194, 126, 0.18)"
+            sync_border = "rgba(46, 194, 126, 0.42)"
+            sync_fg = "#34D399"
+        else:
+            card_bg = "rgba(255, 255, 255, 0.64)"
+            card_border = "rgba(0, 0, 0, 0.08)"
+            input_bg = "rgba(255, 255, 255, 0.88)"
+            input_border = "rgba(0, 0, 0, 0.12)"
+            input_hover = "rgba(0, 0, 0, 0.26)"
+            sep_col = "rgba(0, 0, 0, 0.08)"
+            fg_col = "#18181B"
+            sub_col = "#52525B"
+            seg_bg = "rgba(0, 0, 0, 0.04)"
+            pill_bg = "rgba(0, 0, 0, 0.06)"
+            pill_fg = "#3F3F46"
+            sync_bg = "rgba(16, 185, 129, 0.14)"
+            sync_border = "rgba(16, 185, 129, 0.38)"
+            sync_fg = "#059669"
+
+        self.widget.setStyleSheet(
+            f"QFrame#centerWidget {{ background: transparent; border: none; }}"
+            f"QFrame#buttonGroup {{ background: transparent; border: none; }}"
+            f"QFrame#centerWidget SimpleCardWidget, QFrame#centerWidget ElevatedCardWidget {{"
+            f"  background-color: {card_bg}; border: 1px solid {card_border}; border-radius: 10px;"
+            f"}}"
+            f"QFrame#centerWidget ComboBox, QFrame#centerWidget LineEdit {{"
+            f"  background-color: {input_bg}; border: 1px solid {input_border}; border-radius: 6px; color: {fg_col};"
+            f"}}"
+            f"QFrame#centerWidget ComboBox:hover, QFrame#centerWidget LineEdit:hover {{"
+            f"  border: 1px solid {input_hover};"
+            f"}}"
+            f"QFrame#centerWidget StrongBodyLabel, QFrame#centerWidget SubtitleLabel, QFrame#centerWidget CheckBox {{"
+            f"  color: {fg_col}; background: transparent;"
+            f"}}"
+            f"QFrame#centerWidget CaptionLabel, QFrame#centerWidget BodyLabel {{"
+            f"  color: {sub_col}; background: transparent;"
+            f"}}"
+            f"QFrame#centerWidget SegmentedWidget {{"
+            f"  background-color: {seg_bg}; border: 1px solid {card_border}; border-radius: 8px; padding: 2px;"
+            f"}}"
+            f"QFrame#centerWidget HorizontalSeparator {{"
+            f"  background-color: {sep_col}; border: none; max-height: 1px;"
+            f"}}"
+        )
+        if self.game:
+            self.lbl_sync_badge.setStyleSheet(
+                f"QLabel {{ background-color: {sync_bg}; border: 1px solid {sync_border}; "
+                f"border-radius: 11px; padding: 0 10px; font-size: 11px; font-weight: 600; color: {sync_fg}; }}"
+            )
+        else:
+            self.lbl_sync_badge.setStyleSheet(
+                f"QLabel {{ background-color: {pill_bg}; border: 1px solid {card_border}; "
+                f"border-radius: 11px; padding: 0 10px; font-size: 11px; color: {pill_fg}; }}"
+            )
+        if hasattr(self, "lbl_sharp_val"):
+            self.lbl_sharp_val.setStyleSheet(
+                f"QLabel {{ background-color: {pill_bg}; border: 1px solid {card_border}; "
+                f"border-radius: 9px; padding: 0 8px; font-size: 11px; font-weight: 600; color: {fg_col}; }}"
+            )
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._resync_pivot_indicator)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._resync_pivot_indicator)
+
+    def _resync_pivot_indicator(self) -> None:
+        try:
+            self.pivot._adjustIndicatorPos()
+            self.pivot.update()
+        except Exception:
+            pass
 
     def _build_ui(self) -> None:
-        self.viewLayout.setContentsMargins(24, 20, 24, 12)
-        self.viewLayout.setSpacing(12)
+        self.viewLayout.setContentsMargins(22, 16, 22, 10)
+        self.viewLayout.setSpacing(10)
 
-        self.viewLayout.addWidget(SubtitleLabel("多帧生成四引擎预设与双向同步配置", self))
-        sub = CaptionLabel(
-            f"已绑定双向同步：{self.game.name}（保存即写入游戏目录 INI）"
-            if self.game
-            else "全局默认预设：统一配置模式 A / B / C / D 参数，保存后立即写入配置并与游戏内修改双向同步",
-            self,
-        )
-        sub.setWordWrap(True)
-        self.viewLayout.addWidget(sub)
+        hdr = QHBoxLayout()
+        hdr.setContentsMargins(0, 0, 0, 0)
+        hdr.setSpacing(10)
+        hdr.addWidget(SubtitleLabel("多帧生成引擎预设配置", self))
+        hdr.addStretch(1)
+        badge_txt = f"已绑定 · {self.game.name}" if self.game else "全局默认预设"
+        self.lbl_sync_badge = QLabel(badge_txt, self)
+        self.lbl_sync_badge.setFixedHeight(22)
+        self.lbl_sync_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        if self.game:
+            self.lbl_sync_badge.setToolTip(f"保存后将双向同步写入 {self.game.target_dir}")
+        hdr.addWidget(self.lbl_sync_badge)
+        self.viewLayout.addLayout(hdr)
 
         self._tab_keys = ["mode_a", "mode_b", "mode_c", "mode_d"]
         tab_labels = [
             "模式 A · dashdogy",
             "模式 B · OptiScaler",
             "模式 C · dlssg_sm86",
-            "模式 D · RenoDX 插件",
+            "模式 D · RenoDX",
         ]
         tooltips = [
             "模式 A: dashdogy 原生多帧解锁器 (Backspace 菜单)",
@@ -363,6 +504,7 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
             tooltips[self.initial_tab_index] += " · 当前正在使用该模式"
 
         self.pivot = SegmentedWidget(self)
+        self.pivot.setFixedHeight(34)
         self.tab_buttons = []
         for idx, (k, text) in enumerate(zip(self._tab_keys, tab_labels)):
             self.pivot.addItem(k, text, onClick=lambda _c=False, i=idx: self.switch_preset_tab(i))
@@ -373,6 +515,7 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
         self.viewLayout.addWidget(self.pivot)
 
         self.stacked_widget = QStackedWidget(self)
+        _style_transparent_scroll_and_stack(self.stacked_widget)
         self.tab_widget = self.stacked_widget
         self.tab_widget.tabText = lambda i: self.tab_buttons[i].text()
 
@@ -383,18 +526,26 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
         self.stacked_widget.currentChanged.connect(self._on_stack_idx)
         self.viewLayout.addWidget(self.stacked_widget, 1)
 
-        tip = CaptionLabel("生效说明：游戏未运行时保存立即生效；运行中已写入 INI，请在游戏内按对应热键重载或重启游戏。", self)
+        tip = CaptionLabel("保存后立即写入配置文件；若游戏正在运行，请按对应菜单热键重载或重启游戏生效。", self)
         tip.setWordWrap(True)
         self.viewLayout.addWidget(tip)
 
-        # Footer action bar
+        # Unified Footer Action Bar (separator + left Reset + right Cancel / Save)
+        self.vBoxLayout.insertWidget(1, HorizontalSeparator(self.widget))
+        self.buttonGroup.setFixedHeight(54)
+        self.buttonLayout.setContentsMargins(22, 10, 22, 10)
+        self.buttonLayout.setSpacing(10)
+
         self.btn_reset = PushButton("恢复默认推荐", self.buttonGroup, FIF.HISTORY)
+        self.btn_reset.setFixedHeight(34)
         self.btn_reset.clicked.connect(self._reset_to_defaults)
         self.buttonLayout.insertWidget(0, self.btn_reset)
         self.buttonLayout.insertStretch(1, 1)
 
-        self.yesButton.setText("保存配置并同步至游戏")
         self.cancelButton.setText("取消")
+        self.cancelButton.setFixedSize(96, 34)
+        self.yesButton.setText("保存配置并同步")
+        self.yesButton.setFixedSize(148, 34)
         self.yesButton.clicked.disconnect()
         self.yesButton.clicked.connect(self._save_and_accept)
 
@@ -425,84 +576,83 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
         if self.pivot.currentRouteKey() != key:
             self.pivot.setCurrentItem(key)
         self.stacked_widget.updateGeometry()
+        QTimer.singleShot(0, self._resync_pivot_indicator)
 
     # ------------------------------------------------------------ Tab A
     def _build_mode_a_tab(self) -> QWidget:
         tab = QWidget()
         lay = QVBoxLayout(tab)
-        lay.setContentsMargins(2, 6, 2, 6)
-        lay.setSpacing(12)
+        lay.setContentsMargins(0, 2, 2, 2)
+        lay.setSpacing(10)
 
         c1 = SimpleCardWidget(tab)
-        g1 = QGridLayout(c1)
-        g1.setContentsMargins(16, 14, 16, 14)
+        c1.setBorderRadius(9)
+        v1 = QVBoxLayout(c1)
+        v1.setContentsMargins(16, 12, 16, 12)
+        v1.setSpacing(8)
+        v1.addWidget(StrongBodyLabel("dashdogy / MFG-Unlocker 核心设定", c1))
+
+        g1 = QGridLayout()
         g1.setHorizontalSpacing(14)
-        g1.setVerticalSpacing(10)
+        g1.setVerticalSpacing(6)
+        g1.setColumnStretch(0, 1)
         g1.setColumnStretch(1, 1)
-        g1.addWidget(StrongBodyLabel("独立代理多帧生成 (dashdogy / MFG-Unlocker) 核心设定", c1), 0, 0, 1, 2)
 
         self.combo_a_mult = _make_combo(c1)
         _add_combo_items(self.combo_a_mult, [
-            ("2X 双倍帧率 (标准平滑 · 推荐 60Hz~144Hz)", 2),
-            ("3X 三倍帧率 (高刷电竞推荐 · 推荐 165Hz~240Hz) [推荐]", 3),
-            ("4X 四倍帧率 (超高刷极速 · 推荐 240Hz+)", 4),
-            ("5X 五倍帧率 (高倍插帧探索 · 推荐 300Hz+)", 5),
-            ("6X 六倍帧率 (极限多帧生成 · 推荐 360Hz/540Hz)", 6),
+            ("2X 双倍帧率 (60Hz~144Hz)", 2),
+            ("3X 三倍帧率 (165Hz~240Hz · 推荐)", 3),
+            ("4X 四倍帧率 (240Hz+)", 4),
+            ("5X 五倍帧率 (300Hz+)", 5),
+            ("6X 六倍帧率 (360Hz+)", 6),
         ])
         self.combo_a_preset = _make_combo(c1)
         _add_combo_items(self.combo_a_preset, _DLSS_PRESET_ITEMS)
         self.combo_a_dlssg_preset = _make_combo(c1)
         _add_combo_items(self.combo_a_dlssg_preset, [
-            ("Model C (FG Lite 极速多帧 · 推荐跟随 nvapp) [默认推荐]", "C"),
-            ("Auto (跟随游戏或驱动默认设置)", "Auto"),
-            ("Model B (完整 UI 重构 · 原生标准默认)", "B"),
-            ("Model A (早期模型 · 关闭 UI 重构)", "A"),
+            ("Model C · FG Lite 极速多帧 (推荐)", "C"),
+            ("Auto · 跟随游戏或驱动默认", "Auto"),
+            ("Model B · 完整 UI 重构", "B"),
+            ("Model A · 早期标准模型", "A"),
         ])
         self.combo_a_fg_engine = _make_combo(c1)
         _add_combo_items(self.combo_a_fg_engine, [
-            ("DLSS-G (NVIDIA 原生多帧生成 · 默认)", "dlssg"),
-            ("XeSS / XeMFG (Intel 独立插帧 · 游戏内切 XeSS 时必选)", "xemfg"),
+            ("DLSS-G · NVIDIA 原生多帧 (默认)", "dlssg"),
+            ("XeSS / XeMFG · Intel 独立插帧", "xemfg"),
         ])
         self.combo_a_key = _make_combo(c1)
         _add_combo_items(self.combo_a_key, [
-            ("Backspace (退格键 · 默认呼出 ImGui 菜单) [推荐]", "Backspace"),
-            ("F11 (F11 功能快捷键)", "F11"),
-            ("Insert (Insert 键)", "Insert"),
-            ("Home (Home 键)", "Home"),
-            ("End (End 键)", "End"),
+            ("Backspace · 退格键 (推荐)", "Backspace"),
+            ("F11 · 功能键", "F11"),
+            ("Insert · Insert 键", "Insert"),
+            ("Home · Home 键", "Home"),
+            ("End · End 键", "End"),
         ])
-        for row, (lbl, cb) in enumerate((
-            ("强制插帧倍率设定:", self.combo_a_mult),
-            ("DLSS 超分预设档位:", self.combo_a_preset),
-            ("DLSS-G 帧生成预设模型:", self.combo_a_dlssg_preset),
-            ("帧生成内核 (插帧来源):", self.combo_a_fg_engine),
-            ("游戏内菜单呼出快捷键:", self.combo_a_key),
-        ), start=1):
-            g1.addWidget(BodyLabel(lbl, c1), row, 0)
-            g1.addWidget(cb, row, 1)
-        lay.addWidget(c1)
-
-        c2 = SimpleCardWidget(tab)
-        g2 = QVBoxLayout(c2)
-        g2.setContentsMargins(16, 14, 16, 14)
-        g2.setSpacing(8)
-        g2.addWidget(StrongBodyLabel("代理 DLL 注入槽位选择", c2))
-        pr = QHBoxLayout()
-        pr.addWidget(BodyLabel("代理 DLL 注入槽位:", c2))
-        self.combo_a_proxy = _make_combo(c2)
+        self.combo_a_proxy = _make_combo(c1)
         _add_combo_items(self.combo_a_proxy, [
-            ("Auto (智能避让 / 优先 dxgi 或 version)", "auto"),
-            ("dxgi.dll (官方默认标准 · 独立运行首选)", "dxgi.dll"),
-            ("version.dll (DLSS 5 双轨共存推荐)", "version.dll"),
-            ("winmm.dll (通用备用槽位)", "winmm.dll"),
-            ("dinput8.dll (备用槽位)", "dinput8.dll"),
+            ("Auto · 智能避让 (dxgi / version)", "auto"),
+            ("dxgi.dll · 独立运行首选", "dxgi.dll"),
+            ("version.dll · DLSS 5 共存推荐", "version.dll"),
+            ("winmm.dll · 通用备用槽位", "winmm.dll"),
+            ("dinput8.dll · 备用槽位", "dinput8.dll"),
         ])
-        pr.addWidget(self.combo_a_proxy, 1)
-        g2.addLayout(pr)
-        hint = CaptionLabel("模式 A 采用单代理 DLL 挂载（优先 dxgi.dll；与 DLSS 5 共存时自动切至 version.dll），不篡改原版游戏文件。", c2)
+
+        pairs = [
+            ("强制插帧倍率", self.combo_a_mult, "DLSS 超分预设", self.combo_a_preset),
+            ("DLSS-G 帧生成模型", self.combo_a_dlssg_preset, "帧生成内核", self.combo_a_fg_engine),
+            ("游戏内菜单快捷键", self.combo_a_key, "代理 DLL 注入槽位", self.combo_a_proxy),
+        ]
+        for r, (l_lbl, l_cb, r_lbl, r_cb) in enumerate(pairs):
+            g1.addWidget(CaptionLabel(l_lbl, c1), r * 2, 0)
+            g1.addWidget(CaptionLabel(r_lbl, c1), r * 2, 1)
+            g1.addWidget(l_cb, r * 2 + 1, 0)
+            g1.addWidget(r_cb, r * 2 + 1, 1)
+
+        v1.addLayout(g1)
+        hint = CaptionLabel("单代理 DLL 挂载（默认优先 dxgi.dll；与 DLSS 5 共存时自动避让至 version.dll），不篡改原版文件。", c1)
         hint.setWordWrap(True)
-        g2.addWidget(hint)
-        lay.addWidget(c2)
+        v1.addWidget(hint)
+        lay.addWidget(c1)
         lay.addStretch(1)
         return tab
 
@@ -510,93 +660,116 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
     def _build_mode_b_tab(self) -> QWidget:
         tab = QWidget()
         lay = QVBoxLayout(tab)
-        lay.setContentsMargins(2, 6, 2, 6)
-        lay.setSpacing(12)
+        lay.setContentsMargins(0, 2, 2, 2)
+        lay.setSpacing(10)
 
         c1 = SimpleCardWidget(tab)
-        g1 = QGridLayout(c1)
-        g1.setContentsMargins(16, 14, 16, 14)
+        c1.setBorderRadius(9)
+        v1 = QVBoxLayout(c1)
+        v1.setContentsMargins(16, 12, 16, 12)
+        v1.setSpacing(8)
+        v1.addWidget(StrongBodyLabel("OptiScaler 插帧与菜单设定", c1))
+
+        g1 = QGridLayout()
         g1.setHorizontalSpacing(14)
-        g1.setVerticalSpacing(10)
+        g1.setVerticalSpacing(6)
+        g1.setColumnStretch(0, 1)
         g1.setColumnStretch(1, 1)
-        g1.addWidget(StrongBodyLabel("多帧生成 (OptiScaler Frame Generation) 核心设定", c1), 0, 0, 1, 2)
 
         self.combo_fg_out = _make_combo(c1)
         _add_combo_items(self.combo_fg_out, [
-            ("Intel XeFG (XeSS 2.0 官方插帧 · 支持 2X~6X 多倍插帧) [推荐]", "xefg"),
-            ("AMD FSR 3.1 FG (全架构通用插帧 · 固定 2X 双倍)", "fsrfg"),
-            ("Nukem9 DLSSG-to-FSR3 (经典转译通道 · 固定 2X 双倍)", "nukems"),
+            ("Intel XeFG · 支持 2X~6X (推荐)", "xefg"),
+            ("AMD FSR 3.1 FG · 固定 2X", "fsrfg"),
+            ("Nukem9 DLSSG-to-FSR3 · 固定 2X", "nukems"),
         ])
         self.combo_mult = _make_combo(c1)
         _add_combo_items(self.combo_mult, [
-            ("2X 双倍帧率 (标准平滑 · 推荐 60Hz~144Hz)", 1),
-            ("3X 三倍帧率 (XeFG 高刷电竞 · 推荐 165Hz~240Hz) [默认推荐]", 2),
-            ("4X 四倍帧率 (XeFG 极速流体 · 推荐 240Hz+)", 3),
-            ("5X 五倍帧率 (XeFG 高倍探索 · 推荐 300Hz+)", 4),
-            ("6X 六倍帧率 (XeFG 极限流体 · 推荐 360Hz/540Hz)", 5),
+            ("2X 双倍 (60Hz~144Hz)", 1),
+            ("3X 三倍 (165Hz~240Hz · 默认)", 2),
+            ("4X 四倍 (240Hz+)", 3),
+            ("5X 五倍 (300Hz+)", 4),
+            ("6X 六倍 (360Hz+)", 5),
         ])
         self.lbl_mult_hint = CaptionLabel("当前选用 Intel XeSS 2.0 官方插帧。", c1)
         self.lbl_mult_hint.setWordWrap(True)
         self.combo_fg_in = _make_combo(c1)
         _add_combo_items(self.combo_fg_in, [
-            ("DLSSG via Streamline (官方原生及全显卡通用通道 · 推荐)", "dlssg"),
-            ("Nukem's DLSSG (20/30 系列显卡桥接通道)", "nukems"),
-            ("Auto (根据游戏渲染流自动匹配)", "auto"),
+            ("DLSSG via Streamline (推荐)", "dlssg"),
+            ("Nukem's DLSSG (20/30系桥接)", "nukems"),
+            ("Auto · 自动匹配渲染流", "auto"),
         ])
         self.combo_c_key = _make_combo(c1)
         _add_combo_items(self.combo_c_key, [
-            ("Insert (Insert 键 · 官方默认呼出 ImGui 菜单) [推荐]", "Insert"),
-            ("Backspace (退格键 · 适合紧凑配列)", "Backspace"),
-            ("Home (Home 键 · 经典备用)", "Home"),
-            ("F11 (F11 功能快捷键)", "F11"),
-            ("End (End 键)", "End"),
+            ("Insert · 官方默认 (推荐)", "Insert"),
+            ("Backspace · 适合紧凑配列", "Backspace"),
+            ("Home · 经典备用", "Home"),
+            ("F11 · 功能键", "F11"),
+            ("End · End 键", "End"),
         ])
         self.combo_menu_scale = _make_combo(c1)
         _add_combo_items(self.combo_menu_scale, [
-            ("1.0x (1080P 标准 · 原始大小)", 1.0),
-            ("1.5x (2K / 1440P 放大推荐)", 1.5),
-            ("2.0x (4K 超清大字 · 3840×2160 推荐) [默认]", 2.0),
+            ("1.0x (1080P 原始大小)", 1.0),
+            ("1.5x (2K / 1440P 放大)", 1.5),
+            ("2.0x (4K 超清大字 · 默认)", 2.0),
+        ])
+        self.combo_upscaler = _make_combo(c1)
+        _add_combo_items(self.combo_upscaler, [
+            ("Auto (自动继承游戏内设定)", "auto"),
+            ("Intel XeSS 2.0 (AI 超分)", "xess"),
+            ("NVIDIA DLSS (RTX 原生)", "dlss"),
+            ("AMD FSR 3.1 (通用超分)", "fsr31"),
         ])
 
-        g1.addWidget(BodyLabel("插帧输出引擎:", c1), 1, 0); g1.addWidget(self.combo_fg_out, 1, 1)
-        g1.addWidget(BodyLabel("插帧倍率设定:", c1), 2, 0); g1.addWidget(self.combo_mult, 2, 1)
-        g1.addWidget(self.lbl_mult_hint, 3, 0, 1, 2)
-        g1.addWidget(BodyLabel("插帧输入通道:", c1), 4, 0); g1.addWidget(self.combo_fg_in, 4, 1)
-        g1.addWidget(BodyLabel("游戏内菜单快捷键:", c1), 5, 0); g1.addWidget(self.combo_c_key, 5, 1)
-        g1.addWidget(BodyLabel("游戏内菜单界面大小:", c1), 6, 0); g1.addWidget(self.combo_menu_scale, 6, 1)
+        g1.addWidget(CaptionLabel("插帧输出引擎", c1), 0, 0)
+        g1.addWidget(CaptionLabel("插帧倍率", c1), 0, 1)
+        g1.addWidget(self.combo_fg_out, 1, 0)
+        g1.addWidget(self.combo_mult, 1, 1)
+        g1.addWidget(self.lbl_mult_hint, 2, 0, 1, 2)
+        g1.addWidget(CaptionLabel("插帧输入通道", c1), 3, 0)
+        g1.addWidget(CaptionLabel("游戏内菜单快捷键", c1), 3, 1)
+        g1.addWidget(self.combo_fg_in, 4, 0)
+        g1.addWidget(self.combo_c_key, 4, 1)
+        g1.addWidget(CaptionLabel("游戏内菜单缩放", c1), 5, 0)
+        g1.addWidget(CaptionLabel("DirectX 12 超分", c1), 5, 1)
+        g1.addWidget(self.combo_menu_scale, 6, 0)
+        g1.addWidget(self.combo_upscaler, 6, 1)
+
+        v1.addLayout(g1)
         lay.addWidget(c1)
 
         c2 = SimpleCardWidget(tab)
+        c2.setBorderRadius(9)
         v2 = QVBoxLayout(c2)
-        v2.setContentsMargins(16, 14, 16, 14)
-        v2.setSpacing(10)
-        v2.addWidget(StrongBodyLabel("超分辨率与画质增强设定", c2))
+        v2.setContentsMargins(16, 12, 16, 12)
+        v2.setSpacing(8)
+        v2.addWidget(StrongBodyLabel("超分预设与画质增强", c2))
+
         g2 = QGridLayout()
-        g2.setHorizontalSpacing(14); g2.setVerticalSpacing(10); g2.setColumnStretch(1, 1)
-        self.combo_upscaler = _make_combo(c2)
-        _add_combo_items(self.combo_upscaler, [
-            ("Auto (自动继承游戏内设定) [推荐 / 默认]", "auto"),
-            ("Intel XeSS 2.0 (AI 神经网络深度超分)", "xess"),
-            ("NVIDIA DLSS (RTX 原生 Tensor Core 超分)", "dlss"),
-            ("AMD FSR 3.1 (全平台通用超分)", "fsr31"),
-        ])
+        g2.setHorizontalSpacing(14)
+        g2.setVerticalSpacing(6)
+        g2.setColumnStretch(0, 1)
+        g2.setColumnStretch(1, 1)
         self.combo_c_preset = _make_combo(c2)
         _add_combo_items(self.combo_c_preset, _DLSS_PRESET_ITEMS)
-        g2.addWidget(BodyLabel("DirectX 12 超分:", c2), 0, 0); g2.addWidget(self.combo_upscaler, 0, 1)
-        g2.addWidget(BodyLabel("DLSS 超分预设档位:", c2), 1, 0); g2.addWidget(self.combo_c_preset, 1, 1)
+        self.chk_c_unlock_mfg = CheckBox("启用 MFG-Unlocker 多帧解锁 (3X/4X)", c2)
+        g2.addWidget(CaptionLabel("DLSS 超分预设", c2), 0, 0)
+        g2.addWidget(CaptionLabel("多帧解锁扩展", c2), 0, 1)
+        g2.addWidget(self.combo_c_preset, 1, 0)
+        g2.addWidget(self.chk_c_unlock_mfg, 1, 1, Qt.AlignmentFlag.AlignVCenter)
         v2.addLayout(g2)
 
         sharp_top = QHBoxLayout()
-        self.chk_rcas = CheckBox("启用 AMD RCAS 对比度自适应锐化 (防止抗锯齿模糊)", c2)
+        sharp_top.setSpacing(8)
+        self.chk_rcas = CheckBox("启用 AMD RCAS 对比度自适应锐化", c2)
         sharp_top.addWidget(self.chk_rcas, 1)
-        self.lbl_sharp_val = StrongBodyLabel("0.00", c2)
+        self.lbl_sharp_val = QLabel("0.00", c2)
+        self.lbl_sharp_val.setFixedHeight(20)
+        self.lbl_sharp_val.setAlignment(Qt.AlignmentFlag.AlignCenter)
         sharp_top.addWidget(self.lbl_sharp_val)
         v2.addLayout(sharp_top)
 
-        self.chk_c_unlock_mfg = CheckBox("启用 MFG-Unlocker 多帧解锁 (dashdogy ASI · XeFG 3X/4X；关闭则仅 2X 更稳)", c2)
-        v2.addWidget(self.chk_c_unlock_mfg)
-
         s_row = QHBoxLayout()
+        s_row.setSpacing(10)
         s_row.addWidget(CaptionLabel("平滑 0.0", c2))
         self.slider_sharp = Slider(Qt.Orientation.Horizontal, c2)
         self.slider_sharp.setRange(0, 100)
@@ -614,88 +787,105 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
     def _build_dlssg_sm86_tab(self) -> QWidget:
         tab = QWidget()
         lay = QVBoxLayout(tab)
-        lay.setContentsMargins(2, 6, 2, 6)
-        lay.setSpacing(12)
+        lay.setContentsMargins(0, 2, 2, 2)
+        lay.setSpacing(10)
 
         c1 = SimpleCardWidget(tab)
-        g1 = QGridLayout(c1)
-        g1.setContentsMargins(16, 14, 16, 14)
-        g1.setHorizontalSpacing(14); g1.setVerticalSpacing(10); g1.setColumnStretch(1, 1)
-        g1.addWidget(StrongBodyLabel("dlssg_for_sm86 原生插帧 (RTX 20/30 系列首选) 核心设定", c1), 0, 0, 1, 2)
+        c1.setBorderRadius(9)
+        v1 = QVBoxLayout(c1)
+        v1.setContentsMargins(16, 12, 16, 12)
+        v1.setSpacing(8)
+        v1.addWidget(StrongBodyLabel("dlssg_for_sm86 原生插帧核心设定 (RTX 20/30 首选)", c1))
+
+        g1 = QGridLayout()
+        g1.setHorizontalSpacing(14)
+        g1.setVerticalSpacing(6)
+        g1.setColumnStretch(0, 1)
+        g1.setColumnStretch(1, 1)
 
         self.combo_sm86_mult = _make_combo(c1)
         _add_combo_items(self.combo_sm86_mult, [
-            ("4X 四倍帧率 (生成 3 帧 · 上游出厂默认 · 推荐 240Hz+)", 3),
-            ("3X 三倍帧率 (生成 2 帧 · 推荐 165Hz~240Hz)", 2),
-            ("2X 双倍帧率 (生成 1 帧 · 标准平滑 · 推荐 60Hz~144Hz)", 1),
-            ("6X 六倍帧率 (生成 5 帧 · 需游戏自带 sl.dlss_g ≥ 2.11.1)", 5),
+            ("4X 四倍 (生成 3 帧 · 240Hz+)", 3),
+            ("3X 三倍 (生成 2 帧 · 165~240Hz)", 2),
+            ("2X 双倍 (生成 1 帧 · 60~144Hz)", 1),
+            ("6X 六倍 (生成 5 帧 · sl.dlss_g ≥ 2.11.1)", 5),
         ])
         self.combo_sm86_opt = _make_combo(c1)
         _add_combo_items(self.combo_sm86_opt, [
-            ("2: 轻量硬件加速 (平衡画质与极低延迟 · 官方推荐) [默认]", 2),
-            ("1: 严格精确模式 (标准渲染流水线 · 绝对保真)", 1),
-            ("3: 激进超频加速 (最大化帧率释放 · 极速响应)", 3),
-            ("0: 关闭额外加速 (纯原生直通模式)", 0),
+            ("2 · 轻量硬件加速 (推荐)", 2),
+            ("1 · 严格精确保真", 1),
+            ("3 · 激进超频加速", 3),
+            ("0 · 关闭额外加速", 0),
         ])
         self.combo_sm86_preset = _make_combo(c1)
         _add_combo_items(self.combo_sm86_preset, [
-            ("Model C (FG Lite 轻量插帧 · 默认推荐)", "C"),
-            ("Model B (UI 重组 · 需游戏提供 HUD-less 与 UI 平面)", "B"),
-            ("Model A (原生标准 · 不做额外处理)", "A"),
+            ("Model C · FG Lite 轻量插帧 (推荐)", "C"),
+            ("Model B · UI 重组模式", "B"),
+            ("Model A · 原生标准", "A"),
         ])
         self.combo_sm86_engine = _make_combo(c1)
         _add_combo_items(self.combo_sm86_engine, [
-            ("DLSS (强制调用 NVIDIA DLSS-G 官方帧生成内核) [默认推荐]", "DLSS"),
-            ("Auto (全自动智能调度 · 优先 DLSS 原生内核)", "Auto"),
-            ("XeSS (桥接至 Intel XeSSFG 帧生成内核)", "XeSS"),
+            ("DLSS · NVIDIA 原生内核 (推荐)", "DLSS"),
+            ("Auto · 智能调度", "Auto"),
+            ("XeSS · Intel XeSSFG 内核", "XeSS"),
         ])
-        for row, (lbl, cb) in enumerate((
-            ("插帧目标帧数上限:", self.combo_sm86_mult),
-            ("硬件流水线优化等级:", self.combo_sm86_opt),
-            ("DLSS-G 帧生成模型预设:", self.combo_sm86_preset),
-            ("插帧调度内核引擎:", self.combo_sm86_engine),
-        ), start=1):
-            g1.addWidget(BodyLabel(lbl, c1), row, 0)
-            g1.addWidget(cb, row, 1)
+        for r, (l_lbl, l_cb, r_lbl, r_cb) in enumerate((
+            ("插帧目标上限", self.combo_sm86_mult, "硬件流水线优化", self.combo_sm86_opt),
+            ("DLSS-G 模型预设", self.combo_sm86_preset, "插帧调度内核", self.combo_sm86_engine),
+        )):
+            g1.addWidget(CaptionLabel(l_lbl, c1), r * 2, 0)
+            g1.addWidget(CaptionLabel(r_lbl, c1), r * 2, 1)
+            g1.addWidget(l_cb, r * 2 + 1, 0)
+            g1.addWidget(r_cb, r * 2 + 1, 1)
+        v1.addLayout(g1)
         lay.addWidget(c1)
 
         c2 = SimpleCardWidget(tab)
-        g2 = QGridLayout(c2)
-        g2.setContentsMargins(16, 14, 16, 14)
-        g2.setHorizontalSpacing(14); g2.setVerticalSpacing(10); g2.setColumnStretch(1, 1)
-        g2.addWidget(StrongBodyLabel("DLSS 5 协同隔离与高级运行时配置", c2), 0, 0, 1, 2)
+        c2.setBorderRadius(9)
+        v2 = QVBoxLayout(c2)
+        v2.setContentsMargins(16, 12, 16, 12)
+        v2.setSpacing(8)
+        v2.addWidget(StrongBodyLabel("DLSS 5 共存隔离与运行时配置", c2))
+
+        g2 = QGridLayout()
+        g2.setHorizontalSpacing(14)
+        g2.setVerticalSpacing(6)
+        g2.setColumnStretch(0, 1)
+        g2.setColumnStretch(1, 1)
 
         self.combo_sm86_sr = _make_combo(c2)
         _add_combo_items(self.combo_sm86_sr, [
-            ("Off (关闭超分接管 · 让位 DLSS 5 神经重构或游戏原生) [完美共存推荐]", "Off"),
-            ("M-INT8 (预设 M · 上游 INT8 超分内核)", "M-INT8"),
-            ("L-INT8 (预设 L · 上游 INT8 超分内核)", "L-INT8"),
-            ("M-FP16 (预设 M · NVIDIA 原生内核)", "M-FP16"),
-            ("L-FP16 (预设 L · NVIDIA 原生内核)", "L-FP16"),
+            ("Off · 让位 DLSS 5 神经重构 (推荐)", "Off"),
+            ("M-INT8 · 预设 M INT8", "M-INT8"),
+            ("L-INT8 · 预设 L INT8", "L-INT8"),
+            ("M-FP16 · 预设 M FP16", "M-FP16"),
+            ("L-FP16 · 预设 L FP16", "L-FP16"),
         ])
         self.combo_sm86_proxy = _make_combo(c2)
         _add_combo_items(self.combo_sm86_proxy, [
-            ("version.dll (标准系统代理 · 完美避让 DLSS 5 dxgi.dll) [推荐]", "version.dll"),
-            ("winmm.dll (多媒体库代理 · 广泛兼容性)", "winmm.dll"),
-            ("dbghelp.dll (调试库代理 · 备选方案)", "dbghelp.dll"),
-            ("dinput8.dll (DirectInput 代理 · 备选方案)", "dinput8.dll"),
+            ("version.dll · 避让 DLSS 5 (推荐)", "version.dll"),
+            ("winmm.dll · 广泛兼容", "winmm.dll"),
+            ("dbghelp.dll · 备选槽位", "dbghelp.dll"),
+            ("dinput8.dll · 备选槽位", "dinput8.dll"),
         ])
         self.combo_sm86_log = _make_combo(c2)
         _add_combo_items(self.combo_sm86_log, [
-            ("2: 状态与警告 (精简模式 · 零性能损耗) [默认推荐]", 2),
-            ("1: 完整诊断 (捕获所有加载与 API 挂钩细节)", 1),
-            ("0: 完全静默 (关闭所有磁盘日志写入)", 0),
+            ("2 · 状态与警告 (默认推荐)", 2),
+            ("1 · 完整诊断日志", 1),
+            ("0 · 完全静默", 0),
         ])
-        for row, (lbl, cb) in enumerate((
-            ("超分辨率托管模式:", self.combo_sm86_sr),
-            ("代理 DLL 注入槽位:", self.combo_sm86_proxy),
-            ("运行日志输出级别:", self.combo_sm86_log),
-        ), start=1):
-            g2.addWidget(BodyLabel(lbl, c2), row, 0)
-            g2.addWidget(cb, row, 1)
-        note = CaptionLabel("RTX 20/30 + DLSS 5 双通道隔离：DLSS 5 独占 dxgi.dll，dlssg_for_sm86 运行于 version.dll。", c2)
+        note = CaptionLabel("双通道隔离：DLSS 5 独占 dxgi.dll，dlssg_for_sm86 运行于 version.dll。", c2)
         note.setWordWrap(True)
-        g2.addWidget(note, 4, 0, 1, 2)
+
+        g2.addWidget(CaptionLabel("超分辨率托管", c2), 0, 0)
+        g2.addWidget(CaptionLabel("代理 DLL 槽位", c2), 0, 1)
+        g2.addWidget(self.combo_sm86_sr, 1, 0)
+        g2.addWidget(self.combo_sm86_proxy, 1, 1)
+        g2.addWidget(CaptionLabel("运行日志级别", c2), 2, 0)
+        g2.addWidget(CaptionLabel("共存说明", c2), 2, 1)
+        g2.addWidget(self.combo_sm86_log, 3, 0)
+        g2.addWidget(note, 3, 1, Qt.AlignmentFlag.AlignVCenter)
+        v2.addLayout(g2)
         lay.addWidget(c2)
         lay.addStretch(1)
         return tab
@@ -704,34 +894,44 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
     def _build_mode_d_tab(self) -> QWidget:
         tab = QWidget()
         lay = QVBoxLayout(tab)
-        lay.setContentsMargins(2, 6, 2, 6)
-        lay.setSpacing(12)
+        lay.setContentsMargins(0, 2, 2, 2)
+        lay.setSpacing(10)
 
         card = SimpleCardWidget(tab)
+        card.setBorderRadius(9)
         c_lay = QVBoxLayout(card)
         c_lay.setContentsMargins(16, 14, 16, 14)
         c_lay.setSpacing(10)
         c_lay.addWidget(StrongBodyLabel("模式 D · MFGAdaUnlock-RenoDX（ReShade / RHI 插件）", card))
         intro = CaptionLabel(
-            "使用 renodx-mfgunlock.addon64（mavismmg/MFGAdaUnlock-RenoDx）。RTX 40 系解锁 3x~6x，"
-            "与 DLSS 5 共用 ReShade 底座；进游戏按 Home → Add-ons → MFG Unlock。", card)
+            "使用 renodx-mfgunlock.addon64 解锁 RTX 40 系 3x~6x 多帧生成，与 DLSS 5 共用 ReShade 底座；进游戏按 Home → Add-ons → MFG Unlock。",
+            card,
+        )
         intro.setWordWrap(True)
         c_lay.addWidget(intro)
 
-        row1 = QHBoxLayout()
-        row1.addWidget(BodyLabel("强制插帧倍率:", card))
+        g_d = QGridLayout()
+        g_d.setHorizontalSpacing(14)
+        g_d.setVerticalSpacing(6)
+        g_d.setColumnStretch(0, 1)
+        g_d.setColumnStretch(1, 1)
+        g_d.addWidget(CaptionLabel("强制插帧倍率", card), 0, 0)
         self.combo_d_mult = _make_combo(card)
-        self.combo_d_mult.addItem("Auto (跟随游戏/驱动默认)", userData=0)
+        self.combo_d_mult.addItem("Auto · 跟随游戏或驱动默认", userData=0)
         for n in (2, 3, 4, 5, 6):
-            self.combo_d_mult.addItem(f"{n}X {'(推荐)' if n == 3 else ''}", userData=n)
-        row1.addWidget(self.combo_d_mult, 1)
-        c_lay.addLayout(row1)
+            self.combo_d_mult.addItem(f"{n}X {'(推荐)' if n == 3 else ''}".strip(), userData=n)
+        g_d.addWidget(self.combo_d_mult, 1, 0)
+        c_lay.addLayout(g_d)
 
+        chk_row = QHBoxLayout()
+        chk_row.setSpacing(18)
         self.chk_d_dynamic = CheckBox("Dynamic MFG（动态倍率，跟随目标帧率）", card)
-        c_lay.addWidget(self.chk_d_dynamic)
+        chk_row.addWidget(self.chk_d_dynamic)
         self.chk_d_hdr = CheckBox("HDR / UI 重组兼容（RenoDX HDR 场景）", card)
         self.chk_d_hdr.setChecked(True)
-        c_lay.addWidget(self.chk_d_hdr)
+        chk_row.addWidget(self.chk_d_hdr)
+        chk_row.addStretch(1)
+        c_lay.addLayout(chk_row)
 
         lay.addWidget(card)
         lay.addStretch(1)

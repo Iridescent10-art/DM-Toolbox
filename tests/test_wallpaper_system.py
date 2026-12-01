@@ -109,7 +109,6 @@ def test_2_image_preprocessing_and_blur_caching():
         assert (t1 - t0) < 0.20, f"blur adjustment took too long: {(t1 - t0)*1000:.1f}ms"
 
         print(f"  -> 4K 图像缩放至 {bw}x{bh}，生成模糊缓存耗时 {(t1 - t0)*1000:.1f}ms (极速通过)")
-        return res["source_hash"], str(cached_p)
 
 
 def test_3_source_deletion_fault_tolerance():

@@ -60,7 +60,7 @@ def test_mode_c_default_preset():
 
 
 def test_wallpaper_default_config():
-    """Verify wallpaper default config matches Image 2 exact parameters."""
+    """Verify wallpaper default config matches shipped Fluent v4.0 preset parameters."""
     def_file = ROOT_DIR / "defaults" / "wallpaper_config.json"
     assert def_file.exists(), "defaults/wallpaper_config.json must exist"
     with open(def_file, "r", encoding="utf-8") as f:
@@ -68,21 +68,19 @@ def test_wallpaper_default_config():
 
     assert cfg["enabled"] is True
     assert cfg["blur_radius"] == 0
-    assert cfg["tint_opacity_dark"] == 0.2
-    assert cfg["tint_opacity_light"] == 0.2
+    assert cfg["tint_opacity_dark"] == 0.60
+    assert cfg["tint_opacity_light"] == 0.55
     assert cfg["card_opacity"] == 0.5
     assert cfg["sync_mode"] == "unified"
-    assert "blur0.png" in cfg["cached_image_path"]
+    assert cfg["preset_id"] == "shimanqian_4k"
+    assert "shimanqian_4k.webp" in cfg["cached_image_path"]
 
-    # The shipped config points into the per-user cache, so resolve the file name it
-    # references and verify that this factory asset ships in defaults/wallpapers/
-    # (first run seeds that directory into %APPDATA%). Checking the raw %APPDATA%
-    # string against the repo root would always fail on a clean machine.
-    asset_name = Path(cfg["cached_image_path"].replace("\\", "/")).name
-    factory_asset = ROOT_DIR / "defaults" / "wallpapers" / asset_name
+    # Verify the factory preset image referenced by defaults/wallpaper_config.json exists
+    rel_path = cfg["cached_image_path"].replace("\\", "/")
+    factory_asset = ROOT_DIR / rel_path
     resolved_asset = Path(os.path.expandvars(cfg["cached_image_path"]))
     assert factory_asset.exists() or resolved_asset.exists(), (
-        f"Default wallpaper asset {asset_name} must exist in defaults/wallpapers"
+        f"Default wallpaper asset {rel_path} must exist in repo or cache"
     )
 
 

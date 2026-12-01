@@ -110,6 +110,12 @@ DLSS5_PROXY_SLOTS = {
         "title": "d3d12.dll [DirectX 12 模式 · 终末地 ACE 防拦截首选推荐]",
         "desc": "终末地社区实测最佳槽位：PlatformProcess 不加载此 DLL（100% 避开 1051 拦截），由 Endfield 主程序原生载入，彻底免除外部内存注入 (规避错误 5)。"
     },
+    "d3d10.dll": {
+        "key": "d3d10.dll",
+        "name": "d3d10.dll",
+        "title": "d3d10.dll [DirectX 10 模式 · 老游戏 DX10 专用]",
+        "desc": "适用于 2007–2009 年左右的 DX10 老游戏；当 dxgi/d3d12/d3d11 均无效时可尝试此槽位。"
+    },
     "ReShade64.dll": {
         "key": "ReShade64.dll",
         "name": "ReShade64.dll",
@@ -119,7 +125,71 @@ DLSS5_PROXY_SLOTS = {
 }
 
 DEFAULT_PROXY_SLOT = "auto"
-ALL_DLSS5_PROXY_NAMES = ["dxgi.dll", "d3d11.dll", "d3d12.dll", "ReShade64.dll", "d3d12-ReShade64.dll"]
+ALL_DLSS5_PROXY_NAMES = [
+    "dxgi.dll",
+    "d3d12.dll",
+    "d3d11.dll",
+    "d3d10.dll",
+    "d3d9.dll",
+    "d3d8.dll",
+    "ddraw.dll",
+    "opengl32.dll",
+    "ReShade64.dll",
+    "d3d12-ReShade64.dll",
+]
+
+try:
+    from apps.app6_dlss5.engine.graphics_probe import (
+        GRAPHICS_API_SPECS,
+        RESHADE_PROXIES_BY_API,
+        RESHADE_FORBIDDEN_PROXIES,
+        OPTISCALER_PROXIES,
+        OPTISCALER_SUPPORTED_APIS,
+        RESHADE_HOTKEY_PRESETS,
+        OPTISCALER_HOTKEY_PRESETS,
+        DEFAULT_RESHADE_VK,
+        DEFAULT_OPTISCALER_VK,
+        parse_pe_header_and_imports,
+        detect_game_graphics_profile,
+        get_allowed_proxies,
+        validate_proxy_for_base,
+        check_conflicting_base_installed,
+        read_reshade_hotkey,
+        write_reshade_hotkey,
+        read_optiscaler_hotkey,
+        write_optiscaler_hotkey,
+        resolve_effective_hotkey,
+        apply_or_save_hotkey,
+        load_game_prefs,
+        save_game_prefs,
+        vk_to_label,
+    )
+except Exception:
+    from .graphics_probe import (
+        GRAPHICS_API_SPECS,
+        RESHADE_PROXIES_BY_API,
+        RESHADE_FORBIDDEN_PROXIES,
+        OPTISCALER_PROXIES,
+        OPTISCALER_SUPPORTED_APIS,
+        RESHADE_HOTKEY_PRESETS,
+        OPTISCALER_HOTKEY_PRESETS,
+        DEFAULT_RESHADE_VK,
+        DEFAULT_OPTISCALER_VK,
+        parse_pe_header_and_imports,
+        detect_game_graphics_profile,
+        get_allowed_proxies,
+        validate_proxy_for_base,
+        check_conflicting_base_installed,
+        read_reshade_hotkey,
+        write_reshade_hotkey,
+        read_optiscaler_hotkey,
+        write_optiscaler_hotkey,
+        resolve_effective_hotkey,
+        apply_or_save_hotkey,
+        load_game_prefs,
+        save_game_prefs,
+        vk_to_label,
+    )
 
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
@@ -275,11 +345,18 @@ def detect_game_render_api(target_dir: Union[str, Path]) -> Tuple[str, str, Dict
     # Check for existing OptiScaler or multi-frame generation
     has_optiscaler = (td / "OptiScaler.ini").exists() or (td / "OptiScaler").is_dir()
 
+    gfx_profile = detect_game_graphics_profile(td)
+
     details = {
         "engine": "unity" if has_unity else ("unreal" if has_unreal else "generic"),
         "anticheat": has_anticheat,
         "anticheat_type": "ACE" if has_ace else ("MHY" if has_mhy else None),
-        "has_optiscaler": has_optiscaler
+        "has_optiscaler": has_optiscaler,
+        "graphics_api": gfx_profile.get("api", "dxgi"),
+        "graphics_api_label": gfx_profile.get("api_label", "DXGI (DX12/11/10)"),
+        "bitness": gfx_profile.get("bitness", 64),
+        "bitness_label": gfx_profile.get("bitness_label", "64 位"),
+        "pe_source": gfx_profile.get("source", "default"),
     }
 
     if has_ace:
@@ -1035,7 +1112,8 @@ def check_game_dlss5_status(target_dir: str) -> Dict[str, Any]:
         "detected_mode": detected_mode,
         "mode_b_variant": detected_mode_b_variant,
         "mode_status_display": mode_status_display,
-        "is_legacy": has_legacy
+        "is_legacy": has_legacy,
+        "overlay_vk": read_reshade_hotkey(td),
     }
 
 
@@ -2236,10 +2314,17 @@ def sync_dlss5_hook_point(target_dir: Union[str, Path], hook_point: str = "0") -
     return True
 
 
-def ensure_reshade_chinese_ini(ini_path: Path, is_mode_c: bool = False, addon_name: str = 'renodx-dlss.addon64', mode: str = 'MODE_A', proxy_choice: str = 'dxgi.dll'):
+def ensure_reshade_chinese_ini(
+    ini_path: Path,
+    is_mode_c: bool = False,
+    addon_name: str = 'renodx-dlss.addon64',
+    mode: str = 'MODE_A',
+    proxy_choice: str = 'dxgi.dll',
+    overlay_vk: Optional[int] = None,
+):
     """
     Ensures ReShade.ini in the game directory uses Simplified Chinese UI overlay,
-    Microsoft YaHei font, Home key for overlay, skips intro tutorial,
+    Microsoft YaHei font, customizable overlay hotkey (default Home=36), skips intro tutorial,
     and applies default parameters for Mode A (RenoDX DLSS) and Mode B (RenoDX.DLSS5).
     Cleanses any legacy LoadFromDllMain=1 pollution, ensuring only valid addon names are written.
     In Mode C coexistence mode, sets hook point to 0 (Upscaled mode) to prevent XeFG swapchain conflict.
@@ -2273,18 +2358,20 @@ def ensure_reshade_chinese_ini(ini_path: Path, is_mode_c: bool = False, addon_na
         sections["ADDON"]["LoadFromDllMain"] = "" 
 
     # Key binding configuration:
-    # Mode A (SF PLUS / ShortFuse) / Mode B (DLSS5 NR v15.1.0) 都用 Home 呼出 NR 面板；
-    # v15.1.0 的 ReShade 自带菜单是 Shift + Home。
-    sections["OVERLAY"]["KeyOverlay"] = "36,0,0,0"
+    # Mode A (SF PLUS / ShortFuse) / Mode B (DLSS5 NR v15.1.0) 都默认用 Home (36) 呼出面板，
+    # 若用户自定义了快捷键则写入对应的 VK 键码。
+    vk_val = int(overlay_vk) if (overlay_vk is not None and int(overlay_vk) > 0) else DEFAULT_RESHADE_VK
+    key_expr = f"{vk_val},0,0,0"
+    sections["OVERLAY"]["KeyOverlay"] = key_expr
     if "INPUT" not in sections:
         sections["INPUT"] = {}
-    sections["INPUT"]["KeyOverlay"] = "36,0,0,0"
+    sections["INPUT"]["KeyOverlay"] = key_expr
     if mode == "MODE_B":
         sections.setdefault("RenoDX.DLSS5", {})
-        sections["RenoDX.DLSS5"]["NRPanelKey"] = "36,0,0,0"
-        sections["RenoDX.DLSS5"]["ReShadeMenuKey"] = "36,0,0,0"
+        sections["RenoDX.DLSS5"]["NRPanelKey"] = key_expr
+        sections["RenoDX.DLSS5"]["ReShadeMenuKey"] = key_expr
         sections.setdefault("hotkeys", {})
-        sections["hotkeys"]["NRPanelKey"] = "36,0,0,0"
+        sections["hotkeys"]["NRPanelKey"] = key_expr
 
     # Synchronize DLSS preset with Mode A / Mode B / Mode C (40/50系=13, 20/30系=11)
     try:
@@ -2353,6 +2440,10 @@ class DLSS5Injector:
         nr_vram_margin: Optional[int] = None,
         mode_b_variant: str = "v15.1",
         lecram_builtin_fg: Optional[bool] = None,
+        graphics_api: Optional[str] = None,
+        overlay_vk: Optional[int] = None,
+        strict_base_mutex: bool = False,
+        exe_path: Optional[str] = None,
     ) -> Tuple[bool, str]:
         """
         Executes one-click standalone injection of DLSS 5 into target_dir.
@@ -2363,6 +2454,11 @@ class DLSS5Injector:
             arch_choice: 'auto', 'rtx20_30_40', or 'rtx50'
             hook_point: '0' (Upscaled), '2' (Present), or '1' (Before)
             mode: 'MODE_A' (SF PLUS / ShortFuse native base) or 'MODE_B' (DLSS5 NR v15.1.0 base)
+            proxy_choice: 'auto' or an allowed ReShade proxy DLL name
+            graphics_api: Optional explicit graphics API ('dxgi'/'d3d9'/'d3d8'/'ddraw'/'opengl'/'vulkan')
+            overlay_vk: Optional virtual key code for ReShade overlay hotkey
+            strict_base_mutex: When True, block injection if OptiScaler is already present
+            exe_path: Optional explicit game executable path for PE probing
         """
         td = Path(target_dir) if target_dir else None
         if not td or not td.exists() or not td.is_dir():
@@ -2372,16 +2468,86 @@ class DLSS5Injector:
             mode = DEFAULT_DLSS5_MODE
         mode_conf = DLSS5_ENGINE_MODES[mode]
 
+        # Probe game executable PE bitness & graphics API
+        gfx_profile = detect_game_graphics_profile(td, exe_path=exe_path)
+        effective_api = (graphics_api or gfx_profile.get("api") or "dxgi").strip().lower()
+        if effective_api not in GRAPHICS_API_SPECS:
+            effective_api = "dxgi"
+        effective_bitness = int(gfx_profile.get("bitness") or 64)
+
+        # Strict proxy whitelist validation (blocks winmm.dll / version.dll under ReShade)
+        proxy_req = (proxy_choice or "auto").strip()
+        if proxy_req.lower() != "auto":
+            valid_p, valid_err = validate_proxy_for_base(
+                "reshade",
+                proxy_req,
+                graphics_api=graphics_api,
+                bitness=effective_bitness,
+                allow_compat=True,
+            )
+            if not valid_p:
+                return False, valid_err
+            if proxy_req.lower() == "vulkan_layer":
+                return False, (
+                    "Vulkan 接口需通过系统级 Vulkan 隐式层注册（HKLM，需管理员权限）挂载，"
+                    "不能向游戏目录复制 DLL 代理。请切换图形接口或使用系统级 ReShade 安装器注册 Vulkan 层。"
+                )
+
+        # Read previous manifest if present (for mutex check & old proxy cleanup)
+        existing_manifest_file = td / DLSS5_MANIFEST_FILENAME
+        prev_manifest: Dict[str, Any] = {}
+        if existing_manifest_file.is_file():
+            try:
+                loaded_m = json.loads(existing_manifest_file.read_text(encoding="utf-8"))
+                if isinstance(loaded_m, dict):
+                    prev_manifest = loaded_m
+            except Exception:
+                prev_manifest = {}
+
+        prev_base = str(prev_manifest.get("engine_base") or "").strip().lower()
+        if strict_base_mutex or prev_base == "optiscaler":
+            has_conflict, conflict_msg = check_conflicting_base_installed(td, "reshade")
+            if has_conflict:
+                return False, conflict_msg
+
         # Resolve proxy slot choice
         rec_proxy, rec_reason, api_details = detect_game_render_api(td)
-        if not proxy_choice or proxy_choice == "auto":
-            chosen_proxy = rec_proxy
-        elif proxy_choice in DLSS5_PROXY_SLOTS:
-            chosen_proxy = proxy_choice
+        if not proxy_req or proxy_req.lower() == "auto":
+            if graphics_api and effective_api != "dxgi":
+                chosen_proxy = GRAPHICS_API_SPECS[effective_api]["default_proxy"]
+                if chosen_proxy == "vulkan_layer":
+                    return False, (
+                        "Vulkan 接口需通过系统级 Vulkan 隐式层注册（HKLM，需管理员权限）挂载，"
+                        "不能向游戏目录复制 DLL 代理。"
+                    )
+            else:
+                chosen_proxy = rec_proxy
         else:
-            chosen_proxy = "dxgi.dll"
+            chosen_proxy = proxy_req
 
-        # Mutex proxy cleanup: purge any conflicting ReShade proxies
+        # Clean up previously recorded proxy DLL if user switched proxy slot name
+        prev_backed_up = dict(prev_manifest.get("backed_up_files") or {})
+        prev_proxy = str(prev_manifest.get("proxy_dll") or prev_manifest.get("proxy_choice") or "").strip()
+        if prev_proxy and prev_proxy.lower() != chosen_proxy.lower() and prev_proxy.lower() != "vulkan_layer":
+            prev_path = td / prev_proxy
+            if prev_path.exists() and prev_path.is_file():
+                prev_injected = prev_proxy in (prev_manifest.get("injected_files") or [])
+                if is_reshade_dll_file(str(prev_path)) or is_optiscaler_dll_file(str(prev_path)) or prev_injected:
+                    try:
+                        prev_path.unlink()
+                    except PermissionError:
+                        return False, f"权限不足或文件被占用: {prev_proxy}。游戏正在运行中，请先关闭游戏再更换代理名！"
+                    except OSError as e:
+                        return False, f"清理旧代理 {prev_proxy} 失败: {e}"
+                    bak_old = prev_backed_up.get(prev_proxy)
+                    if bak_old and Path(bak_old).is_file() and not prev_path.exists():
+                        try:
+                            shutil.copy2(bak_old, prev_path)
+                            prev_backed_up.pop(prev_proxy, None)
+                        except Exception:
+                            pass
+
+        # Mutex proxy cleanup: purge any remaining conflicting ReShade proxies
         clean_proxy_ok, clean_proxy_msg, removed_proxies = clean_conflicting_proxies(td, keep_proxy=chosen_proxy)
         if not clean_proxy_ok:
             return False, clean_proxy_msg
@@ -2455,18 +2621,21 @@ class DLSS5Injector:
         manifest_data = {
             "injected_at": time.strftime("%Y-%m-%d %H:%M:%S"),
             "gpu_detected": gpu_info.get("gpu_name", "Unknown"),
+            "engine_base": "reshade",
             "mode": mode,
             "mode_title": mode_conf["title"],
             "addon_file": Path(addon_src).name,
             "selected_arch": chosen_arch,
             "arch_label": arch_label,
+            "graphics_api": effective_api,
+            "bitness": effective_bitness,
+            "proxy_dll": chosen_proxy,
             "injected_files": [],
-            "backed_up_files": {}
+            "backed_up_files": dict(prev_backed_up),
         }
 
         # Backup existing proxy DLL ONLY if it is a genuine game file (not ReShade or OptiScaler)
         proxy_dest = td / chosen_proxy
-        existing_manifest_file = td / DLSS5_MANIFEST_FILENAME
         is_clean_install = not existing_manifest_file.exists()
 
         if proxy_dest.exists() and is_clean_install:
@@ -2800,7 +2969,19 @@ class DLSS5Injector:
 
             # 6.5 Configure ReShade.ini with Chinese UI and screenshot-matched default parameters
             ini_dest = td / "ReShade.ini"
-            ensure_reshade_chinese_ini(ini_dest, is_mode_c=(has_mode_b or has_mode_c), addon_name=Path(addon_src).name, mode=mode, proxy_choice=chosen_proxy)
+            if overlay_vk is not None and int(overlay_vk) > 0:
+                effective_vk = int(overlay_vk)
+            else:
+                effective_vk, _ = resolve_effective_hotkey(td, "reshade")
+            manifest_data["overlay_vk"] = effective_vk
+            ensure_reshade_chinese_ini(
+                ini_dest,
+                is_mode_c=(has_mode_b or has_mode_c),
+                addon_name=Path(addon_src).name,
+                mode=mode,
+                proxy_choice=chosen_proxy,
+                overlay_vk=effective_vk,
+            )
             if not is_clean_install or not (backup_dir / "ReShade.ini").exists():
                 manifest_data["injected_files"].append("ReShade.ini")
 
@@ -3060,19 +3241,21 @@ class DLSS5Injector:
             "1": "之前 (Before · 原生渲染阶段)"
         }
         hook_disp = hook_label_map.get(str(hook_point), f"模式 {hook_point}")
+        hotkey_disp = vk_to_label(manifest_data.get("overlay_vk"), "reshade")
         return True, (
             f"✅ DLSS 5 插件已成功注入至游戏目录！\n\n"
             f"• 渲染底座: ReShade 6.8 64-bit ({chosen_proxy})\n"
-            f"• 代理槽位: {DLSS5_PROXY_SLOTS.get(chosen_proxy, {}).get('title', chosen_proxy)}\n"          f"• 扩展插件: {Path(addon_src).name} ({mode_conf['short_name']})\n"
+            f"• 代理槽位: {DLSS5_PROXY_SLOTS.get(chosen_proxy, {}).get('title', chosen_proxy)}\n"
+            f"• 扩展插件: {Path(addon_src).name} ({mode_conf['short_name']})\n"
             f"• 注入模式: {mode_conf['title']}\n"
             f"• 神经网络: {arch_label} ({round(os.path.getsize(nr_src)/(1024*1024), 1)} MB)\n"
             f"• 调优配置: 预设[My look已载入] · 挂钩点[{hook_disp}] · 皮肤[{DEFAULT_NR_SKIN_PERCENT}%] · 风格[模型 C] · 版本[新版] · 分辨率[匹配游戏]\n"
-            f"• 体验优化: 快捷键[已禁用防误触] · 显存缓冲[精简模式，防OOM爆显存] · 运行库路径[强制本地锁定]\n"
+            f"• 体验优化: 面板快捷键[{hotkey_disp}] · 显存缓冲[精简模式，防OOM爆显存] · 运行库路径[强制本地锁定]\n"
             f"• 防闪退加固: Upscaled时序解耦 · 显存精简防爆 · 多帧生成动态槽位协同避让\n"
             f"{coex_lines}\n"
             f"🎮 【进游戏体验指南】：\n"
             f"1. 启动游戏，在画面设置中确保开启【DirectX 12】与【DLSS 超分辨率】；\n"
-            f"2. 进入游戏画面后，按键盘【Home】键即可呼出 DLSS 5 / RenoDX 简体中文调参面板；\n"
+            f"2. 进入游戏画面后，按键盘【{hotkey_disp}】键即可呼出 DLSS 5 / RenoDX 简体中文调参面板；\n"
             f"3. 若同时注入了多帧生成（模式 A 或模式 B），开启游戏内【DLSS 帧生成】即可同时获得神经重构 + 多倍插帧。"
         )
 
@@ -3105,12 +3288,19 @@ class DLSS5Injector:
         backup_dir = td / DLSS5_BACKUP_DIRNAME
         dm_backup_dir = td / ".dm_backup"
         auto_fh6_crash_patch = False
+        recorded_proxy = None
         manifest_p = td / DLSS5_MANIFEST_FILENAME
         if manifest_p.is_file():
             try:
-                auto_fh6_crash_patch = bool(json.loads(manifest_p.read_text(encoding="utf-8")).get("auto_fh6_crash_patch"))
+                _m_obj = json.loads(manifest_p.read_text(encoding="utf-8"))
+                if isinstance(_m_obj, dict):
+                    auto_fh6_crash_patch = bool(_m_obj.get("auto_fh6_crash_patch"))
+                    recorded_proxy = _m_obj.get("proxy_dll") or _m_obj.get("proxy_choice")
             except Exception:
                 pass
+        proxy_candidates = list(ALL_DLSS5_PROXY_NAMES)
+        if recorded_proxy and recorded_proxy not in proxy_candidates and str(recorded_proxy).lower() != "vulkan_layer":
+            proxy_candidates.append(str(recorded_proxy))
 
         # Layer 1.9: Restore any local *.mfg_bak files in game directory FIRST
         for bak_f in td.glob("*.mfg_bak"):
@@ -3207,7 +3397,7 @@ class DLSS5Injector:
 
             # 2. Only remove ReShade proxy when Mode D is NOT present (Mode D needs ReShade dxgi.dll!)
             if not has_mode_d_present:
-                for proxy_name in ALL_DLSS5_PROXY_NAMES:
+                for proxy_name in proxy_candidates:
                     p_file = td / proxy_name
                     if p_file.exists() and is_reshade_dll_file(str(p_file)):
                         safe_force_remove(str(p_file))
@@ -3326,7 +3516,7 @@ class DLSS5Injector:
             removed_items.append("GITC-Uplift/")
 
         # (B) All proxy DLLs if they are ReShade / OptiScaler proxies and not native game files
-        for proxy_name in ALL_DLSS5_PROXY_NAMES:
+        for proxy_name in proxy_candidates:
             p_file = td / proxy_name
             if p_file.exists():
                 if is_reshade_dll_file(str(p_file)) or is_optiscaler_dll_file(str(p_file)):

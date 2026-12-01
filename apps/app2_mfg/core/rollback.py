@@ -175,8 +175,10 @@ class RollbackEngine:
                     self._remove_from_ini(ini_path, section_name, key_name, val_to_remove)
 
         # 4. Deep Directory Purge & Anti-Conflict Sweep
-        # (A) Remove mod directories
-        dirs_to_clean = ["OptiScaler", "D3D12_Optiscaler", "XeSS", "amd_fidelityfx", "dlssg_sm86", "RenoDX", "RTXMFG-XeSS"]
+        # (A) Remove mod directories (preserve RenoDX presets when DLSS 5 or other addons coexist)
+        dirs_to_clean = ["OptiScaler", "D3D12_Optiscaler", "XeSS", "amd_fidelityfx", "dlssg_sm86", "RTXMFG-XeSS"]
+        if clean_all or not other_addons:
+            dirs_to_clean.append("RenoDX")
         if clean_all:
             dirs_to_clean.append("dlss5-nr-runtime")
 
@@ -354,11 +356,15 @@ class RollbackEngine:
                         or is_dashdogy_dll_file(dxgi_p)):
                     safe_force_remove(dxgi_p)
         else:
-            # clean_all is False: if other addons exist (like DLSS 5 or user HDR mod), ensure dxgi.dll has ReShade host
+            # clean_all is False: if other addons exist (like DLSS 5 or user HDR mod), ensure a ReShade host exists
             if other_addons:
                 if is_optiscaler_dll_file(dxgi_p):
                     safe_force_remove(dxgi_p)
-                if not os.path.exists(dxgi_p) or not is_reshade_dll_file(dxgi_p):
+                has_other_reshade_proxy = any(
+                    os.path.exists(os.path.join(target_dir, p)) and is_reshade_dll_file(os.path.join(target_dir, p))
+                    for p in ("dxgi.dll", "d3d12.dll", "d3d11.dll", "d3d10.dll", "d3d9.dll", "d3d8.dll", "ddraw.dll", "opengl32.dll", "ReShade64.dll")
+                )
+                if not has_other_reshade_proxy:
                     reshade_fw = find_reshade_framework_dll()
                     if reshade_fw and os.path.exists(reshade_fw):
                         try:
@@ -375,7 +381,8 @@ class RollbackEngine:
             from core.utils import auto_heal_game_dependencies
             healed = auto_heal_game_dependencies(target_dir)
             if healed:
-                restored_items.extend(f"{name} (自动补齐)" for name in healed)
+                for name in healed:
+                    restored_originals.add(name.lower())
         except Exception:
             pass
 
