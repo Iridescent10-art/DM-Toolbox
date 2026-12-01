@@ -105,24 +105,69 @@ def get_app_config_path(app_name: str, filename: str) -> Path:
 THEME_CONFIG_FILE = CONFIG_ROOT / "theme.json"
 
 
-def get_global_theme() -> str:
-    """Reads global theme from C:/ToolboxData/config/theme.json, defaults to 'dark'."""
+def _detect_system_theme() -> str:
+    """Detect Windows system dark/light preference ('dark' or 'light')."""
+    try:
+        import darkdetect
+        res = darkdetect.theme()
+        if isinstance(res, str) and res.lower() in ("dark", "light"):
+            return res.lower()
+    except Exception:
+        pass
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+        ) as key:
+            val, _ = winreg.QueryValueEx(key, "AppsUseLightTheme")
+            return "light" if int(val) == 1 else "dark"
+    except Exception:
+        pass
+    return "dark"
+
+
+def get_global_theme_mode() -> str:
+    """Returns configured theme mode: 'auto', 'dark', or 'light'."""
     if THEME_CONFIG_FILE.exists():
         try:
             with open(THEME_CONFIG_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                return data.get("theme", "dark")
+                mode = str(data.get("theme_mode") or data.get("theme") or "dark").lower()
+                if mode in ("auto", "system"):
+                    return "auto"
+                if mode in ("dark", "light"):
+                    return mode
         except Exception:
             pass
     return "dark"
 
 
+def get_global_theme() -> str:
+    """Reads effective global theme ('dark' or 'light') from theme.json, defaults to 'dark'."""
+    mode = get_global_theme_mode()
+    if mode == "auto":
+        return _detect_system_theme()
+    return mode
+
+
 def set_global_theme(theme_name: str):
-    """Sets and broadcasts global theme to C:/ToolboxData/config/theme.json and subapps."""
+    """Sets and broadcasts global theme ('dark', 'light', or 'auto') to theme.json and subapps."""
+    norm = str(theme_name or "dark").strip().lower()
+    if norm == "system":
+        norm = "auto"
+    if norm not in ("dark", "light", "auto"):
+        norm = "dark"
+    effective = _detect_system_theme() if norm == "auto" else norm
+
     try:
         import time
         ensure_toolbox_root()
-        data = {"theme": theme_name, "updated_at": time.time()}
+        data = {
+            "theme": effective,
+            "theme_mode": norm,
+            "updated_at": time.time(),
+        }
         with open(THEME_CONFIG_FILE, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
     except Exception:
@@ -132,7 +177,7 @@ def set_global_theme(theme_name: str):
         jxr_settings = Path(__file__).resolve().parent.parent / "apps" / "app5_jxr" / "settings.json"
         if jxr_settings.exists():
             s = json.loads(jxr_settings.read_text(encoding="utf-8"))
-            s["Theme"] = "dark" if theme_name == "dark" else "light"
+            s["Theme"] = "dark" if effective == "dark" else "light"
             jxr_settings.write_text(json.dumps(s, indent=2), encoding="utf-8")
     except Exception:
         pass

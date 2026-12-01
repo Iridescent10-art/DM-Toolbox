@@ -1643,3 +1643,338 @@ class ModernDialog(QDialog):
         ]
         dlg = cls(parent, title, message, "question", is_dark, custom_buttons=buttons)
         return dlg.exec()
+
+
+# =========================================================================
+# Windows 11 Native Fluent Design Core (PySide6-Fluent-Widgets)
+# =========================================================================
+
+DM_ACCENT_COLOR = "#2EC27E"
+
+
+class _DMThemeSignal(QObject):
+    theme_changed = Signal(str)  # emits effective 'dark' or 'light'
+
+
+DM_THEME_SIGNAL = _DMThemeSignal()
+
+
+def apply_fluent_theme(mode: Optional[str] = None, save: bool = False) -> str:
+    """
+    Apply single-accent Windows 11 Fluent theme globally via qfluentwidgets.
+    `mode` can be 'dark', 'light', 'auto', or None (load saved preference).
+    Returns effective theme ('dark' or 'light').
+    """
+    from qfluentwidgets import setTheme, setThemeColor, Theme, isDarkTheme
+    from common.config_manager import get_global_theme_mode, get_global_theme, set_global_theme
+
+    if mode is None:
+        mode = get_global_theme_mode()
+    norm = str(mode or "dark").strip().lower()
+    if norm == "system":
+        norm = "auto"
+    if norm not in ("dark", "light", "auto"):
+        norm = "dark"
+
+    if save:
+        set_global_theme(norm)
+
+    setThemeColor(DM_ACCENT_COLOR)
+    if norm == "auto":
+        setTheme(Theme.AUTO)
+        effective = "dark" if isDarkTheme() else "light"
+    elif norm == "light":
+        setTheme(Theme.LIGHT)
+        effective = "light"
+    else:
+        setTheme(Theme.DARK)
+        effective = "dark"
+
+    try:
+        DM_THEME_SIGNAL.theme_changed.emit(effective)
+    except Exception:
+        pass
+    return effective
+
+
+class DMPageHeader(QWidget):
+    """
+    Standard top page header for all DMModulePage views:
+    Left: TitleLabel + one-line CaptionLabel.
+    Right: 0-2 high-frequency page-level action buttons.
+    """
+
+    def __init__(self, title: str = "", subtitle: str = "", parent: Optional[QWidget] = None):
+        super().__init__(parent)
+        from qfluentwidgets import TitleLabel, CaptionLabel
+
+        self.setObjectName("DMPageHeader")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 4)
+        root.setSpacing(16)
+
+        text_col = QVBoxLayout()
+        text_col.setContentsMargins(0, 0, 0, 0)
+        text_col.setSpacing(4)
+
+        self.title_label = TitleLabel(title, self)
+        text_col.addWidget(self.title_label)
+
+        self.subtitle_label = CaptionLabel(subtitle, self)
+        self.subtitle_label.setWordWrap(True)
+        text_col.addWidget(self.subtitle_label)
+        if not subtitle:
+            self.subtitle_label.hide()
+
+        root.addLayout(text_col, 1)
+
+        self.actions_layout = QHBoxLayout()
+        self.actions_layout.setContentsMargins(0, 0, 0, 0)
+        self.actions_layout.setSpacing(8)
+        self.actions_layout.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        root.addLayout(self.actions_layout)
+
+    def set_title(self, text: str) -> None:
+        self.title_label.setText(text)
+
+    def set_subtitle(self, text: str) -> None:
+        self.subtitle_label.setText(text)
+        self.subtitle_label.setVisible(bool(text))
+
+    def add_action(self, widget: QWidget) -> None:
+        self.actions_layout.addWidget(widget)
+
+
+def _create_combo_setting_card_class():
+    from qfluentwidgets import SettingCard, ComboBox
+
+    class _DMComboSettingCard(SettingCard):
+        """Native Fluent SettingCard hosting a dynamic ComboBox without static ConfigItem coupling."""
+        currentIndexChanged = Signal(int)
+        currentTextChanged = Signal(str)
+
+        def __init__(self, icon, title: str, content: str = None, texts: Optional[List[str]] = None, parent=None):
+            super().__init__(icon, title, content, parent)
+            self.comboBox = ComboBox(self)
+            self.comboBox.setMinimumWidth(180)
+            if texts:
+                self.comboBox.addItems(texts)
+            self.hBoxLayout.addWidget(self.comboBox, 0, Qt.AlignmentFlag.AlignRight)
+            self.hBoxLayout.addSpacing(16)
+            self.comboBox.currentIndexChanged.connect(self.currentIndexChanged)
+            self.comboBox.currentTextChanged.connect(self.currentTextChanged)
+
+        def set_items(self, texts: List[str], current_index: int = 0) -> None:
+            self.comboBox.blockSignals(True)
+            self.comboBox.clear()
+            self.comboBox.addItems(texts)
+            if 0 <= current_index < len(texts):
+                self.comboBox.setCurrentIndex(current_index)
+            self.comboBox.blockSignals(False)
+
+    return _DMComboSettingCard
+
+
+DMComboSettingCard = _create_combo_setting_card_class()
+
+
+def _create_module_page_class():
+    from qfluentwidgets import SmoothScrollArea, InfoBar, InfoBarPosition, MessageBox
+
+    class _DMModulePage(SmoothScrollArea):
+        """
+        Unified base class for all DM-Toolbox pages mounted inside FluentWindow.
+        - Enforces unique `page_id` via setObjectName(page_id).
+        - Transparent scroll area & inner view container (zero opaque color blocks).
+        - Unified page margins (36, 20, 36, 36) and section spacing (20px).
+        - Lazy-loading lifecycle: ensure_initialized -> init_ui -> init_data.
+        - Lifecycle hooks: on_page_entered, on_page_left, cleanup.
+        """
+
+        navigate_requested = Signal(str)
+
+        def __init__(
+            self,
+            page_id: str,
+            title: str = "",
+            subtitle: str = "",
+            parent: Optional[QWidget] = None,
+        ):
+            super().__init__(parent)
+            if not page_id or not isinstance(page_id, str):
+                raise ValueError("DMModulePage requires a non-empty string page_id")
+
+            self.page_id = page_id
+            self._page_title = title
+            self._page_subtitle = subtitle
+            self._initialized = False
+            self._cleaned_up = False
+
+            self.setObjectName(page_id)
+            self.setWidgetResizable(True)
+            self.setFrameShape(QFrame.Shape.NoFrame)
+            self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            self.enableTransparentBackground()
+
+            self.view = QWidget(self)
+            view_obj_name = f"{page_id}_view"
+            self.view.setObjectName(view_obj_name)
+            self.view.setAutoFillBackground(False)
+            self.view.setStyleSheet(f"QWidget#{view_obj_name} {{ background: transparent; }}")
+            self.setWidget(self.view)
+
+            self.content_layout = QVBoxLayout(self.view)
+            self.content_layout.setContentsMargins(36, 20, 36, 36)
+            self.content_layout.setSpacing(20)
+            self.content_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+            self.header = DMPageHeader(title, subtitle, self.view)
+            if title or subtitle:
+                self.content_layout.addWidget(self.header)
+            else:
+                self.header.hide()
+
+        @property
+        def is_initialized(self) -> bool:
+            return self._initialized
+
+        def ensure_initialized(self) -> None:
+            if not self._initialized:
+                self._initialized = True
+                self.init_ui()
+                self.init_data()
+
+        def init_ui(self) -> None:
+            """Override in subclasses to build Fluent UI widgets."""
+            pass
+
+        def init_data(self) -> None:
+            """Override in subclasses to load initial configuration or start async probes."""
+            pass
+
+        def on_page_entered(self) -> None:
+            """Called by main FluentWindow when this page becomes active."""
+            self.ensure_initialized()
+
+        def on_page_left(self) -> None:
+            """Called by main FluentWindow when navigating away from this page."""
+            pass
+
+        def cleanup(self) -> None:
+            """Release timers, threads, and QFileSystemWatcher handles safely."""
+            self._cleaned_up = True
+
+        def show_info(self, title: str, content: str, duration: int = 3000) -> None:
+            InfoBar.info(
+                title=title,
+                content=content,
+                orient=Qt.Orientation.Horizontal,
+                isClosable=True,
+                position=InfoBarPosition.TOP_RIGHT,
+                duration=duration,
+                parent=self.window() or self,
+            )
+
+        def show_success(self, title: str, content: str, duration: int = 3000) -> None:
+            InfoBar.success(
+                title=title,
+                content=content,
+                orient=Qt.Orientation.Horizontal,
+                isClosable=True,
+                position=InfoBarPosition.TOP_RIGHT,
+                duration=duration,
+                parent=self.window() or self,
+            )
+
+        def show_warning(self, title: str, content: str, duration: int = 4500) -> None:
+            InfoBar.warning(
+                title=title,
+                content=content,
+                orient=Qt.Orientation.Horizontal,
+                isClosable=True,
+                position=InfoBarPosition.TOP_RIGHT,
+                duration=duration,
+                parent=self.window() or self,
+            )
+
+        def show_error(self, title: str, content: str, duration: int = 5000) -> None:
+            InfoBar.error(
+                title=title,
+                content=content,
+                orient=Qt.Orientation.Horizontal,
+                isClosable=True,
+                position=InfoBarPosition.TOP_RIGHT,
+                duration=duration,
+                parent=self.window() or self,
+            )
+
+        def confirm_action(
+            self,
+            title: str,
+            content: str,
+            yes_text: str = "确定",
+            cancel_text: str = "取消",
+        ) -> bool:
+            box = MessageBox(title, content, self.window() or self)
+            box.yesButton.setText(yes_text)
+            box.cancelButton.setText(cancel_text)
+            return bool(box.exec())
+
+    return _DMModulePage
+
+
+DMModulePage = _create_module_page_class()
+
+
+def _create_standalone_window_class():
+    from qfluentwidgets import FluentWindow, FluentIcon as FIF, NavigationItemPosition
+
+    class _DMStandaloneWindow(FluentWindow):
+        """Minimal FluentWindow host for running any DMModulePage standalone."""
+
+        def __init__(
+            self,
+            page: DMModulePage,
+            window_title: str = "DM工具箱",
+            nav_icon=None,
+            nav_text: Optional[str] = None,
+            width: int = 1080,
+            height: int = 740,
+            icon_path: Optional[Path] = None,
+        ):
+            super().__init__()
+            self._page = page
+            self.setWindowTitle(window_title)
+            self.resize(width, height)
+            self.setMinimumSize(820, 560)
+            self.setMicaEffectEnabled(True)
+
+            if icon_path is None:
+                candidate = ASSETS_DIR / "app_icon.png"
+                if candidate.exists():
+                    icon_path = candidate
+            if icon_path and Path(icon_path).exists():
+                self.setWindowIcon(QIcon(str(icon_path)))
+
+            apply_fluent_theme()
+            self.addSubInterface(
+                page,
+                nav_icon or FIF.HOME,
+                nav_text or page._page_title or window_title,
+                NavigationItemPosition.TOP,
+            )
+            page.on_page_entered()
+
+        def closeEvent(self, event):
+            try:
+                self._page.cleanup()
+            except Exception:
+                pass
+            super().closeEvent(event)
+
+    return _DMStandaloneWindow
+
+
+DMStandaloneWindow = _create_standalone_window_class()
