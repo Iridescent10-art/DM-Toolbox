@@ -67,14 +67,6 @@ BUILTIN_WALLPAPER_PRESETS: List[Dict[str, Any]] = [
         "default_tint_dark": 0.60,
         "default_tint_light": 0.55,
     },
-    {
-        "id": "default_classic",
-        "name": "经典极简星云 (默认)",
-        "path": "%APPDATA%/ToolboxMaster/cache/wallpapers/bg_51a11db7f98b_blur0.png",
-        "source_hash": "51a11db7f98b",
-        "default_tint_dark": 0.25,
-        "default_tint_light": 0.20,
-    },
 ]
 
 # App ID / SubApp name normalization mappings
@@ -269,6 +261,18 @@ def list_available_wallpapers() -> List[Dict[str, Any]]:
                 "default_tint_light": 0.55,
                 "is_custom": True,
             })
+
+    items.append({
+        "id": "none",
+        "name": "无壁纸 (纯色 / Mica)",
+        "path": "",
+        "resolved_path": "",
+        "source_hash": "",
+        "default_tint_dark": 0.20,
+        "default_tint_light": 0.20,
+        "is_custom": False,
+        "is_none": True,
+    })
 
     return items
 

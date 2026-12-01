@@ -471,13 +471,22 @@ class SettingsPage(DMModulePage):
             cur_path = str(cfg.get("cached_image_path", ""))
             cur_preset_id = str(cfg.get("preset_id", ""))
             selected_idx = -1
-            for i, c in enumerate(choices):
-                if cur_preset_id and c["id"] == cur_preset_id:
-                    selected_idx = i
-                    break
-                if cur_path and (c["path"] == cur_path or Path(c["resolved_path"]).name == Path(cur_path).name):
-                    selected_idx = i
-                    break
+            if not enabled:
+                for i, c in enumerate(choices):
+                    if c.get("id") == "none":
+                        selected_idx = i
+                        break
+            else:
+                for i, c in enumerate(choices):
+                    if c.get("id") == "none":
+                        continue
+                    if cur_preset_id and c["id"] == cur_preset_id:
+                        selected_idx = i
+                        break
+                    rpath = c.get("resolved_path") or ""
+                    if cur_path and (c["path"] == cur_path or (rpath and Path(rpath).name == Path(cur_path).name)):
+                        selected_idx = i
+                        break
             if selected_idx < 0 and choices:
                 selected_idx = 0
 
@@ -492,6 +501,13 @@ class SettingsPage(DMModulePage):
             return
         cfg = load_wallpaper_config("launcher")
         cfg["enabled"] = bool(checked)
+        if checked and (cfg.get("preset_id") == "none" or not cfg.get("cached_image_path")):
+            first = next((c for c in self._wallpaper_choices if not c.get("is_none")), None)
+            if first is not None:
+                cfg["preset_id"] = first["id"]
+                cfg["source_hash"] = first.get("source_hash", first["id"])
+                cfg["source_path"] = first["name"]
+                cfg["cached_image_path"] = first["path"]
         save_wallpaper_config(cfg, "launcher")
         GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.emit("launcher")
 
@@ -502,11 +518,15 @@ class SettingsPage(DMModulePage):
             return
         choice = self._wallpaper_choices[index]
         cfg = load_wallpaper_config("launcher")
-        cfg["enabled"] = True
-        cfg["preset_id"] = choice["id"]
-        cfg["source_hash"] = choice.get("source_hash", choice["id"])
-        cfg["source_path"] = choice["name"]
-        cfg["cached_image_path"] = choice["path"]
+        if choice.get("is_none") or choice.get("id") == "none":
+            cfg["enabled"] = False
+            cfg["preset_id"] = "none"
+        else:
+            cfg["enabled"] = True
+            cfg["preset_id"] = choice["id"]
+            cfg["source_hash"] = choice.get("source_hash", choice["id"])
+            cfg["source_path"] = choice["name"]
+            cfg["cached_image_path"] = choice["path"]
         save_wallpaper_config(cfg, "launcher")
         GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.emit("launcher")
 
