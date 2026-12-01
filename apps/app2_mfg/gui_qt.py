@@ -7124,16 +7124,23 @@ MainWindow = ModernMFGGUI
 
 
 def main():
-    enable_windows_dpi_awareness()
+    os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     app = QApplication(sys.argv)
-    from common.ui_theme import install_combo_arrows
-    install_combo_arrows(app)
-
     font = QtGui.QFont("Microsoft YaHei UI", 10)
     font.setStyleStrategy(QtGui.QFont.StyleStrategy.PreferAntialias)
     app.setFont(font)
 
-    window = ModernMFGGUI()
+    from dm_ui_core import DMStandaloneWindow
+    from qfluentwidgets import FluentIcon as FIF
+    from apps.app2_mfg.fluent_page import MFGModulePage
+
+    page = MFGModulePage()
+    window = DMStandaloneWindow(
+        page=page,
+        window_title="DM工具箱 - DLSS 多帧生成补丁",
+        nav_icon=FIF.SPEED_HIGH,
+        nav_text="DLSS 多帧生成",
+    )
     window.show()
     sys.exit(app.exec())
 

@@ -2820,17 +2820,23 @@ class DLSS5MainWindow(DMBaseWindow):
 
 
 def main():
-    from common.fluent_icons import enable_windows_dpi_awareness
-    enable_windows_dpi_awareness()
+    os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     app = QApplication(sys.argv)
-    from common.ui_theme import install_combo_arrows
-    install_combo_arrows(app)
-
     app_font = QFont("Microsoft YaHei UI", 10)
     app_font.setStyleStrategy(QFont.PreferAntialias | QFont.PreferQuality)
     app.setFont(app_font)
 
-    win = DLSS5MainWindow()
+    from dm_ui_core import DMStandaloneWindow
+    from qfluentwidgets import FluentIcon as FIF
+    from apps.app6_dlss5.fluent_page import DLSS5ModulePage
+
+    page = DLSS5ModulePage()
+    win = DMStandaloneWindow(
+        page=page,
+        window_title="DM工具箱 - DLSS 5 插件一键注入",
+        nav_icon=FIF.DEVELOPER_TOOLS,
+        nav_text="DLSS 5 神经重构",
+    )
     win.show()
     sys.exit(app.exec())
 

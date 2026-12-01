@@ -4761,26 +4761,30 @@ def main():
     # 优先请求管理员权限以保障底层注册表与驱动参数修改生效
     request_admin()
 
-    from common.fluent_icons import enable_windows_dpi_awareness
-    enable_windows_dpi_awareness()
+    os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     app = QApplication(sys.argv)
-    from common.ui_theme import install_combo_arrows
-    install_combo_arrows(app)
-
-    # 启用高清晰度 ClearType 亚像素抗锯齿与精准网格对齐字体引擎
     app_font = QFont("Microsoft YaHei UI", 10)
     app_font.setStyleStrategy(QFont.PreferAntialias | QFont.PreferQuality)
     app_font.setHintingPreference(QFont.PreferFullHinting)
     app.setFont(app_font)
 
-    # 外部与任务栏图标关联 (Windows AppID)
     try:
         myappid = "DMHardware.Master.Customizer.2.5"
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(myappid)
     except Exception:
         pass
 
-    window = MainWindow()
+    from dm_ui_core import DMStandaloneWindow
+    from qfluentwidgets import FluentIcon as FIF
+    from apps.app1_hardware.fluent_page import HardwareModulePage
+
+    page = HardwareModulePage()
+    window = DMStandaloneWindow(
+        page=page,
+        window_title="DM工具箱 - 全硬件配置大师",
+        nav_icon=FIF.ROBOT,
+        nav_text="全硬件配置大师",
+    )
     window.show()
     sys.exit(app.exec())
 
