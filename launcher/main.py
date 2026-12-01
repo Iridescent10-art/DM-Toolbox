@@ -322,6 +322,15 @@ MODULE_NAV_SPECS: Tuple[Tuple[str, str, object, str, str, str], ...] = (
 class DMToolboxWindow(FluentWindow):
     """Main single-window Fluent shell hosting all DM-Toolbox pages."""
 
+    # Safe class-level defaults for Win32 resizeEvent/paintEvent triggered inside super().__init__()
+    _mica_enabled_pref: bool = True
+    _wallpaper_cfg: Dict[str, object] = {}
+    _wallpaper_source_path: str = ""
+    _wallpaper_source_image: Optional[QImage] = None
+    _wallpaper_pixmap: Optional[QPixmap] = None
+    _wallpaper_cache_key: Optional[tuple] = None
+    _live_tint_override: Optional[float] = None
+
     def __init__(self):
         super().__init__()
         self.pages: Dict[str, DMModulePage] = {}
@@ -549,14 +558,16 @@ class DMToolboxWindow(FluentWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        if self._wallpaper_cfg.get("enabled", True) and self._wallpaper_source_image is not None:
+        cfg = getattr(self, "_wallpaper_cfg", None) or {}
+        if cfg.get("enabled", True) and getattr(self, "_wallpaper_source_image", None) is not None:
             self._rebuild_wallpaper_pixmap()
 
     def paintEvent(self, event):
         super().paintEvent(event)
-        if self._wallpaper_pixmap is not None and not self._wallpaper_pixmap.isNull():
+        pix = getattr(self, "_wallpaper_pixmap", None)
+        if pix is not None and not pix.isNull():
             painter = QPainter(self)
-            painter.drawPixmap(0, 0, self._wallpaper_pixmap)
+            painter.drawPixmap(0, 0, pix)
 
     def _on_stacked_changed(self, index: int) -> None:
         new_widget = self.stackedWidget.widget(index)
