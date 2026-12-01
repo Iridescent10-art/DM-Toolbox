@@ -1,3 +1,21 @@
+# DM-Toolbox (DM工具箱) v4.0.1 · 修复模式 A/C 修改快捷键或预设时误删代理 DLL 导致注入失效
+
+**修复 `v4.0.0` 中在「多帧生成引擎预设配置」调整模式 A 菜单快捷键（如切换为 `F11`）或预设并保存同步时，误删已注入代理 DLL 导致多帧生成与快捷键同时失效的问题；与 `v4.0.0` 共享同一运行时，已安装用户可直接增量极速升级。**
+
+---
+
+### 本次更新内容
+
+1. **修复模式 A（dashdogy）修改快捷键/预设保存时自删代理 DLL (`apps/app2_mfg/fluent_dialogs.py`)**
+   - 修复 `_swap_mode_a_proxy` 先删除目标目录中现有代理（如 `winmm.dll`）再尝试从中复制，导致 `FileNotFoundError` 并静默清空游戏目录内代理 DLL 的致命缺陷。
+   - 修复代理槽位选择为 `Auto · 智能避让` 时在 DLSS 5 共存下忽略游戏 PE 导入表（强切 `version.dll` 覆盖已有 `winmm.dll`）的问题：现在 `auto` 模式优先保留当前正在生效的兼容代理，或通过 `pick_fg_proxy_slot` 按 PE 导入表精准匹配。
+2. **加固模式 C（`dlssg_for_sm86`）代理热切换安全顺序 (`apps/app2_mfg/fluent_dialogs.py`)**
+   - 改为先定位源代理（缓存 / `v0.4.2` / `v0.4.0`）并完成复制校验后，再安全清理旧注入代理，绝不误删第三方或游戏原生依赖库，同步更新 `.mfg_patch_manifest.json`。
+3. **补充回归测试 (`tests/test_graphics_probe_proxy_hotkey.py`)**
+   - 新增 DLSS 5 共存修改模式 A 快捷键为 `F11` 的端到端防删测试，以及显式切换代理槽位时先拷后删的隔离测试。
+
+---
+
 # DM-Toolbox (DM工具箱) v4.0.0 · Win11 Fluent 原生架构重塑、毛玻璃壁纸弹窗、图形接口自动探针与双热键直改
 
 **基于 `PySide6-Fluent-Widgets` 全面重构主启动器与六大应用为 Windows 11 原生 `FluentWindow` 单窗体一体化界面，引入 4K 预置毛玻璃壁纸系统与全套 `DMMessageBoxBase` 毛玻璃弹窗、嵌入式 `JxrNative` 原生 HDR 工作台、DLSS 5 三底座 5 通道云同步，以及纯 Python PE 图形接口自动检测、ReShade/OptiScaler 代理防冲突隔离与面板快捷键免重装实时直改。**
