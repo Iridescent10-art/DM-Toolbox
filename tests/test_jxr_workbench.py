@@ -1,0 +1,190 @@
+# -*- coding: utf-8 -*-
+"""JXR headless backend (ctypes -> JxrNative.dll) + embedded Fluent workbench tests (offscreen)."""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("DM_DISABLE_AUTO_UPDATE_CHECK", "1")
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+import pytest
+from PySide6.QtCore import QEventLoop, QTimer
+from PySide6.QtGui import QColor, QImage
+from PySide6.QtWidgets import QApplication
+
+from apps.app5_jxr import engine
+
+pytestmark = pytest.mark.skipif(not engine.native_available(), reason="JxrNative.dll missing")
+
+
+def _make_sample_png(path: Path, w: int = 128, h: int = 64) -> None:
+    img = QImage(w, h, QImage.Format.Format_RGB32)
+    img.fill(QColor(190, 110, 40))
+    assert img.save(str(path))
+
+
+def _wait_until(app, cond, timeout_ms: int = 20000) -> bool:
+    loop = QEventLoop()
+    waited = {"t": 0}
+
+    def tick():
+        waited["t"] += 50
+        if cond() or waited["t"] >= timeout_ms:
+            loop.quit()
+
+    timer = QTimer()
+    timer.timeout.connect(tick)
+    timer.start(50)
+    loop.exec()
+    timer.stop()
+    return cond()
+
+
+def test_native_version_and_all_tonemaps(tmp_path):
+    app = QApplication.instance() or QApplication(sys.argv)
+    assert "libultrahdr 1.5.1" in engine.get_library_version()
+    src = tmp_path / "s.png"
+    _make_sample_png(src)
+    for fmt, ext in ((engine.FORMAT_ULTRAHDR, "jpg"), (engine.FORMAT_PNG, "png")):
+        for tm in (0, 1, 2):
+            res = engine.convert_file(
+                str(src), str(tmp_path / f"o_{fmt}_{tm}.{ext}"),
+                engine.ConvertParams(output_format=fmt, tone_map=tm, quality=90, peak_nits=1000),
+            )
+            assert res.ok, res.message
+            assert Path(res.output_path).exists() and Path(res.output_path).stat().st_size > 0
+            assert res.width == 128 and res.height == 64
+
+
+def test_batch_runner_parallel_and_stop(tmp_path):
+    app = QApplication.instance() or QApplication(sys.argv)
+    srcs = []
+    for i in range(6):
+        p = tmp_path / f"s{i}.png"
+        _make_sample_png(p)
+        srcs.append(p)
+    results = {}
+    done = {}
+    batch = engine.ConversionBatch(
+        [(i, str(p), str(tmp_path / "out" / f"{i}.jpg")) for i, p in enumerate(srcs)],
+        engine.ConvertParams(), concurrency=3,
+        on_finished=lambda r, res: results.__setitem__(r, res),
+        on_done=lambda s: done.setdefault("s", s),
+    )
+    batch.start()
+    batch.join(30)
+    assert done["s"].succeeded == 6 and done["s"].failed == 0
+    assert all(r.ok for r in results.values())
+
+    # stop before anything runs -> every task is cancelled safely
+    batch2 = engine.ConversionBatch(
+        [(i, str(p), str(tmp_path / "out2" / f"{i}.jpg")) for i, p in enumerate(srcs)],
+        engine.ConvertParams(), concurrency=1,
+    )
+    batch2.stop()
+    batch2.start()
+    batch2.join(30)
+    assert batch2.summary.cancelled == 6 and batch2.summary.succeeded == 0
+
+    # invalid file -> failure with detail, no exception
+    bad = tmp_path / "bad.jxr"
+    bad.write_bytes(b"not a jxr")
+    res = engine.convert_file(str(bad), str(tmp_path / "bad.jpg"), engine.ConvertParams())
+    assert not res.ok and res.message
+
+
+def test_jxr_page_workbench_end_to_end(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication(sys.argv)
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    from qfluentwidgets import (
+        ComboBox, LineEdit, PrimaryPushButton, PushButton, SegmentedWidget, Slider, SwitchButton, TableWidget,
+    )
+    from dm_ui_core import apply_fluent_theme
+    from apps.app5_jxr import fluent_page as fp
+
+    page = fp.JXRModulePage()
+    page.ensure_initialized()
+    page.resize(1100, 800)
+    page.show()
+    app.processEvents()
+
+    assert isinstance(page.btn_start, PrimaryPushButton) and page.btn_start.text() == "开始转换"
+    assert isinstance(page.btn_stop, PushButton) and page.btn_stop.text() == "停止"
+    assert isinstance(page.seg_format, SegmentedWidget)
+    assert isinstance(page.combo_tonemap, ComboBox) and page.combo_tonemap.count() == 3
+    assert isinstance(page.slider_quality, Slider)
+    assert (page.slider_quality.minimum(), page.slider_quality.maximum(), page.slider_quality.value()) == (60, 100, 95)
+    assert isinstance(page.combo_peak, ComboBox) and page.combo_peak.count() == 7
+    assert isinstance(page.edit_output, LineEdit)
+    assert isinstance(page.sw_meta, SwitchButton) and isinstance(page.sw_multi, SwitchButton)
+    assert isinstance(page.table, TableWidget) and page.table.columnCount() == 6
+    assert page.combo_conc.count() == max(1, os.cpu_count() or 1)
+
+    # Quality slider enable/disable follows output format
+    page.seg_format.setCurrentItem("png")
+    page._on_format_changed("png")
+    assert not page.slider_quality.isEnabled()
+    page.seg_format.setCurrentItem("uhdr")
+    page._on_format_changed("uhdr")
+    assert page.slider_quality.isEnabled()
+
+    # Custom peak shows the numeric box
+    page.combo_peak.setCurrentIndex(6)
+    assert not page.edit_peak.isHidden()
+    page.edit_peak.setText("1200")
+    assert page._peak_value() == 1200.0
+    page.combo_peak.setCurrentIndex(0)
+
+    # Queue: add files + folder (recursive), remove, clear
+    imgs = tmp_path / "imgs"
+    (imgs / "sub").mkdir(parents=True)
+    files = []
+    for i, d in enumerate((imgs, imgs, imgs / "sub")):
+        p = d / f"w{i}.png"
+        _make_sample_png(p)
+        files.append(p)
+    assert page.add_paths([str(files[0])]) == 1
+    assert page.add_paths([str(imgs)]) == 2          # folder scan skips the already queued file
+    assert page.table.rowCount() == 3 and page.stack.currentWidget() is page.table
+    page.table.selectRow(0)
+    page.remove_selected()
+    assert page.table.rowCount() == 2
+    page.clear_queue()
+    assert page.table.rowCount() == 0 and page.stack.currentWidget() is page.empty_hint
+    page.add_paths([str(imgs)])
+    assert page.table.rowCount() == 3
+
+    # Convert with real native backend
+    out_dir = tmp_path / "out"
+    page.edit_output.setText(str(out_dir))
+    page.combo_conc.setCurrentIndex(min(1, page.combo_conc.count() - 1))
+    assert page.start_conversion()
+    assert not page.btn_start.isEnabled() and page.btn_stop.isEnabled()
+    assert _wait_until(app, lambda: page._batch is not None and not page._batch.running and page._processed_count() == 3)
+    app.processEvents()
+    assert [it["status"] for it in page._items] == ["ok"] * 3
+    assert len(list(out_dir.glob("*_uhdr.jpg"))) == 3
+    assert page.btn_start.isEnabled() and not page.btn_stop.isEnabled()
+    assert page.lbl_progress.text() == "已处理 3 / 3"
+    assert page.table.item(0, 2).text() == "成功" and page.table.item(0, 3).text() != ""
+
+    # Settings persisted into %APPDATA%/ToolboxMaster/config/app5_jxr/settings.json
+    cfg = fp._config_file()
+    assert "ToolboxMaster" in str(cfg) and cfg.exists()
+
+    # Theme switch while page is shown
+    apply_fluent_theme("light")
+    app.processEvents()
+    apply_fluent_theme("dark")
+    app.processEvents()
+
+    page.cleanup()
+    page.close()

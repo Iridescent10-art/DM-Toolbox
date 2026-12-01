@@ -306,7 +306,7 @@ MODULE_NAV_SPECS: Tuple[Tuple[str, str, object, str, str, str], ...] = (
         FIF.PHOTO,
         "apps.app5_jxr.fluent_page",
         "JXRModulePage",
-        "JXR→Ultra HDR 转换 · 拖拽 .jxr 截图或目录传参启动独立引擎",
+        "JXR→Ultra HDR 转换 · 内嵌 libultrahdr 1.5.1 + libjpeg-turbo 3.2.0 原生批量工作台",
     ),
 )
 

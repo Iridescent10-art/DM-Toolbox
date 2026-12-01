@@ -1626,8 +1626,32 @@ class ModernDialog(QDialog):
         return fluent_message_box(parent, title, message, ok_text=ok_text, show_cancel=False)
 
     @classmethod
-    def confirm(cls, parent, title: str, message: str, is_dark: Optional[bool] = None, ok_text: str = "确认", cancel_text: str = "取消") -> bool:
-        return fluent_message_box(parent, title, message, ok_text=ok_text, cancel_text=cancel_text, show_cancel=True) == QDialog.DialogCode.Accepted
+    def confirm(
+        cls,
+        parent,
+        title: str,
+        message: str,
+        is_dark: Optional[bool] = None,
+        ok_text: str = "确认",
+        cancel_text: str = "取消",
+        bullet_items: Optional[List[str]] = None,
+        confirm_text: Optional[str] = None,
+        icon_type: Optional[str] = None,
+    ) -> bool:
+        body = message
+        if bullet_items:
+            body = f"{message}\n\n" + "\n".join(f"• {item}" for item in bullet_items)
+        return (
+            fluent_message_box(
+                parent,
+                title,
+                body,
+                ok_text=confirm_text or ok_text,
+                cancel_text=cancel_text,
+                show_cancel=True,
+            )
+            == QDialog.DialogCode.Accepted
+        )
 
     @classmethod
     def choice3(cls, parent, title: str, message: str, btn1_text: str, btn2_text: str, btn3_text: str = "取消", is_dark: Optional[bool] = None) -> int:

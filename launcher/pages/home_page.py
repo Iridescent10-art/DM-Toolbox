@@ -137,9 +137,9 @@ HOME_MODULES: List[Dict[str, Any]] = [
         "page_id": "jxr_page",
         "title": "JXR HDR 转换器",
         "tag": "JPEG XR → Ultra HDR / PNG",
-        "desc": "拖拽 .jxr 文件或目录直接传参启动独立转换引擎，保持与工具箱同步的深浅色主题体验。",
+        "desc": "内嵌 libultrahdr 1.5.1 + libjpeg-turbo 3.2.0 批量转换工作台，支持拖拽队列与多线程并发处理。",
         "icon": FIF.PHOTO,
-        "badge": "独立引擎",
+        "badge": "原生工作台",
     },
 ]
 
