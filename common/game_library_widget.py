@@ -1635,8 +1635,8 @@ class DLSSSwapperGameLibraryWidget(QWidget):
 # =========================================================================
 # 7. Spacious Modal Game Library Picker Dialog (for DLSS 5 "⤢ 大窗浏览")
 # =========================================================================
-class DLSSSwapperGamePickerDialog(QDialog):
-    """Spacious DLSS Swapper style full-library modal dialog for browsing large game libraries."""
+class DLSSSwapperGamePickerDialog(QWidget if False else __import__("qfluentwidgets").MessageBoxBase):
+    """Spacious native Fluent full-library modal dialog for browsing large game libraries."""
 
     def __init__(
         self,
@@ -1646,101 +1646,50 @@ class DLSSSwapperGamePickerDialog(QDialog):
         is_dark: bool = False,
         parent: Optional[QWidget] = None,
     ):
-        super().__init__(parent)
+        host = (parent.window() if (parent is not None and hasattr(parent, "window")) else None) or QApplication.activeWindow()
+        owned = None
+        if host is None:
+            owned = QWidget()
+            owned.resize(1100, 780)
+            host = owned
+        super().__init__(host)
+        self._owned_host = owned
         self.is_dark = is_dark
         self.picked_game: Optional[GameInfo] = None
-        self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.Dialog)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+
+        from qfluentwidgets import CaptionLabel, SubtitleLabel, isDarkTheme
+        eff_dark = isDarkTheme() if is_dark is None else bool(is_dark)
 
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        w, h = 980, 680
         if screen:
             avail = screen.availableGeometry()
-            w = max(860, min(1160, int(avail.width() * 0.80)))
-            h = max(600, min(800, int(avail.height() * 0.82)))
-            self.resize(w, h)
-            self.move(
-                avail.left() + max(0, (avail.width() - w) // 2),
-                avail.top() + max(0, (avail.height() - h) // 2),
-            )
-        else:
-            self.resize(980, 680)
+            w = max(840, min(1140, int(avail.width() * 0.80)))
+            h = max(580, min(780, int(avail.height() * 0.82)))
+        self.widget.setMinimumSize(w, h)
 
-        bg = "#1E1F22" if is_dark else "#FFFFFF"
-        bd = "#3A3A3A" if is_dark else "#D4D4D4"
-        fg = "#F8FAFC" if is_dark else "#111827"
-        sub = "#94A3B8" if is_dark else "#64748B"
-
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(12, 12, 12, 12)
-
-        card = QFrame()
-        card.setStyleSheet(f"QFrame {{ background-color: {bg}; border: 1px solid {bd}; border-radius: 14px; }}")
-        cl = QVBoxLayout(card)
-        cl.setContentsMargins(20, 16, 20, 16)
-        cl.setSpacing(12)
-
-        hdr = QHBoxLayout()
-        title_box = QVBoxLayout()
-        title_box.setSpacing(2)
-        lbl_t = QLabel("游戏库")
-        lbl_t.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {fg}; border: none;")
-        lbl_s = QLabel("单击预览选中，双击应用为当前目标游戏 · 支持自定义封面、收藏、分组与滚轮缩放")
-        lbl_s.setStyleSheet(f"font-size: 11px; color: {sub}; border: none;")
-        title_box.addWidget(lbl_t)
-        title_box.addWidget(lbl_s)
-        hdr.addLayout(title_box, 1)
-
-        btn_x = QPushButton("")
-        btn_x.setIcon(fluent_icon("close", sub, size=14))
-        btn_x.setIconSize(QSize(14, 14))
-        btn_x.setFixedSize(28, 28)
-        btn_x.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_x.setStyleSheet(
-            f"QPushButton {{ background: transparent; border: none; border-radius: 6px; }}"
-            "QPushButton:hover { background: rgba(239,68,68,0.16); }"
-        )
-        btn_x.clicked.connect(self.reject)
-        hdr.addWidget(btn_x)
-        cl.addLayout(hdr)
+        self.viewLayout.addWidget(SubtitleLabel("游戏库", self))
+        self.viewLayout.addWidget(CaptionLabel("单击预览选中，双击应用为当前目标游戏 · 支持自定义封面、收藏、分组与滚轮缩放", self))
 
         self.library = DLSSSwapperGameLibraryWidget(
             mode=mode,
             compact_mode=False,
             show_action_buttons=False,
-            is_dark=is_dark,
-            parent=card,
+            is_dark=eff_dark,
+            parent=self.widget,
         )
         self.library.set_games(games, selected_exe)
         self.library.game_selected.connect(self._on_selected)
         self.library.game_activated.connect(self._on_activated)
-        cl.addWidget(self.library, 1)
+        self.viewLayout.addWidget(self.library, 1)
 
-        foot = QHBoxLayout()
-        self.lbl_picked = QLabel("请选择一款游戏")
-        self.lbl_picked.setStyleSheet(f"color: {sub}; font-size: 12px; border: none;")
-        foot.addWidget(self.lbl_picked, 1)
+        self.lbl_picked = CaptionLabel("请选择一款游戏", self)
+        self.viewLayout.addWidget(self.lbl_picked)
 
-        btn_cancel = QPushButton("取消")
-        btn_cancel.setFixedHeight(34)
-        btn_cancel.setStyleSheet(
-            f"QPushButton {{ background: transparent; color: {fg}; border: 1px solid {bd}; border-radius: 6px; padding: 0 18px; }}"
-        )
-        btn_cancel.clicked.connect(self.reject)
-        foot.addWidget(btn_cancel)
-
-        self.btn_confirm = QPushButton("确认选择")
-        self.btn_confirm.setFixedHeight(34)
-        self.btn_confirm.setEnabled(False)
-        self.btn_confirm.setStyleSheet(
-            "QPushButton { background-color: #0078D4; color: #FFFFFF; border: none; border-radius: 6px; padding: 0 22px; font-weight: 600; }"
-            "QPushButton:hover { background-color: #198CE6; }"
-            "QPushButton:disabled { background-color: #555555; }"
-        )
-        self.btn_confirm.clicked.connect(self.accept)
-        foot.addWidget(self.btn_confirm)
-
-        cl.addLayout(foot)
-        outer.addWidget(card)
+        self.yesButton.setText("确认选择")
+        self.cancelButton.setText("取消")
+        self.yesButton.setEnabled(False)
+        self.btn_confirm = self.yesButton
 
     def _on_selected(self, game: GameInfo):
         self.picked_game = game

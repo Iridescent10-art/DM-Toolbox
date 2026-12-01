@@ -640,24 +640,28 @@ class DownloadIncrementalWorker(QThread):
         self.finished.emit(True, str(self.work_dir), "")
 
 
-class AppUpdateDialog(QDialog):
+class AppUpdateDialog(
+    __import__("qfluentwidgets").MessageBoxBase
+):
     """
-    Modern Fluent Dialog for DM-Toolbox Application Updates.
-    Allows viewing all GitHub releases, selecting any target release, intelligent mirror speed testing,
-    auto-selection, automatic failover, and crash-proof cancellation.
+    Native Fluent Dialog for DM-Toolbox Application Updates (MessageBoxBase).
+    Zero hand-written QSS; preserves all public attributes and worker lifecycle hooks.
     """
-    def __init__(self, parent=None, is_dark: Optional[bool] = None, preloaded_releases: Optional[List[Dict[str, Any]]] = None):
-        super().__init__(parent)
-        if is_dark is None:
-            self.is_dark = (get_global_theme() == "dark")
-        else:
-            self.is_dark = is_dark
 
-        self.setWindowTitle("DM工具箱 - 软件更新")
-        self.setFixedSize(740, 660)
-        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self._drag_pos = None
+    def __init__(self, parent=None, is_dark: Optional[bool] = None, preloaded_releases: Optional[List[Dict[str, Any]]] = None):
+        from qfluentwidgets import isDarkTheme
+        host = (parent.window() if (parent is not None and hasattr(parent, "window")) else None) or QApplication.activeWindow()
+        owned = None
+        if host is None:
+            owned = QWidget()
+            owned.resize(960, 760)
+            host = owned
+        super().__init__(host)
+        self._owned_host = owned
+        self.is_dark = isDarkTheme() if is_dark is None else bool(is_dark)
+
+        self.widget.setMinimumSize(720, 620)
+        self.widget.resize(740, 650)
 
         self.updater_cfg = get_updater_config()
         self.releases_data: List[Dict[str, Any]] = preloaded_releases or []
@@ -687,72 +691,24 @@ class AppUpdateDialog(QDialog):
         else:
             self._start_fetch_releases()
 
-        # Initiate background mirror speed test
         self.start_mirror_speed_test()
 
-    def mousePressEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and event.position().y() < 56:
-            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
-            event.accept()
-            return
-        super().mousePressEvent(event)
-
-    def mouseMoveEvent(self, event):
-        if event.buttons() == Qt.MouseButton.LeftButton and self._drag_pos is not None:
-            self.move(event.globalPosition().toPoint() - self._drag_pos)
-            event.accept()
-            return
-        super().mouseMoveEvent(event)
-
-    def mouseReleaseEvent(self, event):
-        self._drag_pos = None
-        super().mouseReleaseEvent(event)
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        try:
-            from common.fluent_icons import animate_dialog_entrance
-            animate_dialog_entrance(self, duration_ms=155)
-        except Exception:
-            pass
-
     def _init_ui(self):
-        from common.fluent_icons import fluent_icon, fluent_pixmap
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(10, 10, 10, 10)
+        from qfluentwidgets import (
+            BodyLabel, CaptionLabel, CheckBox, ComboBox, FluentIcon as FIF, InfoBadge,
+            InfoLevel, ProgressBar, PushButton, SimpleCardWidget, StrongBodyLabel,
+            SubtitleLabel, TextBrowser,
+        )
 
-        self._root_card = QFrame(self)
-        self._root_card.setObjectName("UpdateDialogRoot")
-        outer.addWidget(self._root_card)
+        self.viewLayout.setContentsMargins(24, 20, 24, 12)
+        self.viewLayout.setSpacing(12)
 
-        main_layout = QVBoxLayout(self._root_card)
-        main_layout.setContentsMargins(22, 18, 22, 18)
-        main_layout.setSpacing(12)
+        self.viewLayout.addWidget(SubtitleLabel("软件在线更新", self))
 
-        # 0. Frameless WinUI 3 Title Row
-        top_bar = QHBoxLayout()
-        top_bar.setSpacing(10)
-        ico_top = QLabel(self._root_card)
-        ico_top.setPixmap(fluent_pixmap("cloud", "#60CDFF" if self.is_dark else "#0067C0", size=18))
-        top_bar.addWidget(ico_top)
-        lbl_win_title = QLabel("软件在线更新", self._root_card)
-        lbl_win_title.setStyleSheet("font-size: 14px; font-weight: 700; background: transparent; border: none;")
-        top_bar.addWidget(lbl_win_title)
-        top_bar.addStretch()
-        self.btn_top_close = QPushButton(self._root_card)
-        self.btn_top_close.setObjectName("TopCloseBtn")
-        self.btn_top_close.setIcon(fluent_icon("close", "#B3B3B3" if self.is_dark else "#555555", size=14))
-        self.btn_top_close.setFixedSize(30, 30)
-        self.btn_top_close.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_top_close.clicked.connect(self._on_close_clicked)
-        top_bar.addWidget(self.btn_top_close)
-        main_layout.addLayout(top_bar)
-
-        # 1. Header Card (App Icon, Title, Current Version)
-        h_card = QFrame(self._root_card)
-        h_card.setObjectName("HeaderCard")
+        # 1. Header summary card
+        h_card = SimpleCardWidget(self.widget)
         h_layout = QHBoxLayout(h_card)
-        h_layout.setContentsMargins(14, 12, 14, 12)
+        h_layout.setContentsMargins(16, 12, 16, 12)
         h_layout.setSpacing(12)
 
         icon_lbl = QLabel(h_card)
@@ -764,85 +720,66 @@ class AppUpdateDialog(QDialog):
 
         title_vbox = QVBoxLayout()
         title_vbox.setSpacing(2)
-        lbl_app_name = QLabel(f"{APP_NAME} · 版本管理", h_card)
-        lbl_app_name.setStyleSheet("font-size: 15px; font-weight: 700; background: transparent; border: none;")
-        self.lbl_current_ver = QLabel(f"当前安装版本: v{APP_VERSION}", h_card)
-        self.lbl_current_ver.setStyleSheet(f"font-size: 12px; color: {'#B8B8B8' if self.is_dark else '#555555'}; background: transparent; border: none;")
-        title_vbox.addWidget(lbl_app_name)
+        title_vbox.addWidget(StrongBodyLabel(f"{APP_NAME} · 版本管理", h_card))
+        self.lbl_current_ver = CaptionLabel(f"当前安装版本: v{APP_VERSION}", h_card)
         title_vbox.addWidget(self.lbl_current_ver)
         h_layout.addLayout(title_vbox, 1)
 
-        # Status badge
-        self.badge_status = QLabel("正在检查最新版本...", h_card)
-        self.badge_status.setStyleSheet("font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 6px;")
+        self.badge_status = InfoBadge("正在检查最新版本...", h_card, InfoLevel.ATTENTION)
         h_layout.addWidget(self.badge_status)
-        main_layout.addWidget(h_card)
+        self.viewLayout.addWidget(h_card)
 
-        # 2. Release Selection Row
+        # 2. Release selection
         ver_row = QHBoxLayout()
         ver_row.setSpacing(10)
-        lbl_sel = QLabel("选择更新版本:", self._root_card)
-        lbl_sel.setObjectName("StrongLabel")
-        lbl_sel.setFixedWidth(92)
+        lbl_sel = BodyLabel("选择更新版本:", self.widget)
+        lbl_sel.setFixedWidth(96)
         ver_row.addWidget(lbl_sel)
 
-        self.combo_versions = QComboBox(self._root_card)
-        self.combo_versions.setMinimumHeight(34)
+        self.combo_versions = ComboBox(self.widget)
+        self.combo_versions.setMinimumWidth(360)
         self.combo_versions.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.combo_versions.currentIndexChanged.connect(self._on_version_selected)
         ver_row.addWidget(self.combo_versions, 1)
 
-        self.btn_refresh = QPushButton("重新检查", self._root_card)
-        self.btn_refresh.setIcon(fluent_icon("refresh", "#EAEAEA" if self.is_dark else "#1F1F1F", size=14))
-        self.btn_refresh.setMinimumHeight(34)
-        self.btn_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_refresh = PushButton("重新检查", self.widget, FIF.SYNC)
         self.btn_refresh.clicked.connect(self._start_fetch_releases)
         ver_row.addWidget(self.btn_refresh)
+        self.viewLayout.addLayout(ver_row)
 
-        main_layout.addLayout(ver_row)
-
-        # 3. Release Metadata Row (Date & Size — never clips)
+        # 3. Release metadata
         self.meta_box = QHBoxLayout()
         self.meta_box.setSpacing(14)
-        self.lbl_rel_date = QLabel("发布时间: --", self._root_card)
-        self.lbl_rel_date.setStyleSheet(f"font-size: 12px; color: {'#C6C6C6' if self.is_dark else '#555555'};")
-        self.lbl_rel_size = QLabel("安装包大小: --", self._root_card)
-        self.lbl_rel_size.setStyleSheet(f"font-size: 12px; color: {'#C6C6C6' if self.is_dark else '#555555'};")
+        self.lbl_rel_date = CaptionLabel("发布时间: --", self.widget)
+        self.lbl_rel_size = CaptionLabel("安装包大小: --", self.widget)
         self.lbl_rel_size.setWordWrap(True)
         self.meta_box.addWidget(self.lbl_rel_date, 0)
         self.meta_box.addWidget(self.lbl_rel_size, 1)
-        main_layout.addLayout(self.meta_box)
+        self.viewLayout.addLayout(self.meta_box)
 
-        # 4. Changelog Text Area
-        lbl_notes = QLabel("版本更新日志与特性", self._root_card)
-        lbl_notes.setObjectName("StrongLabel")
-        main_layout.addWidget(lbl_notes)
-
-        self.text_notes = QTextBrowser(self._root_card)
+        # 4. Changelog
+        self.viewLayout.addWidget(StrongBodyLabel("版本更新日志与特性", self.widget))
+        self.text_notes = TextBrowser(self.widget)
         self.text_notes.setOpenExternalLinks(True)
         self.text_notes.setMinimumHeight(145)
-        main_layout.addWidget(self.text_notes, 1)
+        self.viewLayout.addWidget(self.text_notes, 1)
 
-        # 5. Mirror Sources & Settings Card
-        settings_card = QFrame(self._root_card)
-        settings_card.setObjectName("SettingsCard")
+        # 5. Mirrors & Auto-check card
+        settings_card = SimpleCardWidget(self.widget)
         s_layout = QVBoxLayout(settings_card)
-        s_layout.setContentsMargins(14, 12, 14, 12)
+        s_layout.setContentsMargins(16, 12, 16, 12)
         s_layout.setSpacing(8)
 
         mirror_row = QHBoxLayout()
         mirror_row.setSpacing(8)
-        lbl_mirror = QLabel("下载加速镜像源:", settings_card)
-        lbl_mirror.setObjectName("StrongLabel")
+        lbl_mirror = BodyLabel("下载加速镜像源:", settings_card)
         lbl_mirror.setFixedWidth(112)
         mirror_row.addWidget(lbl_mirror)
 
-        self.combo_mirror = QComboBox(settings_card)
-        self.combo_mirror.setMinimumHeight(32)
+        self.combo_mirror = ComboBox(settings_card)
         self.combo_mirror.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         for m in MIRROR_SOURCES:
-            self.combo_mirror.addItem(m["name"], m["id"])
-
+            self.combo_mirror.addItem(m["name"], userData=m["id"])
         saved_mirror_id = self.updater_cfg.get("mirror_id", "auto")
         idx_m = self.combo_mirror.findData(saved_mirror_id)
         if idx_m >= 0:
@@ -850,89 +787,60 @@ class AppUpdateDialog(QDialog):
         self.combo_mirror.currentIndexChanged.connect(self._on_mirror_selection_changed)
         mirror_row.addWidget(self.combo_mirror, 1)
 
-        self.btn_speed_test = QPushButton("重新测速", settings_card)
-        self.btn_speed_test.setIcon(fluent_icon("bolt", "#EAEAEA" if self.is_dark else "#1F1F1F", size=13))
-        self.btn_speed_test.setFixedWidth(104)
-        self.btn_speed_test.setMinimumHeight(32)
-        self.btn_speed_test.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_speed_test = PushButton("重新测速", settings_card, FIF.SPEED_HIGH)
         self.btn_speed_test.setToolTip("重新对所有镜像加速节点发起并行测速，并自动优选最快节点")
         self.btn_speed_test.clicked.connect(self.start_mirror_speed_test)
         mirror_row.addWidget(self.btn_speed_test)
         s_layout.addLayout(mirror_row)
 
-        self.lbl_mirror_status = QLabel("正在自动测试各镜像源延迟并优选最快可用节点...", settings_card)
-        self.lbl_mirror_status.setStyleSheet(f"font-size: 12px; color: {'#6CCB5F' if self.is_dark else '#0F7B0F'}; font-weight: 600;")
+        self.lbl_mirror_status = CaptionLabel("正在自动测试各镜像源延迟并优选最快可用节点...", settings_card)
+        self.lbl_mirror_status.setWordWrap(True)
         s_layout.addWidget(self.lbl_mirror_status)
 
-        auto_row = QHBoxLayout()
-        self.chk_auto_check = QCheckBox("每次开启软件自动在后台检查更新（发现新版将在主页顶部提示）", settings_card)
+        self.chk_auto_check = CheckBox("每次开启软件自动在后台检查更新（发现新版将在主页提示）", settings_card)
         self.chk_auto_check.setChecked(self.updater_cfg.get("auto_check", True))
-        self.chk_auto_check.setCursor(Qt.CursorShape.PointingHandCursor)
         self.chk_auto_check.stateChanged.connect(self._save_options)
-        auto_row.addWidget(self.chk_auto_check)
-        auto_row.addStretch()
-        s_layout.addLayout(auto_row)
+        s_layout.addWidget(self.chk_auto_check)
+        self.viewLayout.addWidget(settings_card)
 
-        main_layout.addWidget(settings_card)
-
-        # 6. Download Progress Bar Area (Hidden by default)
-        self.progress_frame = QFrame(self._root_card)
+        # 6. Progress area
+        self.progress_frame = QWidget(self.widget)
         self.progress_frame.setVisible(False)
         p_layout = QVBoxLayout(self.progress_frame)
         p_layout.setContentsMargins(0, 4, 0, 4)
         p_layout.setSpacing(6)
-
-        self.lbl_progress = QLabel("准备下载...", self.progress_frame)
-        self.lbl_progress.setStyleSheet("font-size: 12px; font-weight: 600;")
+        self.lbl_progress = CaptionLabel("准备下载...", self.progress_frame)
         p_layout.addWidget(self.lbl_progress)
-
-        self.bar_download = QProgressBar(self.progress_frame)
+        self.bar_download = ProgressBar(self.progress_frame)
         self.bar_download.setRange(0, 100)
         self.bar_download.setValue(0)
-        self.bar_download.setMinimumHeight(8)
-        self.bar_download.setMaximumHeight(8)
-        self.bar_download.setTextVisible(False)
         p_layout.addWidget(self.bar_download)
-        main_layout.addWidget(self.progress_frame)
+        self.viewLayout.addWidget(self.progress_frame)
 
-        # 7. Bottom Action Buttons
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(10)
-
-        self.btn_web = QPushButton("Release 网页", self._root_card)
-        self.btn_web.setIcon(fluent_icon("external_link", "#EAEAEA" if self.is_dark else "#1F1F1F", size=14))
-        self.btn_web.setMinimumHeight(36)
-        self.btn_web.setCursor(Qt.CursorShape.PointingHandCursor)
+        # 7. Footer bar (using MessageBoxBase buttonGroup)
+        self.btn_web = PushButton("Release 网页", self.buttonGroup, FIF.LINK)
         self.btn_web.setToolTip("在浏览器中打开 GitHub Release 发布页面")
         self.btn_web.clicked.connect(self._open_web_releases)
-        btn_row.addWidget(self.btn_web)
 
-        btn_row.addStretch()
-
-        self.btn_download_full = QPushButton("完整包安装", self._root_card)
-        self.btn_download_full.setMinimumHeight(36)
-        self.btn_download_full.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_download_full = PushButton("完整包安装", self.buttonGroup, FIF.DOWNLOAD)
         self.btn_download_full.setVisible(False)
         self.btn_download_full.clicked.connect(self._start_full_download)
-        btn_row.addWidget(self.btn_download_full)
 
-        self.btn_download = QPushButton("立即下载安装", self._root_card)
-        self.btn_download.setIcon(fluent_icon("download", "#FFFFFF", size=14))
-        self.btn_download.setObjectName("PrimaryButton")
-        self.btn_download.setMinimumHeight(36)
-        self.btn_download.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_download = self.yesButton
+        self.btn_download.setText("立即下载安装")
+        self.btn_download.setIcon(FIF.DOWNLOAD)
         self.btn_download.setEnabled(False)
+        self.btn_download.clicked.disconnect()
         self.btn_download.clicked.connect(self._start_download)
-        btn_row.addWidget(self.btn_download)
 
-        self.btn_close = QPushButton("关闭", self._root_card)
-        self.btn_close.setMinimumHeight(36)
-        self.btn_close.setMinimumWidth(76)
-        self.btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_close = self.cancelButton
+        self.btn_close.setText("关闭")
+        self.btn_close.clicked.disconnect()
         self.btn_close.clicked.connect(self._on_close_clicked)
-        btn_row.addWidget(self.btn_close)
 
-        main_layout.addLayout(btn_row)
+        self.buttonLayout.insertWidget(0, self.btn_web)
+        self.buttonLayout.insertStretch(1, 1)
+        self.buttonLayout.insertWidget(2, self.btn_download_full)
 
     def _save_options(self):
         self.updater_cfg["mirror_id"] = self.combo_mirror.currentData()
@@ -1064,117 +972,26 @@ class AppUpdateDialog(QDialog):
         return candidates
 
     def _apply_style(self):
-        from common.fluent_icons import fluent_controls_qss, fluent_palette
-        pal = fluent_palette(self.is_dark)
-        bg_color = pal["bg0"]
-        card_bg = "#2B2B2B" if self.is_dark else "#FFFFFF"
-        card_border = "#3A3A3A" if self.is_dark else "#E3E3E3"
-        text_color = pal["text"]
-
-        if self.is_dark:
-            self.badge_status.setStyleSheet(
-                "color: #6CCB5F; background-color: rgba(108, 203, 95, 0.14); "
-                "border: 1px solid rgba(108, 203, 95, 0.30); padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 700;"
-            )
-        else:
-            self.badge_status.setStyleSheet(
-                "color: #0F7B0F; background-color: #ECFDF5; "
-                "border: 1px solid #A7F3D0; padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 700;"
-            )
-
-        self.setStyleSheet(
-            fluent_controls_qss(self.is_dark) + f"""
-            QFrame#UpdateDialogRoot {{
-                background-color: {bg_color};
-                border: 1px solid {pal['border_strong']};
-                border-radius: 10px;
-                color: {text_color};
-                font-family: 'Microsoft YaHei UI', 'Segoe UI', sans-serif;
-            }}
-            QFrame#HeaderCard, QFrame#SettingsCard {{
-                background-color: {card_bg};
-                border: 1px solid {card_border};
-                border-radius: 8px;
-            }}
-            QLabel {{
-                color: {text_color};
-                background: transparent;
-                border: none;
-            }}
-            QLabel#StrongLabel {{
-                font-size: 12px;
-                font-weight: 700;
-                color: {text_color};
-            }}
-            QTextBrowser {{
-                background-color: {card_bg};
-                color: {text_color};
-                border: 1px solid {card_border};
-                border-radius: 8px;
-                padding: 12px;
-            }}
-            QPushButton {{
-                background-color: {pal['bg2']};
-                color: {text_color};
-                border: 1px solid {pal['border_strong']};
-                border-radius: 6px;
-                padding: 6px 14px;
-                font-size: 12px;
-                font-weight: 600;
-            }}
-            QPushButton:hover {{
-                background-color: {pal['hover']};
-                border-color: {pal['accent']};
-            }}
-            QPushButton#TopCloseBtn {{
-                background: transparent;
-                border: none;
-                border-radius: 6px;
-                padding: 0px;
-            }}
-            QPushButton#TopCloseBtn:hover {{
-                background-color: #C42B1C;
-            }}
-            QProgressBar {{
-                background-color: {'#383838' if self.is_dark else '#E3E3E3'};
-                border: none;
-                border-radius: 4px;
-            }}
-            QProgressBar::chunk {{
-                background-color: {pal['accent']};
-                border-radius: 4px;
-            }}
-            QPushButton#PrimaryButton {{
-                background-color: {pal['accent_solid']};
-                color: #FFFFFF;
-                border: none;
-                font-weight: 600;
-            }}
-            QPushButton#PrimaryButton:hover {{
-                background-color: {pal['accent_hover']};
-            }}
-            QPushButton#PrimaryButton:disabled {{
-                background-color: {'#383838' if self.is_dark else '#D8D8D8'};
-                color: {pal['text_muted']};
-            }}
-        """
-        )
+        # Theme and accent colours are managed natively by qfluentwidgets.
+        return
 
     def _start_fetch_releases(self):
+        from qfluentwidgets import InfoLevel
         self.btn_refresh.setEnabled(False)
         self.badge_status.setText("正在查询 GitHub Releases...")
-        self.badge_status.setStyleSheet("color: #EAB308; background-color: #713F12; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 700;" if self.is_dark else "color: #D97706; background-color: #FEF3C7; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 700;")
+        self.badge_status.setLevel(InfoLevel.WARNING)
 
         self.fetch_worker = CheckUpdateWorker()
         self.fetch_worker.finished.connect(self._on_releases_fetched)
         self.fetch_worker.start()
 
     def _on_releases_fetched(self, success: bool, releases: list, err: str):
+        from qfluentwidgets import InfoLevel
         self.btn_refresh.setEnabled(True)
         if not success or not releases:
             self.badge_status.setText("获取失败")
-            self.badge_status.setStyleSheet("color: #EF4444; background-color: #450A0A; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 700;" if self.is_dark else "color: #DC2626; background-color: #FEE2E2; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 700;")
-            self.text_notes.setHtml(f"<p style='color: #EF4444;'><b>获取版本列表失败:</b> {err}</p><p>请检查网络连接或稍后点击『重新检查』。</p>")
+            self.badge_status.setLevel(InfoLevel.ERROR)
+            self.text_notes.setHtml(f"<p><b>获取版本列表失败:</b> {err}</p><p>请检查网络连接或稍后点击『重新检查』。</p>")
             return
 
         self.releases_data = releases
@@ -1187,10 +1004,10 @@ class AppUpdateDialog(QDialog):
 
         if has_new:
             self.badge_status.setText(f"发现新版本 ({latest_tag})")
-            self.badge_status.setStyleSheet("color: #FBBF24; background-color: #78350F; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 700;" if self.is_dark else "color: #B45309; background-color: #FEF3C7; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 700;")
+            self.badge_status.setLevel(InfoLevel.WARNING)
         else:
             self.badge_status.setText(f"已是最新版本 (v{APP_VERSION})")
-            self.badge_status.setStyleSheet("color: #8FE3B0; background-color: #1E3A2F; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 700;" if self.is_dark else "color: #16A34A; background-color: #DCFCE7; padding: 4px 10px; border-radius: 8px; font-size: 12px; font-weight: 700;")
+            self.badge_status.setLevel(InfoLevel.SUCCESS)
 
         for idx, r in enumerate(releases):
             tag = r.get("tag_name", "Unknown")
@@ -1200,11 +1017,9 @@ class AppUpdateDialog(QDialog):
                 display_text += " (最新)"
             if name and name != tag:
                 display_text += f" · {name}"
-            self.combo_versions.addItem(display_text, r)
+            self.combo_versions.addItem(display_text, userData=r)
 
         self.combo_versions.blockSignals(False)
-
-        # Select top release by default
         if self.combo_versions.count() > 0:
             self.combo_versions.setCurrentIndex(0)
             self._on_version_selected(0)

@@ -59,9 +59,17 @@ class GameDetailInjectDialog(MessageBoxBase):
         on_open_rhi: Optional[Callable[[GameInfo], None]] = None,
         parent: Optional[QWidget] = None,
     ):
+        owned_host = None
         if parent is None:
-            parent = QApplication.activeWindow() or QWidget()
-        super().__init__(parent.window() if hasattr(parent, "window") else parent)
+            host = QApplication.activeWindow()
+            if host is None:
+                owned_host = QWidget()
+                owned_host.resize(1024, 720)
+                host = owned_host
+        else:
+            host = parent.window() if hasattr(parent, "window") else parent
+        super().__init__(host)
+        self._owned_host = owned_host
         self.game = game
         self.is_dark = is_dark
         self.focus_section = focus_section

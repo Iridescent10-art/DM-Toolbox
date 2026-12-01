@@ -26,14 +26,21 @@ from qfluentwidgets import (
 )
 
 
-def _host_window(parent: Optional[QWidget]) -> QWidget:
+def _host_window(parent: Optional[QWidget]):
     w = None
     if parent is not None and hasattr(parent, "window"):
         try:
             w = parent.window()
         except Exception:
             w = None
-    return w or QApplication.activeWindow() or QWidget()
+    if w is not None:
+        return w, None
+    active = QApplication.activeWindow()
+    if active is not None:
+        return active, None
+    host = QWidget()
+    host.resize(960, 700)
+    return host, host
 
 
 class _FluentDropZone(SimpleCardWidget):
@@ -79,7 +86,9 @@ class RunningProcessPickerDialog(MessageBoxBase):
     """Lists running processes with a visible window; returns the chosen executable path."""
 
     def __init__(self, parent=None, is_dark: bool = True):
-        super().__init__(_host_window(parent))
+        host, owned = _host_window(parent)
+        super().__init__(host)
+        self._owned_host = owned
         self.is_dark = is_dark
         self._selected_path = ""
         self._all_rows: List[Dict[str, Any]] = []
@@ -167,7 +176,9 @@ class AddGameDialog(MessageBoxBase):
     """Smart add-game dialog. Sets `selected_exe_path` / `selected_game_name` on accept."""
 
     def __init__(self, is_dark: bool = True, initial_path: Optional[str] = None, parent: Optional[QWidget] = None):
-        super().__init__(_host_window(parent))
+        host, owned = _host_window(parent)
+        super().__init__(host)
+        self._owned_host = owned
         self.is_dark = is_dark
         self.selected_exe_path: Optional[str] = None
         self.selected_game_name: str = ""
@@ -300,7 +311,9 @@ class ModernRHIGuideDialog(MessageBoxBase):
     """ReShade / RHI path navigation assistant (copy exe path / folder path / open explorer)."""
 
     def __init__(self, parent=None, game_info=None, rhi_installer=None, is_dark: bool = False):
-        super().__init__(_host_window(parent))
+        host, owned = _host_window(parent)
+        super().__init__(host)
+        self._owned_host = owned
         self.game = game_info
         self.rhi = rhi_installer
         self.is_dark = is_dark
