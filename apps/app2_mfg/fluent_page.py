@@ -59,6 +59,14 @@ from dm_ui_core import (
     DM_THEME_SIGNAL,
 )
 from common.app_updater import MirrorSpeedTestWorker
+from common.addon_updater_core import (
+    CANCELLED_ERROR_MSG,
+    DownloadCancelToken,
+    DownloadSpeedTracker,
+    call_with_optional_cancel,
+    format_speed_text,
+)
+from common.fluent_dialogs import DMDownloadProgressCard
 from common.game_library_widget import DLSSSwapperGameLibraryWidget
 from common.game_detail_dialog import GameDetailInjectDialog
 from common.config_manager import detect_vram_overcommit
@@ -98,8 +106,10 @@ class _MFGSignals(QObject):
     patch_done = Signal(bool, str, str)  # ok, msg, actual_backend
     rollback_done = Signal(bool, str)
     catalog_ready = Signal(str, bool, list, str)
+    comp_download_progress = Signal(str, int, int, float)  # backend_key, dl, total, speed_bps
     comp_download_done = Signal(str, bool, str)
     batch_progress = Signal(str)
+    batch_dl_progress = Signal(str, int, int, str, int, int, float)  # key, idx, total_n, stage, dl, total, spd
     batch_done = Signal(int, int, int, dict)  # ok, skipped, failed, refreshed remote cache
 
 
@@ -129,10 +139,14 @@ class MFGModulePage(DMModulePage):
         self._signals.patch_done.connect(self._on_patch_done)
         self._signals.rollback_done.connect(self._on_rollback_done)
         self._signals.catalog_ready.connect(self._on_catalog_ready)
+        self._signals.comp_download_progress.connect(self._on_comp_download_progress)
         self._signals.comp_download_done.connect(self._on_comp_download_done)
         self._signals.batch_progress.connect(self._on_batch_progress)
+        self._signals.batch_dl_progress.connect(self._on_batch_dl_progress)
         self._signals.batch_done.connect(self._on_batch_done)
         self._batch_running = False
+        self._active_cancel_token: Optional[DownloadCancelToken] = None
+        self._active_single_backend: Optional[str] = None
 
         self.speed_test_worker: Optional[MirrorSpeedTestWorker] = None
         self.mirror_speed_results: Dict[str, Any] = {}
@@ -432,6 +446,10 @@ class MFGModulePage(DMModulePage):
         top_bar.addWidget(btn_open_cache)
         comp_col.addLayout(top_bar)
 
+        self.dl_progress_card = DMDownloadProgressCard(comp_card)
+        self.dl_progress_card.cancelled.connect(self._cancel_active_download)
+        comp_col.addWidget(self.dl_progress_card)
+
         specs = [
             (BackendType.STANDALONE, "模式 A · dashdogy MFG-Unlocker"),
             (BackendType.OPTISCALER_FSR, "模式 B · OptiScaler (XeSS / FSR)"),
@@ -476,6 +494,7 @@ class MFGModulePage(DMModulePage):
                 "status": lbl_st,
                 "btn_chk": btn_chk,
                 "btn_apply": btn_apply,
+                "btn_imp": btn_imp,
             }
             comp_col.addWidget(row_card)
 
@@ -1097,20 +1116,44 @@ class MFGModulePage(DMModulePage):
                         break
             combo.blockSignals(False)
 
-    def _set_batch_enabled(self, enabled: bool) -> None:
+    def _is_downloading(self) -> bool:
+        return bool(self._batch_running or self._active_single_backend is not None)
+
+    def _set_batch_enabled(self, enabled: bool, active_single_key: Optional[str] = None) -> None:
         self.btn_check_all.setEnabled(enabled)
         self.btn_update_all.setEnabled(enabled)
-        for row in self._comp_rows.values():
+        for k, row in self._comp_rows.items():
             row["btn_chk"].setEnabled(enabled)
-            row["btn_apply"].setEnabled(enabled)
+            row["btn_imp"].setEnabled(enabled)
+            if active_single_key is not None and k == active_single_key:
+                row["btn_apply"].setEnabled(True)
+                row["btn_apply"].setText("取消")
+            else:
+                row["btn_apply"].setEnabled(enabled)
+                if enabled:
+                    row["btn_apply"].setText("应用/下载")
+
+    def _cancel_active_download(self) -> None:
+        token = self._active_cancel_token
+        if token is not None and not token.is_cancelled:
+            token.cancel()
+            if hasattr(self, "dl_progress_card"):
+                self.dl_progress_card.mark_cancelling()
+            if self._active_single_backend and self._active_single_backend in self._comp_rows:
+                row = self._comp_rows[self._active_single_backend]
+                row["btn_apply"].setEnabled(False)
+                row["btn_apply"].setText("取消中...")
+                row["status"].setText("正在取消...")
 
     def _update_all_components(self) -> None:
         """Background: auto-check (concurrently) if needed, then download every outdated/missing component."""
-        if self._batch_running:
+        if self._is_downloading():
             return
+        token = DownloadCancelToken()
+        self._active_cancel_token = token
         self._batch_running = True
         self._set_batch_enabled(False)
-        self._show_state_tip("一键全部更新", "正在准备...")
+        self.dl_progress_card.start_task("一键全部更新", "正在检查云端最新版本...")
         prefix = self._get_mirror_prefix()
         rows = [(k, r["backend"], r["title"]) for k, r in self._comp_rows.items()]
         cache = {k: list(v) for k, v in self._remote_releases_cache.items()}
@@ -1119,65 +1162,127 @@ class MFGModulePage(DMModulePage):
             from concurrent.futures import ThreadPoolExecutor
             ok_n = skip_n = fail_n = 0
             failed: list = []
+            cancelled = False
             try:
                 missing = [x for x in rows if x[0] not in cache]
 
                 def _fetch(x):
                     k, b, t = x
+                    if token.is_cancelled:
+                        return k, (False, [], CANCELLED_ERROR_MSG)
                     self._signals.batch_progress.emit(f"检查云端版本：{t}")
                     return k, self.updater.fetch_available_releases(b, mirror_prefix=prefix, max_results=12)
 
-                if missing:
+                if missing and not token.is_cancelled:
                     with ThreadPoolExecutor(max_workers=min(5, len(missing))) as ex:
                         for k, (ok, rels, _err) in ex.map(_fetch, missing):
                             if ok and rels:
                                 cache[k] = rels
-                for k, b, t in rows:
-                    rels = cache.get(k)
-                    if not rels:
-                        fail_n += 1
-                        failed.append(k)
-                        continue
-                    local = self.updater.get_cached_versions(b)
-                    has_local = bool(local.get("versions"))
-                    newest = rels[0]
-                    if has_local and not newest.get("is_newer"):
-                        skip_n += 1
-                        continue
-                    self._signals.batch_progress.emit(f"更新 {t} → {newest.get('tag_name', '')}")
-                    ok, _msg = self.updater.download_and_cache(b, newest, mirror_prefix=prefix)
-                    if ok:
-                        ok_n += 1
-                    else:
-                        fail_n += 1
-                        failed.append(k)
+
+                if token.is_cancelled:
+                    cancelled = True
+                else:
+                    todo: list = []
+                    for k, b, t in rows:
+                        rels = cache.get(k)
+                        if not rels:
+                            fail_n += 1
+                            failed.append(k)
+                            continue
+                        local = self.updater.get_cached_versions(b)
+                        has_local = bool(local.get("versions"))
+                        newest = rels[0]
+                        if has_local and not newest.get("is_newer"):
+                            skip_n += 1
+                            continue
+                        todo.append((k, b, t, newest))
+
+                    total_steps = len(todo)
+                    for step_idx, (k, b, t, newest) in enumerate(todo, start=1):
+                        if token.is_cancelled:
+                            cancelled = True
+                            break
+                        tag = newest.get("tag_name", "")
+                        stage = f"({step_idx}/{total_steps}) 正在更新 {t} → {tag}"
+                        self._signals.batch_dl_progress.emit(k, step_idx, total_steps, stage, 0, 0, 0.0)
+                        tracker = DownloadSpeedTracker()
+
+                        def _prog(dl: int, total: int, _k=k, _idx=step_idx, _tot=total_steps, _stg=stage, _trk=tracker):
+                            spd = _trk.update(dl, total)
+                            if spd is not None:
+                                self._signals.batch_dl_progress.emit(_k, _idx, _tot, _stg, dl, total, spd)
+
+                        ok, msg = call_with_optional_cancel(
+                            self.updater.download_and_cache,
+                            b, newest, mirror_prefix=prefix, progress_cb=_prog, cancel_check=token,
+                        )
+                        if token.is_cancelled or msg == CANCELLED_ERROR_MSG:
+                            cancelled = True
+                            break
+                        if ok:
+                            ok_n += 1
+                        else:
+                            fail_n += 1
+                            failed.append(k)
             except Exception:
-                fail_n += 1
+                if token.is_cancelled:
+                    cancelled = True
+                else:
+                    fail_n += 1
             cache["__failed__"] = failed
+            cache["__cancelled__"] = cancelled
             self._signals.batch_done.emit(ok_n, skip_n, fail_n, cache)
 
         threading.Thread(target=_worker, daemon=True).start()
 
     def _on_batch_progress(self, text: str) -> None:
-        if self._state_tip is not None:
-            self._state_tip.setContent(text)
+        if hasattr(self, "dl_progress_card") and self._batch_running:
+            self.dl_progress_card.set_indeterminate(text, "正在查询云端发布清单...")
+
+    def _on_batch_dl_progress(
+        self, backend_key: str, step_idx: int, total_steps: int,
+        stage: str, dl: int, total: int, speed: float
+    ) -> None:
+        if not self._batch_running:
+            return
+        self.dl_progress_card.lbl_title.setText(f"一键全部更新 ({step_idx}/{total_steps})")
+        if dl == 0 and total == 0:
+            self.dl_progress_card.set_indeterminate(stage, "正在连接下载服务器...")
+        else:
+            self.dl_progress_card.set_progress(dl, total, speed, stage=stage)
+        row = self._comp_rows.get(backend_key)
+        if row:
+            if total > 0:
+                pct = int(min(100, (dl * 100) / total))
+                row["status"].setText(f"{pct}% · {format_speed_text(speed)}")
+            elif dl > 0:
+                row["status"].setText(f"{dl / 1048576:.1f} MB · {format_speed_text(speed)}")
+            else:
+                row["status"].setText("连接中...")
 
     def _on_batch_done(self, ok_n: int, skip_n: int, fail_n: int, cache: dict) -> None:
         self._batch_running = False
+        self._active_cancel_token = None
+        cancelled = bool(cache.pop("__cancelled__", False))
         failed_keys = set(cache.pop("__failed__", []))
         self._remote_releases_cache.update(cache)
+        self.dl_progress_card.finish_task(hide=True)
         self._set_batch_enabled(True)
         for k, row in self._comp_rows.items():
             rels = self._remote_releases_cache.get(k)
-            if not rels:
+            if cancelled and k not in failed_keys:
+                row["status"].setText("已取消" if row["status"].text().endswith(("%", "B/s", "中...")) else row["status"].text())
+            elif not rels:
                 row["status"].setText("离线/失败")
             elif k in failed_keys:
                 row["status"].setText("更新失败")
             else:
                 row["status"].setText("已是最新")
         self._refresh_cache_summary()
+        if cancelled:
+            self.show_info("已取消更新", f"一键全部更新已取消（已完成 {ok_n} 项）。")
+            return
         summary = f"成功 {ok_n} 项 · 已是最新跳过 {skip_n} 项 · 失败 {fail_n} 项"
-        self._finish_state_tip("一键更新完成", summary)
         (self.show_warning if fail_n else self.show_success)("一键全部更新", summary)
 
     def _check_all_components(self) -> None:
@@ -1213,6 +1318,12 @@ class MFGModulePage(DMModulePage):
         self._refresh_cache_summary()
 
     def _apply_or_download_component(self, backend_key: str) -> None:
+        if self._active_single_backend == backend_key:
+            self._cancel_active_download()
+            return
+        if self._is_downloading():
+            self.show_info("下载进行中", "当前已有组件正在更新，请等待完成或先取消。")
+            return
         row = self._comp_rows.get(backend_key)
         if not row:
             return
@@ -1228,23 +1339,58 @@ class MFGModulePage(DMModulePage):
             return
 
         rel = data.get("release") or {}
-        row["btn_apply"].setEnabled(False)
-        row["status"].setText("下载中...")
+        tag = rel.get("tag_name", "")
+        token = DownloadCancelToken()
+        self._active_cancel_token = token
+        self._active_single_backend = backend_key
+        self._set_batch_enabled(False, active_single_key=backend_key)
+        row["status"].setText("连接中...")
+        self.dl_progress_card.start_task(f"正在更新 {row['title']}", f"目标版本：{tag}")
         prefix = self._get_mirror_prefix()
+        tracker = DownloadSpeedTracker()
 
         def _dl():
-            ok, msg = self.updater.download_and_cache(b_enum, rel, mirror_prefix=prefix)
+            def _prog(dl: int, total: int):
+                spd = tracker.update(dl, total)
+                if spd is not None:
+                    self._signals.comp_download_progress.emit(backend_key, dl, total, spd)
+
+            ok, msg = call_with_optional_cancel(
+                self.updater.download_and_cache,
+                b_enum, rel, mirror_prefix=prefix, progress_cb=_prog, cancel_check=token,
+            )
             self._signals.comp_download_done.emit(backend_key, ok, msg)
 
         threading.Thread(target=_dl, daemon=True).start()
 
-    def _on_comp_download_done(self, backend_key: str, ok: bool, msg: str) -> None:
+    def _on_comp_download_progress(self, backend_key: str, dl: int, total: int, speed: float) -> None:
+        if self._active_single_backend != backend_key:
+            return
         row = self._comp_rows.get(backend_key)
+        self.dl_progress_card.set_progress(dl, total, speed)
         if row:
+            if total > 0:
+                pct = int(min(100, (dl * 100) / total))
+                row["status"].setText(f"{pct}% · {format_speed_text(speed)}")
+            else:
+                row["status"].setText(f"{dl / 1048576:.1f} MB · {format_speed_text(speed)}")
+
+    def _on_comp_download_done(self, backend_key: str, ok: bool, msg: str) -> None:
+        self._active_single_backend = None
+        self._active_cancel_token = None
+        self.dl_progress_card.finish_task(hide=True)
+        self._set_batch_enabled(True)
+        row = self._comp_rows.get(backend_key)
+        cancelled = (msg == CANCELLED_ERROR_MSG)
+        if row:
+            row["btn_apply"].setText("应用/下载")
             row["btn_apply"].setEnabled(True)
-            row["status"].setText("已激活" if ok else "下载失败")
+            row["status"].setText("已取消" if cancelled else ("已激活" if ok else "下载失败"))
         self._refresh_cache_summary()
-        (self.show_success if ok else self.show_error)("组件更新", msg)
+        if cancelled:
+            self.show_info("已取消下载", f"已取消更新 {row['title'] if row else backend_key}。")
+        else:
+            (self.show_success if ok else self.show_error)("组件更新", msg)
 
     def _import_local_component(self, backend_key: str) -> None:
         row = self._comp_rows.get(backend_key)
@@ -1290,6 +1436,11 @@ class MFGModulePage(DMModulePage):
 
     def cleanup(self) -> None:
         self._scan_cancelled = True
+        if self._active_cancel_token is not None:
+            try:
+                self._active_cancel_token.cancel()
+            except Exception:
+                pass
         self._debounce_timer.stop()
         self._release_ini_watcher()
         self._close_state_tip()

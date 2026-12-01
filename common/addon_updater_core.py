@@ -25,8 +25,141 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from ctypes import wintypes
+import inspect
+import threading
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+
+CANCELLED_ERROR_MSG = "用户已取消下载"
+
+
+class DownloadCancelledError(Exception):
+    """Raised internally when a download is cancelled by the user."""
+
+
+class DownloadCancelToken:
+    """Thread-safe cancellation token that also closes active HTTP responses immediately."""
+
+    def __init__(self) -> None:
+        self._cancelled = False
+        self._lock = threading.Lock()
+        self._active_resp: Any = None
+
+    def __call__(self) -> bool:
+        return self._cancelled
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self._cancelled
+
+    def attach_response(self, resp: Any) -> None:
+        with self._lock:
+            self._active_resp = resp
+            already_cancelled = self._cancelled
+        if already_cancelled and resp is not None:
+            self._close_resp(resp)
+
+    def detach_response(self) -> None:
+        with self._lock:
+            self._active_resp = None
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._cancelled = True
+            resp = self._active_resp
+        if resp is not None:
+            self._close_resp(resp)
+
+    @staticmethod
+    def _close_resp(resp: Any) -> None:
+        try:
+            fp = getattr(resp, "fp", None)
+            raw = getattr(fp, "raw", None)
+            sock = getattr(raw, "_sock", None)
+            if sock is not None:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            resp.close()
+        except Exception:
+            pass
+
+
+def format_speed_text(speed_bps: float) -> str:
+    """Format download speed in human-readable KB/s or MB/s."""
+    spd = max(0.0, float(speed_bps or 0.0))
+    if spd >= 1024 * 1024:
+        return f"{spd / (1024 * 1024):.2f} MB/s"
+    if spd >= 1024:
+        return f"{spd / 1024:.0f} KB/s"
+    if spd > 0:
+        return f"{spd:.0f} B/s"
+    return "0 KB/s"
+
+
+def format_download_progress(downloaded: int, total: int, speed_bps: float) -> Tuple[int, str]:
+    """Return `(percentage, summary_text)` for progress bars and status labels."""
+    dl_mb = max(0, int(downloaded)) / (1024 * 1024)
+    spd_str = format_speed_text(speed_bps)
+    if total and total > 0:
+        pct = int(min(100, max(0, (downloaded * 100) / total)))
+        tot_mb = total / (1024 * 1024)
+        return pct, f"{dl_mb:.1f} MB / {tot_mb:.1f} MB ({pct}%) · 速度: {spd_str}"
+    return 0, f"已下载 {dl_mb:.1f} MB · 速度: {spd_str}"
+
+
+class DownloadSpeedTracker:
+    """Computes smoothed download speed (bytes/sec) across chunks and resets."""
+
+    def __init__(self, min_interval: float = 0.15) -> None:
+        self.min_interval = max(0.05, float(min_interval))
+        self._last_time = time.monotonic()
+        self._last_bytes = 0
+        self._speed = 0.0
+
+    def reset(self) -> None:
+        self._last_time = time.monotonic()
+        self._last_bytes = 0
+        self._speed = 0.0
+
+    def update(self, downloaded: int, total: int = 0, force: bool = False) -> Optional[float]:
+        """Record downloaded bytes; return speed_bps when an emit interval elapsed (or None to throttle)."""
+        now = time.monotonic()
+        if downloaded < self._last_bytes:
+            self._last_bytes = 0
+            self._last_time = now
+            self._speed = 0.0
+
+        elapsed = now - self._last_time
+        is_complete = total > 0 and downloaded >= total
+        is_first_chunk = self._last_bytes == 0 and downloaded > 0
+        if not force and not is_complete and not is_first_chunk and elapsed < self.min_interval:
+            return None
+
+        if elapsed > 0.001:
+            inst = max(0.0, (downloaded - self._last_bytes) / elapsed)
+            self._speed = inst if self._speed <= 0.0 else (0.35 * inst + 0.65 * self._speed)
+        self._last_time = now
+        self._last_bytes = downloaded
+        return self._speed
+
+
+def call_with_optional_cancel(fn: Callable[..., Any], *args: Any, cancel_check: Any = None, **kwargs: Any) -> Any:
+    """Invoke `fn` passing `cancel_check` only if `fn` accepts it (keeps mocked tests compatible)."""
+    if cancel_check is not None:
+        try:
+            sig = inspect.signature(fn)
+            params = sig.parameters
+            if "cancel_check" in params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+                kwargs["cancel_check"] = cancel_check
+        except (ValueError, TypeError):
+            pass
+    return fn(*args, **kwargs)
 
 
 DEFAULT_MIRROR_PREFIXES: List[str] = [
@@ -427,18 +560,38 @@ def download_file_resilient(
     expected_sha256: str = "",
     timeout: int = 30,
     progress_cb: Optional[Callable[[int, int], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Tuple[bool, str]:
     """
-    Download a file with multi-mirror failover, `.part` resume, and optional SHA-256 verification.
+    Download a file with multi-mirror failover, `.part` resume, cancellation, and optional SHA-256 verification.
     """
     dest = Path(dest_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
 
+    def _is_cancelled() -> bool:
+        try:
+            return bool(cancel_check and cancel_check())
+        except Exception:
+            return False
+
+    def _cleanup_part() -> None:
+        try:
+            part.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    if _is_cancelled():
+        return False, CANCELLED_ERROR_MSG
+
     mirrors = _build_mirror_candidates(mirror_prefix)
     last_err = "all-mirrors-failed"
 
     for mp in mirrors:
+        if _is_cancelled():
+            _cleanup_part()
+            return False, CANCELLED_ERROR_MSG
+
         target_url = _apply_mirror(url, mp)
         existing_size = part.stat().st_size if part.exists() else 0
         headers = {"User-Agent": "DM-Toolbox-Downloader/1.0"}
@@ -448,52 +601,74 @@ def download_file_resilient(
         req = urllib.request.Request(target_url, headers=headers)
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
-                status = getattr(resp, "status", 200)
-                if status == 206 and existing_size > 0:
-                    mode = "ab"
-                    downloaded = existing_size
-                else:
-                    mode = "wb"
-                    downloaded = 0
+                if hasattr(cancel_check, "attach_response"):
+                    cancel_check.attach_response(resp)
+                try:
+                    status = getattr(resp, "status", 200)
+                    if status == 206 and existing_size > 0:
+                        mode = "ab"
+                        downloaded = existing_size
+                    else:
+                        mode = "wb"
+                        downloaded = 0
 
-                cl = resp.headers.get("Content-Length")
-                chunk_total = int(cl) if cl and cl.isdigit() else 0
-                total = (downloaded + chunk_total) if (status == 206 and chunk_total > 0) else chunk_total
+                    cl = resp.headers.get("Content-Length")
+                    chunk_total = int(cl) if cl and cl.isdigit() else 0
+                    total = (downloaded + chunk_total) if (status == 206 and chunk_total > 0) else chunk_total
 
-                with open(part, mode) as out_f:
-                    while chunk := resp.read(65536):
-                        out_f.write(chunk)
-                        downloaded += len(chunk)
-                        if progress_cb:
-                            try:
-                                progress_cb(downloaded, total)
-                            except Exception:
-                                pass
+                    with open(part, mode) as out_f:
+                        while True:
+                            if _is_cancelled():
+                                raise DownloadCancelledError(CANCELLED_ERROR_MSG)
+                            chunk = resp.read(65536)
+                            if not chunk:
+                                break
+                            if _is_cancelled():
+                                raise DownloadCancelledError(CANCELLED_ERROR_MSG)
+                            out_f.write(chunk)
+                            downloaded += len(chunk)
+                            if progress_cb:
+                                try:
+                                    progress_cb(downloaded, total)
+                                except DownloadCancelledError:
+                                    raise
+                                except Exception:
+                                    pass
+                finally:
+                    if hasattr(cancel_check, "detach_response"):
+                        cancel_check.detach_response()
+
+            if _is_cancelled():
+                _cleanup_part()
+                return False, CANCELLED_ERROR_MSG
 
             if expected_sha256:
                 actual = calculate_sha256(part)
                 if actual != expected_sha256.lower():
-                    try:
-                        part.unlink(missing_ok=True)
-                    except Exception:
-                        pass
+                    _cleanup_part()
                     last_err = f"sha256-mismatch (expected {expected_sha256[:12]}, got {actual[:12]})"
                     continue
 
             os.replace(str(part), str(dest))
             return True, ""
 
+        except DownloadCancelledError:
+            _cleanup_part()
+            return False, CANCELLED_ERROR_MSG
         except urllib.error.HTTPError as e:
+            if _is_cancelled():
+                _cleanup_part()
+                return False, CANCELLED_ERROR_MSG
             if e.code == 416 and part.exists():
                 part.unlink(missing_ok=True)
             last_err = f"HTTP {e.code}: {e.reason}"
         except Exception as e:
+            if _is_cancelled():
+                _cleanup_part()
+                return False, CANCELLED_ERROR_MSG
             last_err = str(e)
 
-    try:
-        part.unlink(missing_ok=True)
-    except Exception:
-        pass
+    _cleanup_part()
     return False, last_err
 
 

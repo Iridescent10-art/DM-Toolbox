@@ -74,6 +74,13 @@ from core.scanner import GameScanner
 from core.game_cache import GameCacheManager
 from core.updater import ComponentUpdater, DEFAULT_MIRRORS, MIRROR_SOURCES
 from common.app_updater import MirrorSpeedTestWorker
+from common.addon_updater_core import (
+    CANCELLED_ERROR_MSG,
+    DownloadCancelToken,
+    DownloadSpeedTracker,
+    call_with_optional_cancel,
+    format_download_progress,
+)
 from core.patcher import PatchEngine
 from core.rollback import RollbackEngine
 from core.rhi_installer import RHIInstaller
@@ -822,6 +829,7 @@ class ModernMFGGUI(QMainWindow):
         self._remote_releases_cache: Dict[str, List[Dict[str, Any]]] = {}
 
         self._active_progress_dlg: Optional[ModernProgressDialog] = None
+        self._active_cancel_token: Optional[DownloadCancelToken] = None
         self.games: List[GameInfo] = []
         self.selected_game: Optional[GameInfo] = None
         self.is_dark_mode: bool = (get_global_theme() == "dark")
@@ -3059,45 +3067,55 @@ class ModernMFGGUI(QMainWindow):
         cur_mirror_name = self.combo_mirror.currentText()
         self.lbl_status.setText("● 正在下载 RHI-Setup.exe...")
 
+        token = DownloadCancelToken()
+        self._active_cancel_token = token
         progress_dlg = ModernProgressDialog(
             self,
             title="下载 RHI 运行时工具包",
             description="正在连接 GitHub 与云端镜像节点...",
             is_dark=self.is_dark_mode,
-            cancelable=True
+            cancelable=True,
+            defer_close_on_cancel=True,
         )
+        progress_dlg.cancel_requested.connect(token.cancel)
         progress_dlg.set_indeterminate("正在解析 RHI 最新版本资产...", f"当前节点: {cur_mirror_name}")
         self._active_progress_dlg = progress_dlg
+        tracker = DownloadSpeedTracker()
 
         def dl_progress(downloaded, total):
-            if total > 0:
-                pct = int(min(100, (downloaded / total) * 100))
-                detail = f"{downloaded / 1024 / 1024:.2f} MB / {total / 1024 / 1024:.2f} MB ({pct}%)"
-            else:
-                pct = 50
-                detail = f"已下载: {downloaded / 1024 / 1024:.2f} MB"
-            self.signals.progress_updated.emit(pct, "正在下载 RHI-Setup.exe...", detail)
+            spd = tracker.update(downloaded, total)
+            if spd is None:
+                return
+            pct, detail = format_download_progress(downloaded, total, spd)
+            self.signals.progress_updated.emit(pct if total > 0 else 50, "正在下载 RHI-Setup.exe...", detail)
 
         def dl_thread():
-            ok, msg = self.rhi.download_rhi(mirror_prefix, progress_cb=dl_progress)
+            ok, msg = call_with_optional_cancel(
+                self.rhi.download_rhi,
+                mirror_prefix, progress_cb=dl_progress, cancel_check=token,
+            )
             self.signals.rhi_finished.emit(ok, msg)
 
         threading.Thread(target=dl_thread, daemon=True).start()
         progress_dlg.show()
 
     def _on_rhi_finished(self, ok: bool, msg: str):
+        self._active_cancel_token = None
         self._refresh_rhi_display()
         self.lbl_status.setText("● 就绪")
+        cancelled = (msg == CANCELLED_ERROR_MSG)
         if self._active_progress_dlg:
             self._active_progress_dlg.finish(
                 ok,
-                "RHI 工具包下载成功！" if ok else "RHI 下载遇到问题",
+                "已取消下载" if cancelled else ("RHI 工具包下载成功！" if ok else "RHI 下载遇到问题"),
                 msg,
                 auto_close_delay_ms=0
             )
             self._active_progress_dlg = None
         else:
-            if ok:
+            if cancelled:
+                ModernDialog.info(self, "已取消下载", msg, self.is_dark_mode)
+            elif ok:
                 ModernDialog.success(self, "RHI 下载成功", msg, self.is_dark_mode)
             else:
                 ModernDialog.error(self, "RHI 下载失败", msg, self.is_dark_mode)
@@ -3665,13 +3683,17 @@ class ModernMFGGUI(QMainWindow):
         cur_mirror_name = self.combo_mirror.currentText()
         self.lbl_status.setText("● 正在云端同步最新组件版本...")
 
+        token = DownloadCancelToken()
+        self._active_cancel_token = token
         progress_dlg = ModernProgressDialog(
             self,
             title="检查与下载云端组件更新",
             description="正在连接云端发布源与镜像...",
             is_dark=self.is_dark_mode,
-            cancelable=True
+            cancelable=True,
+            defer_close_on_cancel=True,
         )
+        progress_dlg.cancel_requested.connect(token.cancel)
         progress_dlg.set_indeterminate("正在向云端检查最新组件发布...", f"当前节点: {cur_mirror_name}")
         self._active_progress_dlg = progress_dlg
 
@@ -3690,6 +3712,9 @@ class ModernMFGGUI(QMainWindow):
             opti_channel = self.combo_opti_channel.currentData() if hasattr(self, "combo_opti_channel") else "nightly"
             reg = self.updater.load_registry()
             for b, name, base_pct, end_pct in backends:
+                if token.is_cancelled:
+                    results.append(f"{b.value}: 已取消")
+                    break
                 self.signals.progress_updated.emit(
                     base_pct,
                     f"正在检查 {name} 最新版本...",
@@ -3697,6 +3722,9 @@ class ModernMFGGUI(QMainWindow):
                 )
                 channel_arg = opti_channel if b == BackendType.OPTISCALER_FSR else (mfg_channel if b == BackendType.RESHADE_ADDON else None)
                 ok, rel, err = self.updater.fetch_latest_release_info(b, mirror_prefix, channel=channel_arg)
+                if token.is_cancelled:
+                    results.append(f"{b.value}: 已取消")
+                    break
                 if ok:
                     tag = rel.get("tag_name", "最新版")
                     cur_tag = reg.get(b.value, {}).get("latest_tag")
@@ -3706,38 +3734,50 @@ class ModernMFGGUI(QMainWindow):
                         self.signals.progress_updated.emit(end_pct, f"{name} 已是最新 ({tag})", "跳过重复下载")
                         continue
 
-                    def item_dl_progress(downloaded, total, b_pct=base_pct, e_pct=end_pct, b_name=name):
-                        if total > 0:
-                            frac = min(1.0, downloaded / total)
-                            pct = int(b_pct + frac * (e_pct - b_pct))
-                            detail = f"已下载: {downloaded / 1024 / 1024:.2f} MB / {total / 1024 / 1024:.2f} MB ({int(frac*100)}%)"
-                        else:
-                            pct = int((b_pct + e_pct) / 2)
-                            detail = f"已下载: {downloaded / 1024 / 1024:.2f} MB"
-                        self.signals.progress_updated.emit(pct, f"正在下载 {b_name} ({tag})...", detail)
+                    tracker = DownloadSpeedTracker()
 
-                    d_ok, d_msg = self.updater.download_and_cache(b, rel, mirror_prefix, progress_cb=item_dl_progress)
+                    def item_dl_progress(downloaded, total, b_pct=base_pct, e_pct=end_pct, b_name=name, _t=tag, _trk=tracker):
+                        spd = _trk.update(downloaded, total)
+                        if spd is None:
+                            return
+                        frac = min(1.0, downloaded / total) if total > 0 else 0.5
+                        pct = int(b_pct + frac * (e_pct - b_pct))
+                        _, detail = format_download_progress(downloaded, total, spd)
+                        self.signals.progress_updated.emit(pct, f"正在下载 {b_name} ({_t})...", detail)
+
+                    d_ok, d_msg = call_with_optional_cancel(
+                        self.updater.download_and_cache,
+                        b, rel, mirror_prefix, progress_cb=item_dl_progress, cancel_check=token,
+                    )
+                    if token.is_cancelled or d_msg == CANCELLED_ERROR_MSG:
+                        results.append(f"{b.value}: {tag} -> 用户已取消下载")
+                        break
                     results.append(f"{b.value}: {tag} -> {'缓存成功' if d_ok else d_msg}")
                     self.signals.progress_updated.emit(end_pct, f"已完成 {name} 同步", tag)
                 else:
                     results.append(f"{b.value}: 检查失败 ({err})")
                     self.signals.progress_updated.emit(end_pct, f"{name} 检查未通过: {err}", "保持现有本地组件")
 
-            self.signals.progress_updated.emit(100, "组件同步流程已全部执行完成！", "正在刷新本地组件状态")
+            if token.is_cancelled:
+                self.signals.progress_updated.emit(0, "已取消云端组件更新", "已完成部分保留，临时文件已清理")
+            else:
+                self.signals.progress_updated.emit(100, "组件同步流程已全部执行完成！", "正在刷新本地组件状态")
             self.signals.update_finished.emit(results)
 
         threading.Thread(target=update_thread, daemon=True).start()
         progress_dlg.show()
 
     def _on_update_finished(self, results: List[str]):
+        was_cancelled = bool(self._active_cancel_token and self._active_cancel_token.is_cancelled)
+        self._active_cancel_token = None
         self._load_cache_status()
         self._refresh_rhi_display()
-        self.lbl_status.setText("● 组件同步完成。")
+        self.lbl_status.setText("● 已取消组件同步。" if was_cancelled else "● 组件同步完成。")
         if self._active_progress_dlg:
             self._active_progress_dlg.finish(
-                True,
-                "云端组件同步完成！",
-                f"已检查并同步 {len(results)} 个核心组件",
+                not was_cancelled,
+                "已取消云端组件更新" if was_cancelled else "云端组件同步完成！",
+                f"已取消同步（{len(results)} 项记录）" if was_cancelled else f"已检查并同步 {len(results)} 个核心组件",
                 auto_close_delay_ms=0
             )
             self._active_progress_dlg = None
@@ -3887,21 +3927,49 @@ class ModernMFGGUI(QMainWindow):
         row["badge"].setText(f"下载 {tag}...")
         row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #0284c7;")
 
+        token = DownloadCancelToken()
+        self._active_cancel_token = token
+        progress_dlg = ModernProgressDialog(
+            self,
+            title=f"下载组件 · {backend_key}",
+            description=f"正在下载 {backend_key} ({tag})...",
+            is_dark=self.is_dark_mode,
+            cancelable=True,
+            defer_close_on_cancel=True,
+        )
+        progress_dlg.cancel_requested.connect(token.cancel)
+        progress_dlg.set_indeterminate(f"正在连接下载节点 ({tag})...", "准备下载...")
+        self._active_progress_dlg = progress_dlg
+        tracker = DownloadSpeedTracker()
+
         def _dl_worker():
             def _prog(dl, total):
-                if total > 0:
-                    pct = int(min(100, dl * 100 / total))
-                    self.signals.status_updated.emit(f"● 正在下载 {backend_key} ({tag}): {pct}%")
-            ok, msg = self.updater.download_and_cache(b_enum, rel, mirror_prefix=mirror_prefix, progress_cb=_prog)
+                spd = tracker.update(dl, total)
+                if spd is None:
+                    return
+                pct, detail = format_download_progress(dl, total, spd)
+                self.signals.progress_updated.emit(pct if total > 0 else 50, f"正在下载 {backend_key} ({tag})...", detail)
+                self.signals.status_updated.emit(f"● 正在下载 {backend_key} ({tag}): {detail}")
+
+            ok, msg = call_with_optional_cancel(
+                self.updater.download_and_cache,
+                b_enum, rel, mirror_prefix=mirror_prefix, progress_cb=_prog, cancel_check=token,
+            )
             self.signals.single_component_done.emit(backend_key, ok, msg)
 
         threading.Thread(target=_dl_worker, daemon=True).start()
+        progress_dlg.show()
 
     def _on_single_component_done(self, backend_key: str, ok: bool, msg: str):
+        self._active_cancel_token = None
+        cancelled = (msg == CANCELLED_ERROR_MSG)
         row = self._component_ui_rows.get(backend_key)
         if row:
             row["btn_apply"].setEnabled(True)
-            if ok:
+            if cancelled:
+                row["badge"].setText("已取消")
+                row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
+            elif ok:
                 row["badge"].setText("已下载并激活")
                 row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #059669;")
             else:
@@ -3909,7 +3977,17 @@ class ModernMFGGUI(QMainWindow):
                 row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #dc2626;")
         self._load_cache_status()
         self._refresh_rhi_display()
-        if ok:
+        if self._active_progress_dlg:
+            self._active_progress_dlg.finish(
+                ok,
+                "已取消下载" if cancelled else ("组件下载并激活成功！" if ok else "组件下载失败"),
+                msg,
+                auto_close_delay_ms=0,
+            )
+            self._active_progress_dlg = None
+        if cancelled:
+            self.lbl_status.setText(f"● 已取消下载 {backend_key}。")
+        elif ok:
             self.lbl_status.setText(f"● {backend_key} 更新并激活成功。")
             ModernDialog.success(self, "组件下载并激活成功", msg, self.is_dark_mode)
         else:

@@ -1134,13 +1134,17 @@ class ModernProgressDialog(QDialog):
     - Auto-detects and synchronizes with global light/dark theme
     - Complete non-blocking integration with Qt event loop
     """
-    def __init__(self, parent=None, title="正在执行操作", description="请稍候...", is_dark=None, cancelable=False):
+    cancel_requested = Signal()
+
+    def __init__(self, parent=None, title="正在执行操作", description="请稍候...", is_dark=None, cancelable=False, defer_close_on_cancel=False):
         super().__init__(parent)
         if is_dark is None:
             self.is_dark = (get_global_theme() == "dark")
         else:
             self.is_dark = is_dark
         self.cancelable = cancelable
+        self.defer_close_on_cancel = defer_close_on_cancel
+        self._cancelled = False
         self._target_value = 0
         self._drag_pos = None
 
@@ -1186,7 +1190,7 @@ class ModernProgressDialog(QDialog):
         if self.cancelable:
             self.btn_close = QPushButton("✕")
             self.btn_close.setFixedSize(26, 26)
-            self.btn_close.clicked.connect(self.reject)
+            self.btn_close.clicked.connect(self._on_cancel_clicked)
             header.addWidget(self.btn_close)
         else:
             self.btn_close = None
@@ -1223,6 +1227,17 @@ class ModernProgressDialog(QDialog):
         self.lbl_detail.setWordWrap(True)
         self.lbl_detail.setStyleSheet("font-size: 11px; border: none;")
         self.card_layout.addWidget(self.lbl_detail)
+
+        if self.cancelable:
+            cancel_row = QHBoxLayout()
+            cancel_row.addStretch()
+            self.btn_cancel_op = QPushButton("取消下载")
+            self.btn_cancel_op.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.btn_cancel_op.clicked.connect(self._on_cancel_clicked)
+            cancel_row.addWidget(self.btn_cancel_op)
+            self.card_layout.addLayout(cancel_row)
+        else:
+            self.btn_cancel_op = None
 
         # Animation for smooth progress transitions
         self.anim = QPropertyAnimation(self.progress_bar, b"value")
@@ -1274,6 +1289,28 @@ class ModernProgressDialog(QDialog):
                 QPushButton:hover {{
                     background: {'#3A3A3A' if self.is_dark else '#EFEFEF'};
                     color: {'#EF4444' if self.is_dark else '#DC2626'};
+                }}
+            """)
+
+        if self.btn_cancel_op:
+            c_bg = "#3A3A3A" if self.is_dark else "#F3F4F6"
+            c_hover = "#4B2626" if self.is_dark else "#FEE2E2"
+            c_fg = "#F87171" if self.is_dark else "#DC2626"
+            self.btn_cancel_op.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {c_bg};
+                    color: {c_fg};
+                    border: 1px solid {border};
+                    border-radius: 7px;
+                    padding: 6px 18px;
+                    font-size: 12px;
+                    font-weight: 600;
+                }}
+                QPushButton:hover {{
+                    background-color: {c_hover};
+                }}
+                QPushButton:disabled {{
+                    opacity: 0.6;
                 }}
             """)
 
@@ -1333,8 +1370,22 @@ class ModernProgressDialog(QDialog):
 
         QApplication.processEvents()
 
+    def _on_cancel_clicked(self):
+        if self._cancelled:
+            return
+        self._cancelled = True
+        if self.btn_cancel_op:
+            self.btn_cancel_op.setEnabled(False)
+            self.btn_cancel_op.setText("正在取消...")
+        self.lbl_desc.setText("正在取消下载并清理临时文件...")
+        self.cancel_requested.emit()
+        if not self.defer_close_on_cancel:
+            self.reject()
+
     def finish(self, success: bool = True, final_text: str = "已完成", detail: str = "", auto_close_delay_ms: int = 0):
         """Marks progress as completed, shows success/failure state, and allows manual or timed close."""
+        if self.btn_cancel_op:
+            self.btn_cancel_op.setVisible(False)
         self.anim.stop()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(100)

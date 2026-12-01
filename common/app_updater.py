@@ -1348,19 +1348,26 @@ class AppUpdateDialog(FrostedMessageBoxBase):
         self.lbl_progress.setText(f"<span style='color: #F59E0B;'>{msg}</span>")
 
     def _on_download_progress(self, downloaded: int, total: int, speed: float):
+        from common.addon_updater_core import format_speed_text
+        spd_str = format_speed_text(speed)
         if total > 0:
-            pct = int((downloaded / total) * 100)
+            if self.bar_download.maximum() == 0:
+                self.bar_download.setRange(0, 100)
+            pct = int(min(100, (downloaded / total) * 100))
             self.bar_download.setValue(pct)
             dl_mb = downloaded / (1024 * 1024)
             tot_mb = total / (1024 * 1024)
-            spd_mb = speed / (1024 * 1024)
-            self.lbl_progress.setText(f"正在下载: <b>{dl_mb:.1f} MB / {tot_mb:.1f} MB</b> ({pct}%) · 速度: <b>{spd_mb:.2f} MB/s</b>")
+            self.lbl_progress.setText(f"正在下载: <b>{dl_mb:.1f} MB / {tot_mb:.1f} MB</b> ({pct}%) · 速度: <b>{spd_str}</b>")
         else:
+            if self.bar_download.maximum() != 0:
+                self.bar_download.setRange(0, 0)
             dl_mb = downloaded / (1024 * 1024)
-            self.lbl_progress.setText(f"正在下载: <b>{dl_mb:.1f} MB</b>")
+            self.lbl_progress.setText(f"正在下载: <b>{dl_mb:.1f} MB</b> · 速度: <b>{spd_str}</b>")
 
     def _on_download_finished(self, success: bool, file_path: str, err: str):
         self._active_download_kind = None
+        if self.bar_download.maximum() == 0:
+            self.bar_download.setRange(0, 100)
         self._set_download_controls_enabled(True)
 
         if not success:
@@ -1438,6 +1445,8 @@ class AppUpdateDialog(FrostedMessageBoxBase):
 
     def _on_incremental_download_finished(self, success: bool, work_dir_str: str, err: str):
         self._active_download_kind = None
+        if self.bar_download.maximum() == 0:
+            self.bar_download.setRange(0, 100)
         self._set_download_controls_enabled(True)
 
         if not success:

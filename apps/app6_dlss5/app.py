@@ -80,7 +80,15 @@ from apps.app6_dlss5.engine.patches import (
     get_ace_sign_status, sign_proxy_dlls_for_ace, restore_signed_proxy_dlls,
 )
 from common.app_updater import MIRROR_SOURCES, MirrorSpeedTestWorker
+from common.addon_updater_core import (
+    CANCELLED_ERROR_MSG,
+    DownloadCancelToken,
+    DownloadSpeedTracker,
+    call_with_optional_cancel,
+    format_download_progress,
+)
 from common.config_manager import get_real_gpu_info
+from common.ui_theme import ModernProgressDialog
 
 
 def _soft_wrap_path(text: str) -> str:
@@ -94,11 +102,11 @@ def _soft_wrap_path(text: str) -> str:
 
 class DLSS5UpdaterSignals(QObject):
     catalog_ready = Signal(str, bool, list, str)
-    download_progress = Signal(str, int, int)
+    download_progress = Signal(str, int, int, float)
     download_done = Signal(str, bool, str)
-    lecram_rt_progress = Signal(str, int, int)
+    lecram_rt_progress = Signal(str, int, int, float)
     lecram_rt_done = Signal(bool, str)
-    refw_progress = Signal(int, int)
+    refw_progress = Signal(int, int, float)
     refw_done = Signal(bool, str)
 
 
@@ -155,6 +163,8 @@ class DLSS5MainWindow(DMBaseWindow):
         self.selected_game: Optional[GameInfo] = None
         self.active_source_dir: Path = get_plugin_source_dir()
         self.monitor_worker: Optional[DLSS5MonitorWorker] = None
+        self._active_progress_dlg: Optional[ModernProgressDialog] = None
+        self._active_cancel_token: Optional[DownloadCancelToken] = None
         self._remote_catalogs: Dict[str, List[Dict[str, Any]]] = {}
         self.best_mirror_id: str = "auto"
         self.mirror_speed_results: Dict[str, Any] = {}
@@ -2418,25 +2428,48 @@ class DLSS5MainWindow(DMBaseWindow):
         lbl.setText(f"下载 {tag}...")
         lbl.setStyleSheet("color: #0284c7;")
 
+        token = DownloadCancelToken()
+        self._active_cancel_token = token
+        progress_dlg = ModernProgressDialog(
+            self,
+            title=f"在线升级 · {channel}",
+            description=f"正在下载 {channel} ({tag})...",
+            is_dark=getattr(self, "is_dark_mode", None),
+            cancelable=True,
+            defer_close_on_cancel=True,
+        )
+        progress_dlg.cancel_requested.connect(token.cancel)
+        progress_dlg.set_indeterminate(f"正在连接下载节点 ({tag})...", "准备下载...")
+        self._active_progress_dlg = progress_dlg
+        tracker = DownloadSpeedTracker()
+
         def _dl_worker():
             def _prog(dl, total):
-                self.updater_signals.download_progress.emit(channel, dl, total)
-            ok, msg = self.model_updater.download_and_activate(
-                channel, rel, mirror_prefix=mirror_prefix, progress_cb=_prog
+                spd = tracker.update(dl, total)
+                if spd is not None:
+                    self.updater_signals.download_progress.emit(channel, dl, total, spd)
+            ok, msg = call_with_optional_cancel(
+                self.model_updater.download_and_activate,
+                channel, rel, mirror_prefix=mirror_prefix, progress_cb=_prog, cancel_check=token,
             )
             self.updater_signals.download_done.emit(channel, ok, msg)
 
         threading.Thread(target=_dl_worker, daemon=True).start()
+        progress_dlg.show()
 
-    def _on_dlss5_download_progress(self, channel: str, dl: int, total: int):
-        pct_text = f"{int(min(100, dl * 100 / total))}%" if total > 0 else f"{dl / (1024 * 1024):.1f} MB"
+    def _on_dlss5_download_progress(self, channel: str, dl: int, total: int, speed: float):
+        pct, detail = format_download_progress(dl, total, speed)
+        if self._active_progress_dlg:
+            self._active_progress_dlg.set_progress(pct if total > 0 else 50, f"正在下载 {channel} 模型/底座...", detail)
         if channel == self._current_dlss5_mode() and hasattr(self, "lbl_addon_upd_status"):
-            self.lbl_addon_upd_status.setText(f"下载中 {pct_text}")
+            self.lbl_addon_upd_status.setText(f"下载中 {detail}")
         elif channel == self._current_nr_channel() and hasattr(self, "lbl_nr50_upd_status"):
-            self.lbl_nr50_upd_status.setText(f"下载中 {pct_text}")
-        self.set_status(f"正在下载 {channel} 模型/底座: {pct_text}")
+            self.lbl_nr50_upd_status.setText(f"下载中 {detail}")
+        self.set_status(f"正在下载 {channel} 模型/底座: {detail}")
 
     def _on_dlss5_download_done(self, channel: str, ok: bool, msg: str):
+        self._active_cancel_token = None
+        cancelled = (msg == CANCELLED_ERROR_MSG)
         if hasattr(self, "btn_apply_addon_upd"):
             self.btn_apply_addon_upd.setEnabled(True)
         if hasattr(self, "btn_apply_nr50_upd"):
@@ -2444,7 +2477,17 @@ class DLSS5MainWindow(DMBaseWindow):
         self._refresh_plugin_assets()
         self._refresh_addon_version_combo()
         self._refresh_nr50_version_combo()
-        if ok:
+        if self._active_progress_dlg:
+            self._active_progress_dlg.finish(
+                ok,
+                "已取消下载" if cancelled else ("模型/底座更新成功！" if ok else "下载失败"),
+                msg,
+                auto_close_delay_ms=0,
+            )
+            self._active_progress_dlg = None
+        if cancelled:
+            self.set_status(f"已取消下载 {channel}")
+        elif ok:
             self.set_status(f"模型/底座更新成功: {msg}")
             extra = "\n\n提示：请点击底部【一键注入 DLSS 5】将新版本写入当前游戏目录。"
             ModernDialog.info(self, "在线升级成功", msg + extra)
@@ -2513,25 +2556,60 @@ class DLSS5MainWindow(DMBaseWindow):
             self.lbl_lecram_fg_rt_status.setStyleSheet("color: #0284c7;")
         mirror_prefix = self.get_effective_mirror_prefix()
 
+        token = DownloadCancelToken()
+        self._active_cancel_token = token
+        progress_dlg = ModernProgressDialog(
+            self,
+            title="补齐 Lecram 内置多帧生成运行库",
+            description="正在下载 Streamline 2.14.16 + DLSS-G...",
+            is_dark=getattr(self, "is_dark_mode", None),
+            cancelable=True,
+            defer_close_on_cancel=True,
+        )
+        progress_dlg.cancel_requested.connect(token.cancel)
+        progress_dlg.set_indeterminate("正在准备下载运行库...", "连接镜像加速节点...")
+        self._active_progress_dlg = progress_dlg
+        tracker = DownloadSpeedTracker()
+
         def _worker():
             def _prog(lbl: str, dl: int, total: int):
-                self.updater_signals.lecram_rt_progress.emit(lbl, dl, total)
-            ok, msg = ensure_lecram_fg_runtime(mirror_prefix=mirror_prefix, progress_cb=_prog)
+                spd = tracker.update(dl, total)
+                if spd is not None:
+                    self.updater_signals.lecram_rt_progress.emit(lbl, dl, total, spd)
+            ok, msg = call_with_optional_cancel(
+                ensure_lecram_fg_runtime,
+                mirror_prefix=mirror_prefix, progress_cb=_prog, cancel_check=token,
+            )
             self.updater_signals.lecram_rt_done.emit(ok, msg)
 
         threading.Thread(target=_worker, daemon=True).start()
+        progress_dlg.show()
 
-    def _on_lecram_rt_progress(self, label: str, dl: int, total: int):
-        pct = f"{int(min(100, dl * 100 / total))}%" if total > 0 else f"{dl / (1024 * 1024):.1f} MB"
+    def _on_lecram_rt_progress(self, label: str, dl: int, total: int, speed: float):
+        pct, detail = format_download_progress(dl, total, speed)
+        if self._active_progress_dlg:
+            self._active_progress_dlg.set_progress(pct if total > 0 else 50, f"正在下载 {label}...", detail)
         if hasattr(self, "lbl_lecram_fg_rt_status"):
-            self.lbl_lecram_fg_rt_status.setText(f"正在下载 {label}: {pct}")
-        self.set_status(f"正在补齐 Lecram 内置多帧生成运行库 ({label}): {pct}")
+            self.lbl_lecram_fg_rt_status.setText(f"正在下载 {label}: {detail}")
+        self.set_status(f"正在补齐 Lecram 内置多帧生成运行库 ({label}): {detail}")
 
     def _on_lecram_rt_done(self, ok: bool, msg: str):
+        self._active_cancel_token = None
+        cancelled = (msg == CANCELLED_ERROR_MSG)
         if hasattr(self, "btn_prepare_lecram_fg_rt"):
             self.btn_prepare_lecram_fg_rt.setEnabled(True)
         self._refresh_lecram_fg_runtime_ui()
-        if ok:
+        if self._active_progress_dlg:
+            self._active_progress_dlg.finish(
+                ok,
+                "已取消下载" if cancelled else ("Lecram 运行库部署成功！" if ok else "运行库补齐失败"),
+                msg,
+                auto_close_delay_ms=0,
+            )
+            self._active_progress_dlg = None
+        if cancelled:
+            self.set_status("已取消补齐 Lecram 运行库")
+        elif ok:
             self.set_status("Lecram 内置多帧生成运行库已就绪！")
             ModernDialog.info(self, "Lecram 运行库部署成功", msg + "\n\n进游戏后按 Home 打开 NR 面板即可启用内置多帧生成（按 Shift + Home 打开 ReShade 菜单）。")
         else:
@@ -2609,28 +2687,65 @@ class DLSS5MainWindow(DMBaseWindow):
         mirror_prefix = self.get_effective_mirror_prefix()
         target_dir = self.selected_game.target_dir
 
+        token = DownloadCancelToken()
+        self._active_cancel_token = token
+        progress_dlg = ModernProgressDialog(
+            self,
+            title="下载并安装 REFramework",
+            description=f"正在下载 REFramework ({game_id})...",
+            is_dark=getattr(self, "is_dark_mode", None),
+            cancelable=True,
+            defer_close_on_cancel=True,
+        )
+        progress_dlg.cancel_requested.connect(token.cancel)
+        progress_dlg.set_indeterminate(f"正在准备下载 REFramework ({game_id})...", "连接镜像加速节点...")
+        self._active_progress_dlg = progress_dlg
+        tracker = DownloadSpeedTracker()
+
         def _worker():
-            ok, msg = install_reframework(
+            def _prog(dl: int, total: int):
+                spd = tracker.update(dl, total)
+                if spd is not None:
+                    self.updater_signals.refw_progress.emit(dl, total, spd)
+
+            ok, msg = call_with_optional_cancel(
+                install_reframework,
                 target_dir,
                 game_id,
                 mirror_prefix=mirror_prefix,
-                progress_cb=lambda dl, total: self.updater_signals.refw_progress.emit(dl, total),
+                progress_cb=_prog,
+                cancel_check=token,
             )
             self.updater_signals.refw_done.emit(ok, msg)
 
         threading.Thread(target=_worker, daemon=True).start()
+        progress_dlg.show()
 
-    def _on_refw_progress(self, dl: int, total: int):
-        pct = f"{int(min(100, dl * 100 / total))}%" if total > 0 else f"{dl / (1024 * 1024):.1f} MB"
+    def _on_refw_progress(self, dl: int, total: int, speed: float):
+        pct, detail = format_download_progress(dl, total, speed)
+        if self._active_progress_dlg:
+            self._active_progress_dlg.set_progress(pct if total > 0 else 50, "正在下载 REFramework...", detail)
         if hasattr(self, "lbl_refw_status"):
-            self.lbl_refw_status.setText(f"下载中 {pct}")
-        self.set_status(f"正在下载 REFramework: {pct}")
+            self.lbl_refw_status.setText(f"下载中 {detail}")
+        self.set_status(f"正在下载 REFramework: {detail}")
 
     def _on_refw_done(self, ok: bool, msg: str):
+        self._active_cancel_token = None
+        cancelled = (msg == CANCELLED_ERROR_MSG)
         if hasattr(self, "btn_refw_install"):
             self.btn_refw_install.setEnabled(True)
         self._refresh_patches_status_ui()
-        if ok:
+        if self._active_progress_dlg:
+            self._active_progress_dlg.finish(
+                ok,
+                "已取消下载" if cancelled else ("REFramework 安装成功！" if ok else "REFramework 安装失败"),
+                msg,
+                auto_close_delay_ms=0,
+            )
+            self._active_progress_dlg = None
+        if cancelled:
+            self.set_status("已取消下载 REFramework")
+        elif ok:
             self.set_status("REFramework 安装成功")
             ModernDialog.info(self, "REFramework 安装成功", msg)
         else:

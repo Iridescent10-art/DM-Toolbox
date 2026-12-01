@@ -23,7 +23,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-from common.addon_updater_core import calculate_sha256, download_file_resilient
+from common.addon_updater_core import CANCELLED_ERROR_MSG, calculate_sha256, call_with_optional_cancel, download_file_resilient
 from common.config_manager import get_app_cache_dir
 
 PATCHES_ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets" / "patches"
@@ -149,8 +149,11 @@ def install_reframework(
     game_id: str,
     mirror_prefix: Optional[str] = None,
     progress_cb: Optional[Callable[[int, int], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Tuple[bool, str]:
     """Install REFramework (`dinput8.dll`) for `game_id` into `target_dir` with backup."""
+    if cancel_check and cancel_check():
+        return False, CANCELLED_ERROR_MSG
     td = Path(target_dir) if target_dir else None
     if not td or not td.is_dir():
         return False, "目标游戏目录不存在"
@@ -170,18 +173,26 @@ def install_reframework(
             url = f"https://github.com/praydog/REFramework/releases/download/{REFRAMEWORK_STABLE_TAG}/{zip_name}"
 
         tmp_zip = cache_dir / zip_name
-        ok, err = download_file_resilient(url, tmp_zip, mirror_prefix=mirror_prefix, timeout=60, progress_cb=progress_cb)
-        if not ok and spec.get("nightly"):
+        ok, err = call_with_optional_cancel(
+            download_file_resilient,
+            url, tmp_zip, mirror_prefix=mirror_prefix, timeout=60, progress_cb=progress_cb, cancel_check=cancel_check,
+        )
+        if not ok and not (cancel_check and cancel_check()) and spec.get("nightly"):
             # Fallback to nightly API lookup if /latest/download fails
             from common.addon_updater_core import fetch_github_releases
             ok_r, rels, _ = fetch_github_releases("praydog/REFramework-nightly", mirror_prefix=mirror_prefix, max_results=3)
             if ok_r and rels:
                 for a in rels[0].get("assets", []):
                     if a.get("name", "").lower() == "reframework.zip":
-                        ok, err = download_file_resilient(
-                            a["browser_download_url"], tmp_zip, mirror_prefix=mirror_prefix, timeout=60, progress_cb=progress_cb
+                        ok, err = call_with_optional_cancel(
+                            download_file_resilient,
+                            a["browser_download_url"], tmp_zip, mirror_prefix=mirror_prefix, timeout=60,
+                            progress_cb=progress_cb, cancel_check=cancel_check,
                         )
                         break
+        if cancel_check and cancel_check():
+            tmp_zip.unlink(missing_ok=True)
+            return False, CANCELLED_ERROR_MSG
         if not ok:
             return False, f"下载 REFramework ({spec['name']}) 失败: {err}"
 

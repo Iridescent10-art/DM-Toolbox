@@ -996,13 +996,19 @@ class ComponentUpdater:
 
 
 
-    def download_and_cache(self, backend: BackendType, release_data: Dict[str, Any], mirror_prefix: Optional[str] = None, progress_cb: Optional[Any] = None) -> Tuple[bool, str]:
+    def download_and_cache(self, backend: BackendType, release_data: Dict[str, Any], mirror_prefix: Optional[str] = None, progress_cb: Optional[Any] = None, cancel_check: Optional[Any] = None) -> Tuple[bool, str]:
 
         """
 
         Download assets from release_data, unpack if zip, verify and register in cache.
 
         """
+
+        from common.addon_updater_core import CANCELLED_ERROR_MSG, call_with_optional_cancel
+
+        if cancel_check and cancel_check():
+
+            return False, CANCELLED_ERROR_MSG
 
         tag_name = release_data.get("tag_name", "unknown")
 
@@ -1048,7 +1054,13 @@ class ComponentUpdater:
 
             temp_zip = target_dir / "temp_download.zip"
 
-            ok, err = download_file(download_url, str(temp_zip), mirror_prefix=mirror_prefix, progress_cb=progress_cb)
+            ok, err = call_with_optional_cancel(download_file, download_url, str(temp_zip), mirror_prefix=mirror_prefix, progress_cb=progress_cb, cancel_check=cancel_check)
+
+            if cancel_check and cancel_check():
+
+                temp_zip.unlink(missing_ok=True)
+
+                return False, CANCELLED_ERROR_MSG
 
             if not ok:
 
@@ -1164,7 +1176,13 @@ class ComponentUpdater:
 
             final_addon = target_dir / "renodx-mfgunlock.addon64"
 
-            ok, err = download_file(download_url, str(final_addon), mirror_prefix=mirror_prefix, progress_cb=progress_cb)
+            ok, err = call_with_optional_cancel(download_file, download_url, str(final_addon), mirror_prefix=mirror_prefix, progress_cb=progress_cb, cancel_check=cancel_check)
+
+            if cancel_check and cancel_check():
+
+                final_addon.unlink(missing_ok=True)
+
+                return False, CANCELLED_ERROR_MSG
 
             if not ok:
 
@@ -1209,7 +1227,10 @@ class ComponentUpdater:
 
             download_url = zip_asset.get("browser_download_url")
             temp_zip = target_dir / zip_asset.get("name", "dlssg_sm86.zip")
-            ok, err = download_file(download_url, str(temp_zip), mirror_prefix=mirror_prefix, timeout=60, progress_cb=progress_cb)
+            ok, err = call_with_optional_cancel(download_file, download_url, str(temp_zip), mirror_prefix=mirror_prefix, timeout=60, progress_cb=progress_cb, cancel_check=cancel_check)
+            if cancel_check and cancel_check():
+                temp_zip.unlink(missing_ok=True)
+                return False, CANCELLED_ERROR_MSG
             if not ok:
                 return False, f"下载 dlssg_for_sm86 失败: {err}"
 
@@ -1292,7 +1313,13 @@ class ComponentUpdater:
 
 
 
-            ok, err = download_file(download_url, str(temp_archive), mirror_prefix=mirror_prefix, progress_cb=progress_cb)
+            ok, err = call_with_optional_cancel(download_file, download_url, str(temp_archive), mirror_prefix=mirror_prefix, progress_cb=progress_cb, cancel_check=cancel_check)
+
+            if cancel_check and cancel_check():
+
+                temp_archive.unlink(missing_ok=True)
+
+                return False, CANCELLED_ERROR_MSG
 
             if not ok:
 
@@ -1428,7 +1455,13 @@ class ComponentUpdater:
 
 
 
-            ok, err = download_file(download_url, str(final_exe), mirror_prefix=mirror_prefix, timeout=60, progress_cb=progress_cb)
+            ok, err = call_with_optional_cancel(download_file, download_url, str(final_exe), mirror_prefix=mirror_prefix, timeout=60, progress_cb=progress_cb, cancel_check=cancel_check)
+
+            if cancel_check and cancel_check():
+
+                final_exe.unlink(missing_ok=True)
+
+                return False, CANCELLED_ERROR_MSG
 
             if not ok:
 

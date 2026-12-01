@@ -13,16 +13,17 @@ import os
 import subprocess
 from typing import Any, Dict, List, Optional
 
-from PySide6.QtCore import QEvent, QPoint, Qt, QTimer
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QDragEnterEvent, QDropEvent, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QFileDialog, QHBoxLayout, QHeaderView,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 from qfluentwidgets import (
-    BodyLabel, CaptionLabel, ComboBox, FluentIcon as FIF, LineEdit, MessageBoxBase,
-    PrimaryPushButton, PushButton, SearchLineEdit, SimpleCardWidget, StrongBodyLabel,
-    SubtitleLabel, TableWidget, isDarkTheme,
+    BodyLabel, CaptionLabel, ComboBox, FluentIcon as FIF, IndeterminateProgressBar,
+    LineEdit, MessageBoxBase, PrimaryPushButton, ProgressBar, PushButton,
+    SearchLineEdit, SimpleCardWidget, StrongBodyLabel, SubtitleLabel, TableWidget,
+    isDarkTheme,
 )
 
 
@@ -587,3 +588,109 @@ class ModernRHIGuideDialog(FrostedMessageBoxBase):
                 ModernDialog.error(self, "启动 RHI 失败", msg, self.is_dark)
                 return
         self.accept()
+
+
+class DMDownloadProgressCard(SimpleCardWidget):
+    """Reusable native Fluent inline download progress card with progress bar, speed, and cancel button."""
+
+    cancelled = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setVisible(False)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(16, 12, 16, 12)
+        lay.setSpacing(6)
+
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        self.lbl_title = StrongBodyLabel("正在下载更新...", self)
+        top.addWidget(self.lbl_title, 1)
+
+        self.btn_cancel = PushButton("取消下载", self, FIF.CLOSE)
+        self.btn_cancel.clicked.connect(self._on_cancel_clicked)
+        top.addWidget(self.btn_cancel)
+        lay.addLayout(top)
+
+        self.lbl_stage = CaptionLabel("准备中...", self)
+        self.lbl_stage.setWordWrap(True)
+        lay.addWidget(self.lbl_stage)
+
+        bar_row = QHBoxLayout()
+        bar_row.setSpacing(10)
+        self.bar_det = ProgressBar(self)
+        self.bar_det.setRange(0, 100)
+        self.bar_det.setValue(0)
+        self.bar_det.setVisible(False)
+        bar_row.addWidget(self.bar_det, 1)
+
+        self.bar_indet = IndeterminateProgressBar(self)
+        self.bar_indet.stop()
+        bar_row.addWidget(self.bar_indet, 1)
+
+        self.lbl_percent = StrongBodyLabel("...", self)
+        self.lbl_percent.setMinimumWidth(48)
+        self.lbl_percent.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        bar_row.addWidget(self.lbl_percent)
+        lay.addLayout(bar_row)
+
+        self.lbl_detail = CaptionLabel("正在连接服务器...", self)
+        self.lbl_detail.setWordWrap(True)
+        lay.addWidget(self.lbl_detail)
+
+    def _on_cancel_clicked(self) -> None:
+        self.mark_cancelling()
+        self.cancelled.emit()
+
+    def start_task(self, title: str, stage: str = "正在准备...") -> None:
+        self.lbl_title.setText(title)
+        self.btn_cancel.setEnabled(True)
+        self.btn_cancel.setText("取消下载")
+        self.set_indeterminate(stage, "正在连接下载服务器...")
+        self.setVisible(True)
+
+    def set_indeterminate(self, stage: str, detail: str = "") -> None:
+        self.bar_det.setVisible(False)
+        self.bar_indet.setVisible(True)
+        self.bar_indet.start()
+        self.lbl_percent.setText("...")
+        if stage:
+            self.lbl_stage.setText(stage)
+        if detail is not None:
+            self.lbl_detail.setText(detail)
+
+    def set_progress(
+        self,
+        downloaded: int,
+        total: int,
+        speed_bps: float,
+        stage: Optional[str] = None,
+    ) -> None:
+        from common.addon_updater_core import format_download_progress
+        pct, detail = format_download_progress(downloaded, total, speed_bps)
+        if stage is not None:
+            self.lbl_stage.setText(stage)
+        if total and total > 0:
+            self.bar_indet.stop()
+            self.bar_indet.setVisible(False)
+            self.bar_det.setVisible(True)
+            self.bar_det.setValue(pct)
+            self.lbl_percent.setText(f"{pct}%")
+        else:
+            self.bar_det.setVisible(False)
+            self.bar_indet.setVisible(True)
+            self.bar_indet.start()
+            self.lbl_percent.setText("...")
+        self.lbl_detail.setText(detail)
+
+    def mark_cancelling(self) -> None:
+        self.btn_cancel.setEnabled(False)
+        self.btn_cancel.setText("正在取消...")
+        self.lbl_stage.setText("正在取消下载并清理临时文件...")
+
+    def finish_task(self, hide: bool = True) -> None:
+        self.bar_indet.stop()
+        self.btn_cancel.setEnabled(True)
+        self.btn_cancel.setText("取消下载")
+        if hide:
+            self.setVisible(False)

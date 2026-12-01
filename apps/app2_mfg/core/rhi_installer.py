@@ -190,9 +190,13 @@ class RHIInstaller:
         """Fetch latest RHI release info from GitHub API."""
         return http_get_json(RHI_REPO_API, timeout=12)
 
-    def download_rhi(self, mirror_prefix: Optional[str] = None, progress_cb: Optional[Any] = None) -> Tuple[bool, str]:
+    def download_rhi(self, mirror_prefix: Optional[str] = None, progress_cb: Optional[Any] = None, cancel_check: Optional[Any] = None) -> Tuple[bool, str]:
         """Download latest RHI-Setup.exe from GitHub releases with mirror support."""
+        if cancel_check and cancel_check():
+            return False, "用户已取消下载"
         ok, data, err = self.fetch_rhi_release_info()
+        if cancel_check and cancel_check():
+            return False, "用户已取消下载"
         if not ok or not data:
             return False, f"获取 RHI 版本信息失败: {err}"
 
@@ -209,9 +213,13 @@ class RHIInstaller:
         download_url = setup_asset.get("browser_download_url")
         tag = data.get("tag_name", "latest")
 
-        ok, dl_err = download_file(download_url, str(self.setup_exe), mirror_prefix=mirror_prefix, timeout=60, progress_cb=progress_cb)
+        from common.addon_updater_core import call_with_optional_cancel
+        ok, dl_err = call_with_optional_cancel(
+            download_file, download_url, str(self.setup_exe),
+            mirror_prefix=mirror_prefix, timeout=60, progress_cb=progress_cb, cancel_check=cancel_check,
+        )
         if not ok:
-            return False, f"下载 RHI 失败: {dl_err}"
+            return False, ("用户已取消下载" if cancel_check and cancel_check() else f"下载 RHI 失败: {dl_err}")
 
         return True, f"成功下载 RHI ({tag}) 至本地缓存: {self.setup_exe.name}"
 

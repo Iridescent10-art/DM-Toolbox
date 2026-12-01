@@ -25,7 +25,9 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from common.addon_updater_core import (
+    CANCELLED_ERROR_MSG,
     calculate_sha256,
+    call_with_optional_cancel,
     download_file_resilient,
     extract_version_from_tag,
     fetch_github_releases,
@@ -363,8 +365,11 @@ class DLSS5ModelUpdater:
         release_item: Dict[str, Any],
         mirror_prefix: Optional[str] = None,
         progress_cb: Optional[Callable[[int, int], None]] = None,
+        cancel_check: Optional[Callable[[], bool]] = None,
     ) -> Tuple[bool, str]:
         """Download selected release for `channel`, extract if needed, verify & activate."""
+        if cancel_check and cancel_check():
+            return False, CANCELLED_ERROR_MSG
         spec = DLSS5_CHANNEL_SPECS.get(channel)
         if not spec:
             return False, f"未知通道: {channel}"
@@ -382,14 +387,19 @@ class DLSS5ModelUpdater:
         dest_dir.mkdir(parents=True, exist_ok=True)
         temp_dl = dest_dir / asset_name
 
-        ok, err = download_file_resilient(
+        ok, err = call_with_optional_cancel(
+            download_file_resilient,
             url=url,
             dest_path=temp_dl,
             mirror_prefix=mirror_prefix,
             expected_sha256=expected_sha,
             timeout=60,
             progress_cb=progress_cb,
+            cancel_check=cancel_check,
         )
+        if cancel_check and cancel_check():
+            temp_dl.unlink(missing_ok=True)
+            return False, CANCELLED_ERROR_MSG
         if not ok:
             return False, f"下载失败: {err}"
 
@@ -650,11 +660,14 @@ def ensure_lecram_fg_runtime(
     mirror_prefix: Optional[str] = None,
     runtime_root: Optional[Path] = None,
     progress_cb: Optional[Callable[[str, int, int], None]] = None,
+    cancel_check: Optional[Callable[[], bool]] = None,
 ) -> Tuple[bool, str]:
     """
     Download and install Streamline 2.14.16, nvngx_dlssg 310.9.16, and nvngx_dlss 310.9.16
     from RankFTW/rhi-repo into %LOCALAPPDATA%\\DLSS5-NR\\runtime so Lecram's built-in FG works.
     """
+    if cancel_check and cancel_check():
+        return False, CANCELLED_ERROR_MSG
     rt = runtime_root or get_lecram_runtime_root()
     rt.mkdir(parents=True, exist_ok=True)
     seed_lecram_xefg_libs(rt)
@@ -694,11 +707,19 @@ def ensure_lecram_fg_runtime(
         ))
 
     for label, url, target_dir, wanted_names in tasks:
+        if cancel_check and cancel_check():
+            return False, CANCELLED_ERROR_MSG
         zip_path = tmp_dir / Path(url).name
         def _cb(dl: int, total: int, lbl: str = label):
             if progress_cb:
                 progress_cb(lbl, dl, total)
-        ok, err = download_file_resilient(url, zip_path, mirror_prefix=mirror_prefix, timeout=60, progress_cb=_cb)
+        ok, err = call_with_optional_cancel(
+            download_file_resilient,
+            url, zip_path, mirror_prefix=mirror_prefix, timeout=60, progress_cb=_cb, cancel_check=cancel_check,
+        )
+        if cancel_check and cancel_check():
+            zip_path.unlink(missing_ok=True)
+            return False, CANCELLED_ERROR_MSG
         if not ok:
             return False, f"下载 {label} 失败: {err}"
         try:

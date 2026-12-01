@@ -60,7 +60,15 @@ from dm_ui_core import (
     DM_THEME_SIGNAL,
 )
 from common.app_updater import MIRROR_SOURCES, MirrorSpeedTestWorker
+from common.addon_updater_core import (
+    CANCELLED_ERROR_MSG,
+    DownloadCancelToken,
+    DownloadSpeedTracker,
+    call_with_optional_cancel,
+    format_speed_text,
+)
 from common.config_manager import get_real_gpu_info, detect_vram_overcommit
+from common.fluent_dialogs import DMDownloadProgressCard
 from common.game_library_widget import DLSSSwapperGameLibraryWidget
 from common.game_detail_dialog import GameDetailInjectDialog
 
@@ -116,10 +124,14 @@ class _DLSS5Signals(QObject):
     inject_done = Signal(bool, str, str, bool)  # ok, msg, mode, check_lecram_rt
     restore_done = Signal(bool, str)
     catalog_ready = Signal(str, bool, list, str)
+    download_progress = Signal(str, int, int, float)  # channel, dl, total, speed_bps
     download_done = Signal(str, bool, str)
+    lecram_rt_progress = Signal(str, int, int, float)  # label, dl, total, speed_bps
     lecram_rt_done = Signal(bool, str)
+    refw_progress = Signal(int, int, float)  # dl, total, speed_bps
     refw_done = Signal(bool, str)
     batch_progress = Signal(str)
+    batch_dl_progress = Signal(str, int, int, str, int, int, float)  # ch, idx, tot_n, stage, dl, tot, spd
     batch_done = Signal(int, int, int, dict)
 
 
@@ -181,12 +193,20 @@ class DLSS5ModulePage(DMModulePage):
         self._signals.inject_done.connect(self._on_inject_done)
         self._signals.restore_done.connect(self._on_restore_done)
         self._signals.catalog_ready.connect(self._on_catalog_ready)
+        self._signals.download_progress.connect(self._on_cloud_download_progress)
         self._signals.download_done.connect(self._on_download_done)
+        self._signals.lecram_rt_progress.connect(self._on_lecram_rt_progress)
         self._signals.lecram_rt_done.connect(self._on_lecram_rt_done)
+        self._signals.refw_progress.connect(self._on_refw_progress)
         self._signals.refw_done.connect(self._on_refw_done)
         self._signals.batch_progress.connect(self._on_batch_progress)
+        self._signals.batch_dl_progress.connect(self._on_batch_dl_progress)
         self._signals.batch_done.connect(self._on_batch_done)
         self._batch_running = False
+        self._active_cancel_token: Optional[DownloadCancelToken] = None
+        self._active_single_channel: Optional[str] = None
+        self._lecram_cancel_token: Optional[DownloadCancelToken] = None
+        self._refw_cancel_token: Optional[DownloadCancelToken] = None
         self._cloud_rows: Dict[str, Dict[str, Any]] = {}
 
     def init_ui(self) -> None:
@@ -419,6 +439,10 @@ class DLSS5ModulePage(DMModulePage):
 
         lay.addWidget(self.grp_base)
 
+        self.lecram_dl_card = DMDownloadProgressCard(page)
+        self.lecram_dl_card.cancelled.connect(self._cancel_lecram_rt)
+        lay.addWidget(self.lecram_dl_card)
+
         # Plugin Source Assets Overview Card
         self.card_assets = HeaderCardWidget(page)
         self.card_assets.setTitle("内置自包含插件资产清单")
@@ -507,6 +531,10 @@ class DLSS5ModulePage(DMModulePage):
         self.btn_refw_uninstall.clicked.connect(self._uninstall_reframework)
         r_row.addWidget(self.btn_refw_uninstall)
         r_col.addLayout(r_row)
+
+        self.refw_dl_card = DMDownloadProgressCard(refw_card)
+        self.refw_dl_card.cancelled.connect(self._cancel_refw_download)
+        r_col.addWidget(self.refw_dl_card)
 
         refw_card.viewLayout.addLayout(r_col)
         lay.addWidget(refw_card)
@@ -604,6 +632,10 @@ class DLSS5ModulePage(DMModulePage):
         btn_open_cache.clicked.connect(self._open_cache_dir)
         top_bar.addWidget(btn_open_cache)
         c_col.addLayout(top_bar)
+
+        self.dl_progress_card = DMDownloadProgressCard(addon_card)
+        self.dl_progress_card.cancelled.connect(self._cancel_cloud_download)
+        c_col.addWidget(self.dl_progress_card)
 
         for channel, title in CLOUD_CHANNEL_ROWS:
             row_card = SimpleCardWidget(addon_card)
@@ -1123,21 +1155,63 @@ class DLSS5ModulePage(DMModulePage):
             self.card_lecram_rt.setContent(f"缺少内置多帧生成依赖 ({miss or 'Streamline'})，点击右侧一键补齐")
 
     def _prepare_lecram_rt(self) -> None:
-        self.card_lecram_rt.button.setEnabled(False)
+        if self._lecram_cancel_token is not None:
+            self._cancel_lecram_rt()
+            return
+        if self.sub_stack.currentWidget() is not self._sub_pages.get("inject"):
+            self._switch_tab("inject")
+        token = DownloadCancelToken()
+        self._lecram_cancel_token = token
+        self.card_lecram_rt.button.setText("取消下载")
+        self.card_lecram_rt.setContent("正在下载 Streamline 2.14.16 + DLSS-G 运行库...")
+        self.lecram_dl_card.start_task("补齐 Lecram 内置多帧生成运行库", "正在检查缺失组件...")
         prefix = self._get_mirror_prefix()
-        self._show_state_tip("正在补齐 Lecram 运行库", "正在下载并部署 Streamline 2.14.16 + DLSS-G...")
+        tracker = DownloadSpeedTracker()
 
         def _worker():
-            ok, msg = ensure_lecram_fg_runtime(mirror_prefix=prefix)
+            def _prog(label: str, dl: int, total: int):
+                spd = tracker.update(dl, total)
+                if spd is not None:
+                    self._signals.lecram_rt_progress.emit(label, dl, total, spd)
+
+            ok, msg = call_with_optional_cancel(
+                ensure_lecram_fg_runtime,
+                mirror_prefix=prefix,
+                progress_cb=_prog,
+                cancel_check=token,
+            )
             self._signals.lecram_rt_done.emit(ok, msg)
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _cancel_lecram_rt(self) -> None:
+        token = self._lecram_cancel_token
+        if token is not None and not token.is_cancelled:
+            token.cancel()
+            self.lecram_dl_card.mark_cancelling()
+            self.card_lecram_rt.button.setEnabled(False)
+            self.card_lecram_rt.button.setText("取消中...")
+
+    def _on_lecram_rt_progress(self, label: str, dl: int, total: int, speed: float) -> None:
+        if self._lecram_cancel_token is None:
+            return
+        self.lecram_dl_card.set_progress(dl, total, speed, stage=f"正在下载 {label}")
+        if total > 0:
+            pct = int(min(100, (dl * 100) / total))
+            self.card_lecram_rt.setContent(f"正在下载 {label}: {pct}% · {format_speed_text(speed)}")
+        else:
+            self.card_lecram_rt.setContent(f"正在下载 {label}: {dl / 1048576:.1f} MB · {format_speed_text(speed)}")
+
     def _on_lecram_rt_done(self, ok: bool, msg: str) -> None:
+        self._lecram_cancel_token = None
+        self.lecram_dl_card.finish_task(hide=True)
         self.card_lecram_rt.button.setEnabled(True)
-        self._finish_state_tip("运行库就绪" if ok else "补齐失败", msg[:90])
+        self.card_lecram_rt.button.setText("一键补齐运行库")
         self._refresh_lecram_rt_status()
-        (self.show_success if ok else self.show_warning)("Lecram 运行库", msg)
+        if msg == CANCELLED_ERROR_MSG:
+            self.show_info("已取消下载", "已取消补齐 Lecram 内置多帧生成运行库。")
+        else:
+            (self.show_success if ok else self.show_warning)("Lecram 运行库", msg)
 
     def _refresh_patches_status(self) -> None:
         if not hasattr(self, "card_patch_gta5"):
@@ -1174,6 +1248,9 @@ class DLSS5ModulePage(DMModulePage):
             self.card_patch_fh6.button.setText("一键安装")
 
     def _install_reframework(self) -> None:
+        if self._refw_cancel_token is not None:
+            self._cancel_refw_download()
+            return
         if not self.selected_game:
             self.show_warning("未选择游戏", "请先选择目标游戏。")
             return
@@ -1181,22 +1258,57 @@ class DLSS5ModulePage(DMModulePage):
         if not gid:
             self.show_warning("请选择游戏型号", "请在下拉框中选择对应的卡普空 RE 引擎游戏。")
             return
-        self.btn_refw_install.setEnabled(False)
+        token = DownloadCancelToken()
+        self._refw_cancel_token = token
+        self.btn_refw_install.setText("取消下载")
         td = self.selected_game.target_dir
         prefix = self._get_mirror_prefix()
-        self._show_state_tip("正在安装 REFramework", f"目标：{self.selected_game.name}")
+        game_label = self.combo_refw.currentText()
+        self.refw_dl_card.start_task("下载并安装 REFramework", f"目标：{game_label}")
+        tracker = DownloadSpeedTracker()
 
         def _worker():
-            ok, msg = install_reframework(td, gid, mirror_prefix=prefix)
+            def _prog(dl: int, total: int):
+                spd = tracker.update(dl, total)
+                if spd is not None:
+                    self._signals.refw_progress.emit(dl, total, spd)
+
+            ok, msg = call_with_optional_cancel(
+                install_reframework,
+                td, gid, mirror_prefix=prefix, progress_cb=_prog, cancel_check=token,
+            )
             self._signals.refw_done.emit(ok, msg)
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _cancel_refw_download(self) -> None:
+        token = self._refw_cancel_token
+        if token is not None and not token.is_cancelled:
+            token.cancel()
+            self.refw_dl_card.mark_cancelling()
+            self.btn_refw_install.setEnabled(False)
+            self.btn_refw_install.setText("取消中...")
+
+    def _on_refw_progress(self, dl: int, total: int, speed: float) -> None:
+        if self._refw_cancel_token is None:
+            return
+        self.refw_dl_card.set_progress(dl, total, speed)
+        if total > 0:
+            pct = int(min(100, (dl * 100) / total))
+            self.lbl_refw_hint.setText(f"REFramework 下载中：{pct}% · 速度 {format_speed_text(speed)}")
+        else:
+            self.lbl_refw_hint.setText(f"REFramework 下载中：{dl / 1048576:.1f} MB · 速度 {format_speed_text(speed)}")
+
     def _on_refw_done(self, ok: bool, msg: str) -> None:
+        self._refw_cancel_token = None
+        self.refw_dl_card.finish_task(hide=True)
         self.btn_refw_install.setEnabled(True)
-        self._finish_state_tip("REFramework 安装完成" if ok else "安装失败", msg[:90])
+        self.btn_refw_install.setText("安装 REFramework")
         self._refresh_patches_status()
-        (self.show_success if ok else self.show_warning)("REFramework", msg)
+        if msg == CANCELLED_ERROR_MSG:
+            self.show_info("已取消下载", "已取消安装 REFramework。")
+        else:
+            (self.show_success if ok else self.show_warning)("REFramework", msg)
 
     def _uninstall_reframework(self) -> None:
         if not self.selected_game:
@@ -1329,7 +1441,28 @@ class DLSS5ModulePage(DMModulePage):
             if not self._batch_running:
                 self.show_warning("检查更新失败", err or "网络连接超时")
 
+    def _is_cloud_downloading(self) -> bool:
+        return bool(self._batch_running or self._active_single_channel is not None)
+
+    def _cancel_cloud_download(self) -> None:
+        token = self._active_cancel_token
+        if token is not None and not token.is_cancelled:
+            token.cancel()
+            if hasattr(self, "dl_progress_card"):
+                self.dl_progress_card.mark_cancelling()
+            if self._active_single_channel and self._active_single_channel in self._cloud_rows:
+                row = self._cloud_rows[self._active_single_channel]
+                row["btn_apply"].setEnabled(False)
+                row["btn_apply"].setText("取消中...")
+                row["status"].setText("正在取消...")
+
     def _apply_or_download_channel(self, channel: str, combo: ComboBox) -> None:
+        if self._active_single_channel == channel:
+            self._cancel_cloud_download()
+            return
+        if self._is_cloud_downloading():
+            self.show_info("下载进行中", "当前已有云端组件正在更新，请等待完成或先取消。")
+            return
         data = combo.currentData()
         if not isinstance(data, dict):
             self._check_channel_online(channel)
@@ -1341,22 +1474,61 @@ class DLSS5ModulePage(DMModulePage):
             return
 
         rel = data.get("release") or {}
+        tag = rel.get("tag_name", "")
+        row = self._cloud_rows.get(channel)
+        title = row["title"] if row else channel
+        token = DownloadCancelToken()
+        self._active_cancel_token = token
+        self._active_single_channel = channel
+        self._set_batch_enabled(False, active_single_channel=channel)
+        if row is not None:
+            row["status"].setText("连接中...")
+        self.dl_progress_card.start_task(f"正在更新 {title}", f"目标版本：{tag}")
         prefix = self._get_mirror_prefix()
-        self._show_state_tip("正在下载云端模型/底座", f"{channel} · {rel.get('tag_name', '')}")
+        tracker = DownloadSpeedTracker()
 
         def _dl():
-            ok, msg = self.model_updater.download_and_activate(channel, rel, mirror_prefix=prefix)
+            def _prog(dl: int, total: int):
+                spd = tracker.update(dl, total)
+                if spd is not None:
+                    self._signals.download_progress.emit(channel, dl, total, spd)
+
+            ok, msg = call_with_optional_cancel(
+                self.model_updater.download_and_activate,
+                channel, rel, mirror_prefix=prefix, progress_cb=_prog, cancel_check=token,
+            )
             self._signals.download_done.emit(channel, ok, msg)
 
         threading.Thread(target=_dl, daemon=True).start()
 
-    def _on_download_done(self, channel: str, ok: bool, msg: str) -> None:
-        self._finish_state_tip("更新成功" if ok else "下载失败", msg[:90])
+    def _on_cloud_download_progress(self, channel: str, dl: int, total: int, speed: float) -> None:
+        if self._active_single_channel != channel:
+            return
+        self.dl_progress_card.set_progress(dl, total, speed)
         row = self._cloud_rows.get(channel)
         if row is not None:
-            row["status"].setText("已激活" if ok else "下载失败")
+            if total > 0:
+                pct = int(min(100, (dl * 100) / total))
+                row["status"].setText(f"{pct}% · {format_speed_text(speed)}")
+            else:
+                row["status"].setText(f"{dl / 1048576:.1f} MB · {format_speed_text(speed)}")
+
+    def _on_download_done(self, channel: str, ok: bool, msg: str) -> None:
+        self._active_single_channel = None
+        self._active_cancel_token = None
+        self.dl_progress_card.finish_task(hide=True)
+        self._set_batch_enabled(True)
+        row = self._cloud_rows.get(channel)
+        cancelled = (msg == CANCELLED_ERROR_MSG)
+        if row is not None:
+            row["btn_apply"].setText("应用/下载")
+            row["btn_apply"].setEnabled(True)
+            row["status"].setText("已取消" if cancelled else ("已激活" if ok else "下载失败"))
         self._sync_after_component_change()
-        (self.show_success if ok else self.show_error)("在线升级", msg)
+        if cancelled:
+            self.show_info("已取消下载", f"已取消更新 {row['title'] if row else channel}。")
+        else:
+            (self.show_success if ok else self.show_error)("在线升级", msg)
 
     def _sync_after_component_change(self) -> None:
         """Sync updated base/model versions to the inject tab and the shared game library."""
@@ -1376,12 +1548,19 @@ class DLSS5ModulePage(DMModulePage):
         except Exception as exc:
             self.show_error("打开失败", str(exc))
 
-    def _set_batch_enabled(self, enabled: bool) -> None:
+    def _set_batch_enabled(self, enabled: bool, active_single_channel: Optional[str] = None) -> None:
         self.btn_check_all.setEnabled(enabled)
         self.btn_update_all.setEnabled(enabled)
-        for row in self._cloud_rows.values():
+        for ch, row in self._cloud_rows.items():
             row["btn_chk"].setEnabled(enabled)
-            row["btn_apply"].setEnabled(enabled)
+            row["btn_imp"].setEnabled(enabled)
+            if active_single_channel is not None and ch == active_single_channel:
+                row["btn_apply"].setEnabled(True)
+                row["btn_apply"].setText("取消")
+            else:
+                row["btn_apply"].setEnabled(enabled)
+                if enabled:
+                    row["btn_apply"].setText("应用/下载")
 
     def _check_all_channels(self) -> None:
         prefix = self._get_mirror_prefix()
@@ -1395,74 +1574,140 @@ class DLSS5ModulePage(DMModulePage):
             threading.Thread(target=_one, args=(ch,), daemon=True).start()
 
     def _update_all_channels(self) -> None:
-        if self._batch_running:
+        if self._is_cloud_downloading():
             return
+        token = DownloadCancelToken()
+        self._active_cancel_token = token
         self._batch_running = True
         self._set_batch_enabled(False)
-        self._show_state_tip("一键全部更新", "正在准备...")
+        self.dl_progress_card.start_task("一键全部更新", "正在检查云端最新版本...")
         prefix = self._get_mirror_prefix()
         cache = {k: list(v) for k, v in self._remote_catalogs.items()}
+        channel_titles = dict(CLOUD_CHANNEL_ROWS)
 
         def _worker():
             from concurrent.futures import ThreadPoolExecutor
             ok_n = skip_n = fail_n = 0
             failed: list = []
+            cancelled = False
             try:
                 channels = [ch for ch, _t in CLOUD_CHANNEL_ROWS]
                 missing = [ch for ch in channels if ch not in cache]
 
                 def _fetch(ch):
-                    self._signals.batch_progress.emit(f"检查云端版本：{ch}")
+                    if token.is_cancelled:
+                        return ch, (False, [], CANCELLED_ERROR_MSG)
+                    self._signals.batch_progress.emit(f"检查云端版本：{channel_titles.get(ch, ch)}")
                     return ch, self.model_updater.fetch_available_releases(ch, mirror_prefix=prefix, max_results=12)
 
-                if missing:
+                if missing and not token.is_cancelled:
                     with ThreadPoolExecutor(max_workers=min(5, len(missing))) as ex:
                         for ch, (ok, rels, _err) in ex.map(_fetch, missing):
                             if ok:
                                 cache[ch] = rels
-                for ch in channels:
-                    rels = cache.get(ch)
-                    if not rels:
-                        fail_n += 1
-                        failed.append(ch)
-                        continue
-                    local = self.model_updater.get_local_versions(ch)
-                    has_local = bool(local.get("versions"))
-                    newest = rels[0]
-                    if has_local and not newest.get("is_newer"):
-                        skip_n += 1
-                        continue
-                    self._signals.batch_progress.emit(f"更新 {ch} → {newest.get('tag_name', '')}")
-                    ok, _msg = self.model_updater.download_and_activate(ch, newest, mirror_prefix=prefix)
-                    if ok:
-                        ok_n += 1
-                    else:
-                        fail_n += 1
-                        failed.append(ch)
+
+                if token.is_cancelled:
+                    cancelled = True
+                else:
+                    todo: list = []
+                    for ch in channels:
+                        rels = cache.get(ch)
+                        if not rels:
+                            fail_n += 1
+                            failed.append(ch)
+                            continue
+                        local = self.model_updater.get_local_versions(ch)
+                        has_local = bool(local.get("versions"))
+                        newest = rels[0]
+                        if has_local and not newest.get("is_newer"):
+                            skip_n += 1
+                            continue
+                        todo.append((ch, channel_titles.get(ch, ch), newest))
+
+                    total_steps = len(todo)
+                    for step_idx, (ch, ch_title, newest) in enumerate(todo, start=1):
+                        if token.is_cancelled:
+                            cancelled = True
+                            break
+                        tag = newest.get("tag_name", "")
+                        stage = f"({step_idx}/{total_steps}) 正在更新 {ch_title} → {tag}"
+                        self._signals.batch_dl_progress.emit(ch, step_idx, total_steps, stage, 0, 0, 0.0)
+                        tracker = DownloadSpeedTracker()
+
+                        def _prog(dl: int, total: int, _ch=ch, _idx=step_idx, _tot=total_steps, _stg=stage, _trk=tracker):
+                            spd = _trk.update(dl, total)
+                            if spd is not None:
+                                self._signals.batch_dl_progress.emit(_ch, _idx, _tot, _stg, dl, total, spd)
+
+                        ok, msg = call_with_optional_cancel(
+                            self.model_updater.download_and_activate,
+                            ch, newest, mirror_prefix=prefix, progress_cb=_prog, cancel_check=token,
+                        )
+                        if token.is_cancelled or msg == CANCELLED_ERROR_MSG:
+                            cancelled = True
+                            break
+                        if ok:
+                            ok_n += 1
+                        else:
+                            fail_n += 1
+                            failed.append(ch)
             except Exception:
-                fail_n += 1
+                if token.is_cancelled:
+                    cancelled = True
+                else:
+                    fail_n += 1
             cache["__failed__"] = failed
+            cache["__cancelled__"] = cancelled
             self._signals.batch_done.emit(ok_n, skip_n, fail_n, cache)
 
         threading.Thread(target=_worker, daemon=True).start()
 
     def _on_batch_progress(self, text: str) -> None:
-        if self._state_tip is not None:
-            self._state_tip.setContent(text)
+        if hasattr(self, "dl_progress_card") and self._batch_running:
+            self.dl_progress_card.set_indeterminate(text, "正在查询云端发布清单...")
+
+    def _on_batch_dl_progress(
+        self, channel: str, step_idx: int, total_steps: int,
+        stage: str, dl: int, total: int, speed: float
+    ) -> None:
+        if not self._batch_running:
+            return
+        self.dl_progress_card.lbl_title.setText(f"一键全部更新 ({step_idx}/{total_steps})")
+        if dl == 0 and total == 0:
+            self.dl_progress_card.set_indeterminate(stage, "正在连接下载服务器...")
+        else:
+            self.dl_progress_card.set_progress(dl, total, speed, stage=stage)
+        row = self._cloud_rows.get(channel)
+        if row is not None:
+            if total > 0:
+                pct = int(min(100, (dl * 100) / total))
+                row["status"].setText(f"{pct}% · {format_speed_text(speed)}")
+            elif dl > 0:
+                row["status"].setText(f"{dl / 1048576:.1f} MB · {format_speed_text(speed)}")
+            else:
+                row["status"].setText("连接中...")
 
     def _on_batch_done(self, ok_n: int, skip_n: int, fail_n: int, cache: dict) -> None:
         self._batch_running = False
+        self._active_cancel_token = None
+        cancelled = bool(cache.pop("__cancelled__", False))
         failed_keys = set(cache.pop("__failed__", []))
         self._remote_catalogs.update(cache)
+        self.dl_progress_card.finish_task(hide=True)
         self._set_batch_enabled(True)
         for ch, row in self._cloud_rows.items():
-            if ch in failed_keys:
+            if cancelled and ch not in failed_keys:
+                if row["status"].text().endswith(("%", "B/s", "中...")):
+                    row["status"].setText("已取消")
+            elif ch in failed_keys:
                 row["status"].setText("更新失败")
             else:
                 row["status"].setText("已是最新")
         self._sync_after_component_change()
+        if cancelled:
+            self.show_info("已取消更新", f"一键全部更新已取消（已完成 {ok_n} 项）。")
+            return
         summary = f"成功 {ok_n} 项 · 已是最新跳过 {skip_n} 项 · 失败 {fail_n} 项"
-        self._finish_state_tip("一键更新完成", summary)
         (self.show_warning if fail_n else self.show_success)("一键全部更新", summary)
 
     def _import_local_file(self, channel: Optional[str] = None) -> None:
@@ -1512,6 +1757,12 @@ class DLSS5ModulePage(DMModulePage):
 
     def cleanup(self) -> None:
         self._close_state_tip()
+        for tok in (self._active_cancel_token, self._lecram_cancel_token, self._refw_cancel_token):
+            if tok is not None:
+                try:
+                    tok.cancel()
+                except Exception:
+                    pass
         if self.monitor_worker is not None and self.monitor_worker.isRunning():
             try:
                 self.monitor_worker.stop()

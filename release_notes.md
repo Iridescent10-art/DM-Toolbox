@@ -1,3 +1,22 @@
+# DM-Toolbox (DM工具箱) v4.0.3 · 全模块更新与组件下载实时进度条、下载速度及取消下载
+
+**为工具箱内所有更新与组件/运行库下载入口全面补齐可视化进度条、实时下载速度（`KB/s` / `MB/s`）、已下载进度百分比与随时取消下载能力，且与 `v4.0.0` / `v4.0.1` / `v4.0.2` 共享同一运行时，已安装用户可直接增量极速升级。**
+
+---
+
+### 本次更新内容
+
+1. **统一可中断下载引擎与速度追踪 (`common/addon_updater_core.py` / `common/fluent_dialogs.py` / `common/ui_theme.py`)**
+   - 新增 `DownloadCancelToken` 与 `DownloadSpeedTracker`：支持立即关闭活动 HTTP 响应流以中断阻塞下载，取消后立即停止备用镜像回退并清理 `.part` 临时文件。
+   - 新增原生 Fluent 内联下载进度卡 `DMDownloadProgressCard`，以及可中断的 `ModernProgressDialog`「取消下载」按钮与 `cancel_requested` 信号。
+2. **多帧生成 & DLSS 5 全更新与下载流程改造 (`apps/app2_mfg/` / `apps/app6_dlss5/`)**
+   - **DLSS 多帧生成（「一键全部更新」/ 单项「应用/下载」/ 独立版 RHI 下载）**：嵌入实时进度条、下载速度、单行状态百分比及「取消下载」/ 行内「取消」按钮。
+   - **DLSS 5 神经重构（「一键全部更新」/ 单通道「应用/下载」/ Lecram 内置多帧生成运行库 / REFramework 一键安装）**：全部接入实时进度条、下载速度与取消下载控制。
+3. **主程序在线更新未知大小兼容 (`common/app_updater.py`)**
+   - 优化未知 `Content-Length` 场景下的不确定态进度条切换与实时速度展示，并新增回归测试 `tests/test_download_progress_cancel.py`。
+
+---
+
 # DM-Toolbox (DM工具箱) v4.0.2 · 启动自动检测更新体验升级（主页常驻横幅 + 可交互通知 + 设置开关）
 
 **优化工具箱启动时的自动检测更新流程，默认开启并在「数据与设置」提供双开关配置；发现新版本时在概览主页顶部常驻横幅与右上角通知条直达一键更新，且与 `v4.0.0` / `v4.0.1` 共享同一运行时，可直接约 6.8 MB 增量秒升。**

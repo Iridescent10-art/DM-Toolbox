@@ -351,23 +351,28 @@ def http_get_json(url: str, timeout: int = 10, mirror_prefix: Optional[str] = No
         return False, None, str(e)
 
 
-def download_file(url: str, dest_path: str, mirror_prefix: Optional[str] = None, timeout: int = 30, progress_cb: Optional[Any] = None) -> Tuple[bool, str]:
+def download_file(url: str, dest_path: str, mirror_prefix: Optional[str] = None, timeout: int = 30, progress_cb: Optional[Any] = None, cancel_check: Optional[Any] = None) -> Tuple[bool, str]:
     """
-    Download file to local destination with multi-mirror failover, `.part` resume, and progress callback.
+    Download file to local destination with multi-mirror failover, `.part` resume, cancellation, and progress callback.
     progress_cb(bytes_downloaded, total_bytes) is called for each read chunk.
     Returns (success, error_message).
     """
     try:
-        from common.addon_updater_core import download_file_resilient
-        return download_file_resilient(
+        from common.addon_updater_core import call_with_optional_cancel, download_file_resilient
+        return call_with_optional_cancel(
+            download_file_resilient,
             url=url,
             dest_path=dest_path,
             mirror_prefix=mirror_prefix,
             timeout=timeout,
             progress_cb=progress_cb,
+            cancel_check=cancel_check,
         )
     except ImportError:
         pass
+
+    if cancel_check and cancel_check():
+        return False, "用户已取消下载"
 
     target_url = url
     if mirror_prefix and not url.startswith(mirror_prefix):
@@ -386,6 +391,14 @@ def download_file(url: str, dest_path: str, mirror_prefix: Optional[str] = None,
             total_bytes = int(content_length) if content_length and content_length.isdigit() else 0
             downloaded = 0
             while chunk := response.read(65536):
+                if cancel_check and cancel_check():
+                    out_file.close()
+                    if os.path.exists(dest_path):
+                        try:
+                            os.remove(dest_path)
+                        except OSError:
+                            pass
+                    return False, "用户已取消下载"
                 out_file.write(chunk)
                 downloaded += len(chunk)
                 if progress_cb:
@@ -400,6 +413,8 @@ def download_file(url: str, dest_path: str, mirror_prefix: Optional[str] = None,
                 os.remove(dest_path)
             except OSError:
                 pass
+        if cancel_check and cancel_check():
+            return False, "用户已取消下载"
         return False, str(e)
 
 
