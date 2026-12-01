@@ -52,6 +52,15 @@ from common.config_manager import get_global_theme, set_global_theme
 from common.process_picker_dialog import RunningProcessPickerDialog
 from common.ui_theme import CaptionButton, CaptionButtonType, ModernProgressDialog, ProgressSignalBridge, theme_toggle_icon
 from common.dm_ui_core import DMSizeGrip, apply_dm_window_frame, ModernDialog, SCROLLBAR_LIGHT_QSS, SCROLLBAR_DARK_QSS
+from common.fluent_icons import (
+    FluentNavRail, FluentPageHeader, FluentSectionHeader, FluentSettingsCard,
+    FluentTagChip, animate_dialog_entrance, animate_page_transition,
+    enable_windows_dpi_awareness, fluent_button_qss, fluent_card_surface_bg,
+    fluent_controls_qss, fluent_icon, fluent_page_surface_bg, fluent_palette,
+    fluent_pixmap, strip_leading_emoji,
+)
+from common.game_library_widget import DLSSSwapperGameLibraryWidget, GamePosterThumbnail, resolve_game_badge
+from common.game_detail_dialog import GameDetailInjectDialog
 from common.wallpaper_manager import (
     load_wallpaper_config, resolve_cached_image_path,
     render_wallpaper_background, get_acrylic_qss_styles,
@@ -149,7 +158,7 @@ class ModernTranslationGuideDialog(QDialog):
         header = QHBoxLayout()
         header.setSpacing(12)
 
-        badge = QLabel("📖")
+        badge = QLabel("")
         badge.setFixedSize(36, 36)
         badge.setStyleSheet(f"""
             background-color: {'#1e3a8a' if is_dark else '#E8E8E8'};
@@ -249,10 +258,10 @@ class ModernTranslationGuideDialog(QDialog):
 
         # Tabs are ordered A -> B -> C so the guide always reads in the same order as the
         # rest of the toolbox (no more C/B/A zig-zag).
-        self.tabs.addTab(self._create_standalone_tab(is_dark), "🚀 模式 A · dashdogy 原生多帧解锁器 (Backspace)")
-        self.tabs.addTab(self._create_optiscaler_tab(is_dark), "⚡ 模式 B · OptiScaler 跨架构转译 (Insert)")
-        self.tabs.addTab(self._create_dlssg_sm86_tab(is_dark), "🔥 模式 C · dlssg_for_sm86 原生插帧 (RTX 20/30 系首选)")
-        self.tabs.addTab(self._create_reshade_tab(is_dark), "🧩 模式 D · MFGAdaUnlock-RenoDX (ReShade/RHI · Home)")
+        self.tabs.addTab(self._create_standalone_tab(is_dark), "模式 A · dashdogy 原生多帧解锁器 (Backspace)")
+        self.tabs.addTab(self._create_optiscaler_tab(is_dark), "模式 B · OptiScaler 跨架构转译 (Insert)")
+        self.tabs.addTab(self._create_dlssg_sm86_tab(is_dark), "模式 C · dlssg_for_sm86 原生插帧 (RTX 20/30 系首选)")
+        self.tabs.addTab(self._create_reshade_tab(is_dark), "模式 D · MFGAdaUnlock-RenoDX (ReShade/RHI · Home)")
 
         self.tabs.setCurrentIndex(initial_tab)
         card_layout.addWidget(self.tabs, 1)
@@ -298,12 +307,12 @@ class ModernTranslationGuideDialog(QDialog):
         badge_blue = '<span style="background-color: #2F8F5B; color: #ffffff; padding: 2px 6px; border-radius: 4px; font-weight: bold;">【Insert】键</span>'
         html = f"""
         <div style="line-height: 1.6; font-size: 13px;">
-            <h3 style="color: #3E9E69; margin-top: 0;">⚡ 模式 B · OptiScaler 跨卡转译（Insert）</h3>
+            <h3 style="color: #3E9E69; margin-top: 0;">模式 B · OptiScaler 跨卡转译（Insert）</h3>
             <p><b>适用显卡</b>：全架构通用 —— NVIDIA RTX 20/30/40/50 系列、GTX 系列、AMD Radeon、Intel Arc。</p>
             <p><b>核心使用方法</b>：修补完成后进入游戏，在游戏的<b>【画质 / 图像设置】</b>中直接开启原本被禁用的<b>【DLSS 帧生成 (Frame Generation)】</b>开关。OptiScaler 会在底层接管并转译为 <b>Intel XeFG</b>（默认，2X）或 <b>AMD FSR 3.1 FG</b> 运行，游戏帧率即刻翻倍。</p>
             <p><b>游戏内控制台呼出快捷键</b>：进入游戏随时按下键盘 {badge_blue}，即可呼出或隐藏悬浮控制台。若觉得 4K 下菜单过小，请在【模式 B 预设面板 → 游戏内菜单界面大小】选择 <code>2.0x</code>。</p>
             <hr style="border: 0; border-top: 1px solid {td_border}; margin: 12px 0;">
-            <h4 style="color: #8FE3B0; margin: 8px 0;">📋 游戏内悬浮菜单中英文对照表（逐项中文释义）</h4>
+            <h4 style="color: #8FE3B0; margin: 8px 0;">游戏内悬浮菜单中英文对照表（逐项中文释义）</h4>
             <table border="1" cellpadding="6" cellspacing="0" style="width: 100%; border-collapse: collapse; border-color: {td_border}; font-size: 12px;">
                 <tr style="background-color: {th_bg}; font-weight: bold;">
                     <th style="width: 28%; text-align: left;">英文原版名称</th>
@@ -318,7 +327,7 @@ class ModernTranslationGuideDialog(QDialog):
                 <tr>
                     <td><b>Frame Generation</b></td>
                     <td>帧生成 / 插帧模块</td>
-                    <td><b>核心转译区域</b>：<br>• <b>FG Input</b>：插帧劫持接口（默认 <code>DLSSG</code> / Streamline）<br>• <b>FG Output</b>：最终生成算法（默认 <code>XeFG</code> · Intel XeSS 2.0 官方插帧；也可切到 <code>FSR FG</code>）<br>⚠️ 若修改此处，需点击底部 <b>Save Settings</b> 并重启游戏生效。</td>
+                    <td><b>核心转译区域</b>：<br>• <b>FG Input</b>：插帧劫持接口（默认 <code>DLSSG</code> / Streamline）<br>• <b>FG Output</b>：最终生成算法（默认 <code>XeFG</code> · Intel XeSS 2.0 官方插帧；也可切到 <code>FSR FG</code>）<br>若修改此处，需点击底部 <b>Save Settings</b> 并重启游戏生效。</td>
                 </tr>
                 <tr>
                     <td><b>Framerate</b></td>
@@ -360,21 +369,21 @@ class ModernTranslationGuideDialog(QDialog):
         badge_home = '<span style="background-color: #16a34a; color: #ffffff; padding: 2px 6px; border-radius: 4px; font-weight: bold;">【Home】键</span>'
         html = f"""
         <div style="line-height: 1.6; font-size: 13px;">
-            <h3 style="color: #10b981; margin-top: 0;">🎨 模式 B / 模式 D · RenoDX ReShade 插件（Home）</h3>
+            <h3 style="color: #10b981; margin-top: 0;">模式 B / 模式 D · RenoDX ReShade 插件（Home）</h3>
             <div style="background-color: {'#3b1812' if is_dark else '#fff7ed'}; border-left: 4px solid #ea580c; padding: 10px 14px; border-radius: 4px; margin-bottom: 12px;">
-                <b>❓ 为什么安装了模式 B 进入游戏却没有显示？</b><br>
+                <b>为什么安装了模式 B 进入游戏却没有显示？</b><br>
                 <b>原因</b>：模式 B 是一个 <b>ReShade Addon 插件</b> (<code>renodx-mfgunlock.addon64</code>)，它必须依赖游戏本身安装了 <b>带 Addon 支持的 ReShade 底座</b> (即 <code>dxgi.dll</code>) 才能被载入。如果游戏未安装底座，进入游戏时游戏根本不会执行插件，按 Home 键也不会有任何面板出现！
             </div>
             <div style="background-color: {'#1e1b4b' if is_dark else '#eef2ff'}; border-left: 4px solid #6366f1; padding: 10px 14px; border-radius: 4px; margin-bottom: 12px;">
-                <b>🧩 模式 D（MFGAdaUnlock-RenoDX）</b>：使用同一个 <code>renodx-mfgunlock.addon64</code>，
+                <b>模式 D（MFGAdaUnlock-RenoDX）</b>：使用同一个 <code>renodx-mfgunlock.addon64</code>，
                 无需手动装 RHI —— 工具箱会自动部署 ReShade 6.8 底座；
                 进游戏按 <b>Home</b> → ReShade 的 <b>Add-ons</b> 里找到 <b>MFG Unlock</b>，
                 可直接选 3x/4x/6x 或开 <b>Force frame multiplier</b>；也可与 DLSS 5 同时安装。
             </div>
-            <h4 style="color: #34d399; margin: 8px 0;">🚀 模式 B 正确安装三部曲（一步到位）：</h4>
+            <h4 style="color: #34d399; margin: 8px 0;">模式 B 正确安装三部曲（一步到位）：</h4>
             <ol style="padding-left: 20px;">
                 <li><b>一键启动 RHI 为游戏安装底座</b>：<br>
-                在本工具箱主界面点击【🚀 一键启动 RHI 为当前游戏安装 ReShade 底座】（软件会自动将游戏 exe 路径复制到剪贴板）。</li>
+                在本工具箱主界面点击【一键启动 RHI 为当前游戏安装 ReShade 底座】（软件会自动将游戏 exe 路径复制到剪贴板）。</li>
                 <li><b>在 RHI 中选择游戏并完成安装</b>：<br>
                 在打开的 RHI 窗口中点击选择游戏（文件对话框按 <code>Ctrl+V</code> 直接粘贴路径直达），渲染 API 勾选 <b>DirectX 11/12</b>，并务必勾选 <b>【ReShade with full add-on support】</b> 完成安装。</li>
                 <li><b>进入游戏开启插帧</b>：<br>
@@ -388,7 +397,7 @@ class ModernTranslationGuideDialog(QDialog):
         badge_bs = '<span style="background-color: #2F8F5B; color: #ffffff; padding: 2px 6px; border-radius: 4px; font-weight: bold;">【Backspace】(退格键)</span>'
         html = f"""
         <div style="line-height: 1.6; font-size: 13px;">
-            <h3 style="color: #3E9E69; margin-top: 0;">📦 模式 A · dashdogy 独立代理（Backspace）</h3>
+            <h3 style="color: #3E9E69; margin-top: 0;">模式 A · dashdogy 独立代理（Backspace）</h3>
             <p><b>适用显卡</b>：NVIDIA RTX 20/30/40/50、AMD Radeon、Intel Arc（1.7.1 起全显卡支持；AMD / Intel 默认走 XeSS 多帧生成 XeMFG）。</p>
             <p><b>核心优势</b>：零外部依赖，使用微软系统级代理 DLL (<code>version.dll</code> 或 <code>winmm.dll</code>) 劫持注入，完全原生兼容，性能损耗为 0。</p>
             <p><b>游戏内快捷键</b>：进入游戏按下键盘 {badge_bs} 可呼出内置设置菜单。</p>
@@ -403,7 +412,7 @@ class ModernTranslationGuideDialog(QDialog):
         badge_orange = '<span style="background-color: #ea580c; color: #ffffff; padding: 2px 6px; border-radius: 4px; font-weight: bold;">原生 DLSS-G</span>'
         html = f"""
         <div style="line-height: 1.6; font-size: 13px;">
-            <h3 style="color: #ea580c; margin-top: 0;">🔥 模式 C · dlssg_for_sm86 原生插帧（RTX 20/30 系显卡首选推荐）</h3>
+            <h3 style="color: #ea580c; margin-top: 0;">模式 C · dlssg_for_sm86 原生插帧（RTX 20/30 系显卡首选推荐）</h3>
             <p><b>适用显卡</b>：专为 <b>NVIDIA GeForce RTX 20 系列 (Turing) 与 RTX 30 系列 (Ampere)</b> 显卡深度定制！</p>
             <p><b>核心架构原理</b>：通过底层拦截 <code>NVSDK_NGX_D3D12_EvaluateFeature</code>，直接调用官方原生插帧内核与硬件 INT8/FP16 流水线加速。<b>完全不挂钩 SwapChain Present 交换链</b>，天生具备与 DLSS 5 (ReShade 6.8) 零冲突共存基因！</p>
             <p><b>与 DLSS 5 完美共存优势</b>：</p>
@@ -414,7 +423,7 @@ class ModernTranslationGuideDialog(QDialog):
             </ul>
             <p><b>开启方式</b>：进入游戏【画质设置】，确保使用 DirectX 12 渲染模式，开启【DLSS 超分辨率】，并将【DLSS 帧生成】开关直接打开即可！</p>
             <hr style="border: 0; border-top: 1px solid {td_border}; margin: 12px 0;">
-            <h4 style="color: #f97316; margin: 8px 0;">⚙️ 核心参数与调优说明（可在工具箱预设面板直接调整）</h4>
+            <h4 style="color: #f97316; margin: 8px 0;">核心参数与调优说明（可在工具箱预设面板直接调整）</h4>
             <table border="1" cellpadding="6" cellspacing="0" style="width: 100%; border-collapse: collapse; border-color: {td_border}; font-size: 12px;">
                 <tr style="background-color: {th_bg}; font-weight: bold;">
                     <th style="width: 25%; text-align: left;">参数项</th>
@@ -507,7 +516,7 @@ class ModernRHIGuideDialog(QDialog):
         header = QHBoxLayout()
         header.setSpacing(12)
 
-        badge = QLabel("🛠️")
+        badge = QLabel("")
         badge.setFixedSize(36, 36)
         badge.setStyleSheet(f"""
             background-color: {'#064e3b' if is_dark else '#d1fae5'};
@@ -567,11 +576,11 @@ class ModernRHIGuideDialog(QDialog):
         ib_layout = QVBoxLayout(info_box)
         ib_layout.setSpacing(6)
 
-        lbl_gname = QLabel(f"🎮 当前目标游戏: <b>{game_name}</b>")
+        lbl_gname = QLabel(f"当前目标游戏: <b>{game_name}</b>")
         lbl_gname.setStyleSheet(f"font-size: 13px; color: {text_color}; border: none;")
         ib_layout.addWidget(lbl_gname)
 
-        lbl_gpath = QLabel(f"📁 主程序路径: <code style='color: {'#7ED9A2' if is_dark else '#2F8F5B'};'>{exe_path}</code>")
+        lbl_gpath = QLabel(f"主程序路径: <code style='color: {'#7ED9A2' if is_dark else '#2F8F5B'};'>{exe_path}</code>")
         lbl_gpath.setWordWrap(True)
         lbl_gpath.setStyleSheet(f"font-size: 11px; color: {'#94a3b8' if is_dark else '#64748b'}; border: none;")
         ib_layout.addWidget(lbl_gpath)
@@ -582,7 +591,7 @@ class ModernRHIGuideDialog(QDialog):
         btn_row_copy = QHBoxLayout()
         btn_row_copy.setSpacing(10)
 
-        self.btn_copy_file = QPushButton("📋 复制主程序完整路径 (推荐)")
+        self.btn_copy_file = QPushButton("复制主程序完整路径 (推荐)")
         self.btn_copy_file.setStyleSheet("""
             QPushButton {
                 background-color: #2F8F5B;
@@ -601,7 +610,7 @@ class ModernRHIGuideDialog(QDialog):
         self.btn_copy_file.clicked.connect(self._copy_exe_path)
         btn_row_copy.addWidget(self.btn_copy_file)
 
-        self.btn_copy_dir = QPushButton("📁 复制所在文件夹路径")
+        self.btn_copy_dir = QPushButton("复制所在文件夹路径")
         self.btn_copy_dir.setStyleSheet("""
             QPushButton {
                 background-color: #059669;
@@ -620,7 +629,7 @@ class ModernRHIGuideDialog(QDialog):
         self.btn_copy_dir.clicked.connect(self._copy_dir_path)
         btn_row_copy.addWidget(self.btn_copy_dir)
 
-        self.btn_open_folder = QPushButton("📂 在资源管理器中打开")
+        self.btn_open_folder = QPushButton("在资源管理器中打开")
         self.btn_open_folder.setStyleSheet(f"""
             QPushButton {{
                 background-color: {'#3A3A3A' if is_dark else '#E5E5E5'};
@@ -657,20 +666,20 @@ class ModernRHIGuideDialog(QDialog):
         html = f"""
         <div style="line-height: 1.6; font-size: 12px; color: {text_color};">
             <div style="background-color: {'#422006' if is_dark else '#F5F5F5'}; border-left: 4px solid #f59e0b; padding: 8px 12px; border-radius: 4px; margin-bottom: 10px;">
-                <b style="color: {'#fbbf24' if is_dark else '#b45309'}; font-size: 13px;">⚠️ 为什么在文件选择窗口顶部的地址栏粘贴会无法跳转？</b><br>
+                <b style="color: {'#fbbf24' if is_dark else '#b45309'}; font-size: 13px;">为什么在文件选择窗口顶部的地址栏粘贴会无法跳转？</b><br>
                 在 Windows 文件选择窗口中，<b>最顶部的地址栏只接受“文件夹路径”</b>。如果您把 <code>...\\yysls.exe</code> 这类包含主程序文件名的路径粘贴在顶部，Windows 会将其误当作文件夹查找而导致无法跳转或报错。
             </div>
 
-            <b style="color: {'#8FE3B0' if is_dark else '#0284c7'}; font-size: 13px;">✨ 正确跳转方法（两种方法 100% 成功，任选一种）：</b><br>
+            <b style="color: {'#8FE3B0' if is_dark else '#0284c7'}; font-size: 13px;">正确跳转方法（两种方法 100% 成功，任选一种）：</b><br>
             <ol style="margin-top: 4px; padding-left: 20px;">
                 <li><b>方法 1（最简单秒选·强烈推荐）：</b><br>
-                点击上方【📋 复制主程序完整路径】，在 RHI 弹出的文件选择器<b>最下方【文件名(N)】框内</b>按 <code>Ctrl + V</code> 粘贴，然后直接按回车或点击【打开(O)】，即可瞬间精确选中！</li>
+                点击上方【复制主程序完整路径】，在 RHI 弹出的文件选择器<b>最下方【文件名(N)】框内</b>按 <code>Ctrl + V</code> 粘贴，然后直接按回车或点击【打开(O)】，即可瞬间精确选中！</li>
                 <li><b>方法 2（地址栏跳转法）：</b><br>
-                点击上方【📁 复制所在文件夹路径】，粘贴到<b>窗口最顶部的【地址栏】</b>按回车进入文件夹，就能直接在列表中看到 <code>yysls.exe</code>，双击它即可！</li>
+                点击上方【复制所在文件夹路径】，粘贴到<b>窗口最顶部的【地址栏】</b>按回车进入文件夹，就能直接在列表中看到 <code>yysls.exe</code>，双击它即可！</li>
             </ol>
 
             <div style="background-color: {'#064e3b' if is_dark else '#ecfdf5'}; border-left: 4px solid #10b981; padding: 8px 12px; border-radius: 4px; margin-top: 8px;">
-                <b style="color: {'#34d399' if is_dark else '#047857'}; font-size: 13px;">💡 RHI 安装关键注意：</b><br>
+                <b style="color: {'#34d399' if is_dark else '#047857'}; font-size: 13px;">RHI 安装关键注意：</b><br>
                 在 RHI 界面中选中游戏后，渲染 API 请根据游戏选择 <b>DirectX 11/12</b>，并且<b>务必勾选【ReShade with full add-on support】</b>完成安装！安装完毕后进入游戏，按键盘 <b>【Home】键</b> 即可看到 RenoDX 插帧插件已完美激活！
             </div>
         </div>
@@ -683,7 +692,7 @@ class ModernRHIGuideDialog(QDialog):
         footer.setSpacing(12)
         footer.addStretch()
 
-        btn_launch = QPushButton("🚀 立即拉起 RHI 程序")
+        btn_launch = QPushButton("立即拉起 RHI 程序")
         btn_launch.setStyleSheet("""
             QPushButton {
                 background-color: #059669;
@@ -728,13 +737,13 @@ class ModernRHIGuideDialog(QDialog):
         if self.game and self.game.exe_path:
             QApplication.clipboard().setText(self.game.exe_path)
             self.btn_copy_file.setText("✓ 已复制主程序路径 (去底部【文件名】框粘贴)")
-            QTimer.singleShot(2500, lambda: self.btn_copy_file.setText("📋 复制主程序完整路径 (推荐)"))
+            QTimer.singleShot(2500, lambda: self.btn_copy_file.setText("复制主程序完整路径 (推荐)"))
 
     def _copy_dir_path(self):
         if self.game and self.game.target_dir:
             QApplication.clipboard().setText(self.game.target_dir)
             self.btn_copy_dir.setText("✓ 已复制文件夹路径 (去顶部【地址栏】粘贴)")
-            QTimer.singleShot(2500, lambda: self.btn_copy_dir.setText("📁 复制所在文件夹路径"))
+            QTimer.singleShot(2500, lambda: self.btn_copy_dir.setText("复制所在文件夹路径"))
 
     def _open_in_explorer(self):
         if self.game and self.game.exe_path and os.path.exists(self.game.exe_path):
@@ -819,23 +828,27 @@ class OptiScalerPresetDialog(QDialog):
         except Exception:
             pass
 
-        # Load presets: Mode A (dashdogy), Mode B (OptiScaler), Mode C (dlssg_for_sm86)
+        # Load presets: Mode A (dashdogy), Mode B (OptiScaler), Mode C (dlssg_for_sm86), Mode D (RenoDX)
         self.preset_a = load_mode_a_preset()
         self.preset_b = load_optiscaler_preset()  # Mode B is OptiScaler!
         self.preset_c = load_dlssg_sm86_preset()  # Mode C is dlssg_for_sm86!
+        self.preset_d = load_reshade_preset()     # Mode D is MFGAdaUnlock-RenoDX!
         self.preset_sm86 = self.preset_c          # backward compat alias
 
         if self.game and self.game.target_dir:
             disk_a = IniConfigManager.read_mode_a_reverse(self.game.target_dir)
             if disk_a:
                 self.preset_a.update(disk_a)
-            disk_b = IniConfigManager.read_mode_b_reverse(self.game.target_dir)
-            if disk_b:
-                if disk_b.get("dx12_upscaler") in ("xess", "dlss") and not self.preset_b.get("user_customized_upscaler", False):
-                    disk_b["dx12_upscaler"] = "auto"
-                self.preset_b.update(disk_b)
+            disk_opti = IniConfigManager.read_mode_c_reverse(self.game.target_dir)
+            if disk_opti:
+                if disk_opti.get("dx12_upscaler") in ("xess", "dlss") and not self.preset_b.get("user_customized_upscaler", False):
+                    disk_opti["dx12_upscaler"] = "auto"
+                self.preset_b.update(disk_opti)
             else:
                 self.preset_b["dx12_upscaler"] = "auto"
+            disk_d = IniConfigManager.read_mode_b_reverse(self.game.target_dir)
+            if disk_d:
+                self.preset_d.update(disk_d)
             disk_c = IniConfigManager.read_dlssg_sm86_reverse(self.game.target_dir)
             if disk_c:
                 self.preset_c.update(disk_c)
@@ -915,6 +928,10 @@ class OptiScalerPresetDialog(QDialog):
         self.updateGeometry()
         QTimer.singleShot(0, self._force_initial_relayout)
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        animate_dialog_entrance(self, duration_ms=155)
+
     def _force_initial_relayout(self):
         # 微调 1px 再还原，强制触发 Qt 底层的 resizeEvent 重排管线
         w, h = self.width(), self.height()
@@ -954,109 +971,110 @@ class OptiScalerPresetDialog(QDialog):
 
     def _build_ui(self):
         is_dark = self.is_dark
-        bg_color = "#2A2B2C" if is_dark else "#ffffff"
-        border_color = "#3A3A3A" if is_dark else "#CBD5E1"
-        text_color = "#F8FAFC" if is_dark else "#0F172A"
-        sub_text = "#94a3b8" if is_dark else "#475569"
-        card_bg = "#292929" if is_dark else "#F8FAFC"
-        card_border = "#3A3A3A" if is_dark else "#E2E8F0"
-        combo_bg = "#2A2B2C" if is_dark else "#ffffff"
-        combo_border = "#4A4A4A" if is_dark else "#CBD5E1"
+        pal = fluent_palette(is_dark)
+        bg_color = pal["bg0"]
+        border_color = pal["border_strong"]
+        text_color = pal["text"]
+        sub_text = "#C6C6C6" if is_dark else "#555555"
+        card_bg = "#2B2B2B" if is_dark else "#FFFFFF"
+        card_border = "#3A3A3A" if is_dark else "#E3E3E3"
+        combo_bg = pal["bg2"]
+        combo_border = pal["border_strong"]
 
         main_layout = QVBoxLayout(self)
-        main_layout.setContentsMargins(12, 12, 12, 12)
+        main_layout.setContentsMargins(10, 10, 10, 10)
 
         card = QFrame()
+        card.setObjectName("PresetDialogRoot")
         card.setStyleSheet(f"""
-            QFrame {{
+            QFrame#PresetDialogRoot {{
                 background-color: {bg_color};
                 border: 1px solid {border_color};
-                border-radius: 16px;
+                border-radius: 10px;
             }}
         """)
         card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(22, 18, 22, 18)
-        card_layout.setSpacing(12)
+        card_layout.setContentsMargins(24, 20, 24, 20)
+        card_layout.setSpacing(14)
 
-        # 1. Header
+        # 1. Header (WinUI 3 ContentDialog header, zero emoji)
         header = QHBoxLayout()
         header.setSpacing(12)
 
-        badge = QLabel("⚡")
-        badge.setFixedSize(38, 38)
+        badge = QLabel()
+        badge.setFixedSize(36, 36)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setPixmap(fluent_pixmap("sliders", pal["accent"], size=18, stroke=1.8))
         badge.setStyleSheet(f"""
-            background-color: {'#1e3a8a' if is_dark else '#E8E8E8'};
-            color: {'#7ED9A2' if is_dark else '#26784C'};
-            border-radius: 10px;
-            font-size: 20px;
-            qproperty-alignment: AlignCenter;
-            border: none;
+            background-color: {'rgba(96, 205, 255, 0.14)' if is_dark else 'rgba(0, 103, 192, 0.10)'};
+            border: 1px solid {'rgba(96, 205, 255, 0.30)' if is_dark else 'rgba(0, 103, 192, 0.24)'};
+            border-radius: 8px;
         """)
         header.addWidget(badge)
 
         title_box = QVBoxLayout()
         title_box.setSpacing(2)
-        lbl_title = QLabel("多帧生成预设与游戏内外双向同步配置")
-        lbl_title.setStyleSheet(f"font-size: 16px; font-weight: bold; color: {text_color}; border: none;")
+        lbl_title = QLabel("多帧生成四引擎预设与双向同步配置")
+        lbl_title.setStyleSheet(f"font-size: 16px; font-weight: 700; color: {text_color}; border: none; background: transparent;")
         title_box.addWidget(lbl_title)
-        lbl_sub = QLabel("在此提前调定各插帧引擎参数，保存即自动写入游戏配置文件，游戏内修改实时回显")
-        lbl_sub.setStyleSheet(f"font-size: 11px; color: {sub_text}; border: none;")
+        lbl_sub = QLabel("统一配置模式 A / B / C / D 参数，保存后立即写入游戏目录 INI 并与游戏内修改双向同步")
+        lbl_sub.setStyleSheet(f"font-size: 12px; color: {sub_text}; border: none; background: transparent;")
         title_box.addWidget(lbl_sub)
         header.addLayout(title_box)
         header.addStretch()
 
-        btn_close = QPushButton("✕")
-        btn_close.setFixedSize(28, 28)
+        btn_close = QPushButton()
+        btn_close.setIcon(fluent_icon("close", sub_text, size=14))
+        btn_close.setFixedSize(30, 30)
+        btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_close.setStyleSheet(f"""
             QPushButton {{
                 background: transparent;
-                color: {sub_text};
                 border: none;
-                font-size: 14px;
-                font-weight: bold;
                 border-radius: 6px;
             }}
             QPushButton:hover {{
-                background: {'#3A3A3A' if is_dark else '#EFEFEF'};
-                color: {'#ef4444' if is_dark else '#dc2626'};
+                background: {'#383838' if is_dark else '#E6E6E6'};
             }}
         """)
         btn_close.clicked.connect(self.reject)
         header.addWidget(btn_close)
         card_layout.addLayout(header)
 
-        # 2. Real-Time Bi-Directional Synchronization Status Banner
+        # 2. Bi-Directional Sync InfoBar (WinUI 3 InfoBar)
         sync_banner = QFrame()
-        sync_bg = "#064e3b33" if is_dark else "#ecfdf5"
-        sync_border = "#059669"
+        sync_banner.setObjectName("SyncInfoBar")
+        sync_bg = "rgba(52, 211, 153, 0.10)" if is_dark else "#ECFDF5"
+        sync_border = "rgba(52, 211, 153, 0.32)" if is_dark else "#A7F3D0"
         sync_banner.setStyleSheet(f"""
-            QFrame {{
+            QFrame#SyncInfoBar {{
                 background-color: {sync_bg};
-                border-left: 4px solid {sync_border};
+                border: 1px solid {sync_border};
+                border-left: 3px solid #10B981;
                 border-radius: 6px;
-                padding: 6px 12px;
             }}
-            QLabel {{
-                border: none;
-                background: transparent;
-            }}
+            QLabel {{ border: none; background: transparent; }}
         """)
         sb_layout = QHBoxLayout(sync_banner)
-        sb_layout.setContentsMargins(8, 6, 8, 6)
+        sb_layout.setContentsMargins(12, 8, 12, 8)
         sb_layout.setSpacing(8)
 
+        sync_ico = QLabel()
+        sync_ico.setPixmap(fluent_pixmap("check", "#34D399" if is_dark else "#059669", size=14, stroke=2.0))
+        sb_layout.addWidget(sync_ico, 0, Qt.AlignmentFlag.AlignTop)
+
         if self.game:
-            sync_text = f"🟢 <b>实时双向同步已绑定：</b> 目标游戏 <b>[{self.game.name}]</b> (修改后即刻更新游戏目录 INI 配置；游戏内按快捷键调参自动反向回显)"
+            sync_text = f"<b>实时双向同步已绑定：</b>目标游戏 <b>{self.game.name}</b>（保存即刻写入目录 INI；游戏内调参自动反向回显）"
         else:
-            sync_text = "🟢 <b>全局默认预设：</b> 保存后将作为所有支持游戏的基础配置，修补时全自动注入游戏目录"
+            sync_text = "<b>全局默认预设：</b>保存后将作为所有支持游戏的基础配置，修补时自动写入游戏目录"
 
         lbl_sync = QLabel(sync_text)
-        lbl_sync.setStyleSheet(f"font-size: 11px; color: {'#34d399' if is_dark else '#047857'};")
+        lbl_sync.setStyleSheet(f"font-size: 12px; color: {'#D1FAE5' if is_dark else '#065F46'};")
         lbl_sync.setWordWrap(True)
         sb_layout.addWidget(lbl_sync, 1)
         card_layout.addWidget(sync_banner)
 
-        # 3. Tab Bar with Independent Mutually-Exclusive Button Group
+        # 3. Clean WinUI 3 4-Mode Segmented Tab Bar (Zero Emoji)
         self.tab_bar_frame = QFrame()
         self.tab_bar_frame.setObjectName("TabBarFrame")
         self.tab_bar_frame.setStyleSheet("background: transparent; border: none;")
@@ -1068,10 +1086,10 @@ class OptiScalerPresetDialog(QDialog):
         self.tab_button_group = self.btn_group
         self.btn_group.setExclusive(True)
 
-        text_a = "🚀 模式 A: dashdogy (全显卡)"
-        text_b = "⚡ 模式 B: OptiScaler (全显卡/跨架构)"
-        text_c = "🔥 模式 C: dlssg_for_sm86 (RTX 20/30 系首选)"
-        text_d = "🧩 模式 D: MFGAdaUnlock-RenoDX (RHI 插件)"
+        text_a = "模式 A · dashdogy"
+        text_b = "模式 B · OptiScaler"
+        text_c = "模式 C · dlssg_sm86"
+        text_d = "模式 D · RenoDX 插件"
 
         self.tab_btn_a = QPushButton(text_a)
         self.tab_btn_b = QPushButton(text_b)
@@ -1098,7 +1116,7 @@ class OptiScalerPresetDialog(QDialog):
             btn.setToolTip(tooltips[idx])
             btn.setCheckable(True)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.setMinimumHeight(40)
+            btn.setMinimumHeight(38)
             btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             self.btn_group.addButton(btn, idx)
             btn.clicked.connect(lambda checked=False, i=idx: self.switch_preset_tab(i))
@@ -1107,16 +1125,15 @@ class OptiScalerPresetDialog(QDialog):
         self.btn_group.idClicked.connect(self.switch_preset_tab)
         card_layout.addWidget(self.tab_bar_frame)
 
-        # 4. QStackedWidget for Mode A, Mode B, Mode C Pages
+        # 4. QStackedWidget for Mode A, Mode B, Mode C, Mode D Pages
         self.stacked_widget = QStackedWidget()
         self.tab_widget = self.stacked_widget  # Alias for backward compatibility
         self.tab_widget.tabText = lambda i: self.tab_buttons[i].text()
-        border_col = '#3A3A3A' if is_dark else '#D4D4D4'
         self.stacked_widget.setStyleSheet(f"""
             QStackedWidget {{
-                background-color: {'#292929' if is_dark else '#ffffff'};
-                border: 1px solid {border_col};
-                border-radius: 10px;
+                background-color: {pal['bg1']};
+                border: 1px solid {card_border};
+                border-radius: 8px;
             }}
         """)
 
@@ -1138,56 +1155,41 @@ class OptiScalerPresetDialog(QDialog):
 
         card_layout.addWidget(self.stacked_widget, 1)
 
-        # 4. Explanatory Guide Box
+        # 5. Concise WinUI 3 Info Tip
         guide_box = QFrame()
+        guide_box.setObjectName("PresetInfoTip")
         guide_box.setStyleSheet(f"""
-            QFrame {{
-                background-color: {'#1e3a8a33' if is_dark else '#F5F5F5'};
-                border-left: 4px solid #3E9E69;
+            QFrame#PresetInfoTip {{
+                background-color: {'rgba(255, 255, 255, 0.04)' if is_dark else '#F5F5F5'};
+                border: 1px solid {card_border};
+                border-left: 3px solid {pal['accent']};
                 border-radius: 6px;
-                padding: 8px 12px;
             }}
-            QLabel {{
-                border: none;
-                background: transparent;
-            }}
+            QLabel {{ border: none; background: transparent; }}
         """)
-        gb_layout = QVBoxLayout(guide_box)
-        gb_layout.setContentsMargins(8, 6, 8, 6)
-        gb_layout.setSpacing(2)
-        lbl_tip_title = QLabel("💡 运行时热重载与生效说明：")
-        lbl_tip_title.setStyleSheet(f"font-size: 11px; font-weight: bold; color: {'#7ED9A2' if is_dark else '#26784C'};")
-        gb_layout.addWidget(lbl_tip_title)
+        gb_layout = QHBoxLayout(guide_box)
+        gb_layout.setContentsMargins(12, 8, 12, 8)
+        gb_layout.setSpacing(8)
+        tip_ico = QLabel()
+        tip_ico.setPixmap(fluent_pixmap("info", pal["accent"], size=14, stroke=1.8))
+        gb_layout.addWidget(tip_ico, 0, Qt.AlignmentFlag.AlignTop)
 
         lbl_tip_desc = QLabel(
-            "• <b>游戏未运行时</b>：点击保存即可直接生效，下次启动游戏直接畅玩。<br>"
-            "• <b>游戏运行中修改</b>：配置已实时写入游戏文件。部分底层 DLL 仅在启动时读取一次 ini，若游戏内未即时刷新，在游戏内按【Insert】/【Home】重新加载或重启游戏即可！"
+            "<b>生效说明：</b>游戏未运行时保存立即生效；运行中修改已写入 INI，若未实时刷新请在游戏内按对应热键重载或重启游戏。"
         )
-        lbl_tip_desc.setStyleSheet(f"font-size: 11px; color: {text_color}; line-height: 1.3;")
+        lbl_tip_desc.setStyleSheet(f"font-size: 12px; color: {sub_text};")
         lbl_tip_desc.setWordWrap(True)
-        gb_layout.addWidget(lbl_tip_desc)
+        gb_layout.addWidget(lbl_tip_desc, 1)
         card_layout.addWidget(guide_box)
 
-        # 5. Footer Buttons
+        # 6. Footer Buttons (WinUI 3)
         footer = QHBoxLayout()
-        footer.setSpacing(12)
+        footer.setSpacing(10)
 
-        btn_reset = QPushButton("🔄 恢复默认推荐")
-        btn_reset.setStyleSheet(f"""
-            QPushButton {{
-                background-color: transparent;
-                color: {sub_text};
-                border: 1px solid {border_color};
-                border-radius: 8px;
-                padding: 8px 16px;
-                font-size: 12px;
-                font-weight: 600;
-            }}
-            QPushButton:hover {{
-                background-color: {'#3A3A3A' if is_dark else '#EFEFEF'};
-                color: {text_color};
-            }}
-        """)
+        btn_reset = QPushButton("恢复默认推荐")
+        btn_reset.setIcon(fluent_icon("rotate_ccw", sub_text, size=14))
+        btn_reset.setFixedHeight(36)
+        btn_reset.setStyleSheet(fluent_button_qss("secondary", is_dark))
         btn_reset.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_reset.clicked.connect(self._reset_to_defaults)
         footer.addWidget(btn_reset)
@@ -1195,39 +1197,17 @@ class OptiScalerPresetDialog(QDialog):
         footer.addStretch()
 
         btn_cancel = QPushButton("取消")
-        btn_cancel.setStyleSheet(f"""
-            QPushButton {{
-                background-color: {'#3A3A3A' if is_dark else '#E5E5E5'};
-                color: {'#E5E5E5' if is_dark else '#3A3A3A'};
-                border: none;
-                border-radius: 8px;
-                padding: 8px 20px;
-                font-size: 13px;
-                font-weight: 600;
-            }}
-            QPushButton:hover {{
-                background-color: {'#4A4A4A' if is_dark else '#D4D4D4'};
-            }}
-        """)
+        btn_cancel.setFixedHeight(36)
+        btn_cancel.setMinimumWidth(84)
+        btn_cancel.setStyleSheet(fluent_button_qss("secondary", is_dark))
         btn_cancel.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_cancel.clicked.connect(self.reject)
         footer.addWidget(btn_cancel)
 
-        btn_save = QPushButton("💾 保存配置并同步至游戏")
-        btn_save.setStyleSheet("""
-            QPushButton {
-                background-color: #2F8F5B;
-                color: #ffffff;
-                border: none;
-                border-radius: 8px;
-                padding: 8px 24px;
-                font-size: 13px;
-                font-weight: bold;
-            }
-            QPushButton:hover {
-                background-color: #26784C;
-            }
-        """)
+        btn_save = QPushButton("保存配置并同步至游戏")
+        btn_save.setIcon(fluent_icon("check", "#FFFFFF", size=14))
+        btn_save.setFixedHeight(36)
+        btn_save.setStyleSheet(fluent_button_qss("primary", is_dark))
         btn_save.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_save.clicked.connect(self._save_and_accept)
         footer.addWidget(btn_save)
@@ -1260,42 +1240,39 @@ class OptiScalerPresetDialog(QDialog):
 
     def _update_tab_button_style(self, btn: QPushButton, is_active: bool):
         is_dark = self.is_dark
-        text_color = "#F5F5F5" if is_dark else "#292929"
+        pal = fluent_palette(is_dark)
         if is_active:
-            btn.setStyleSheet("""
-                QPushButton {
-                    background-color: #2F8F5B;
-                    color: #ffffff;
-                    border: 1px solid #26784C;
-                    border-radius: 8px;
-                    padding: 8px 10px;
-                    font-size: 13px;
-                    font-weight: 600;
-                    min-height: 40px;
-                }
-                QPushButton:hover {
-                    background-color: #26784C;
-                }
-            """)
-        else:
-            bg = "#2A2B2C" if is_dark else "#EFEFEF"
-            border = "#3A3A3A" if is_dark else "#D4D4D4"
-            col = "#94a3b8" if is_dark else "#64748b"
-            hover_bg = "#3A3A3A" if is_dark else "#E5E5E5"
             btn.setStyleSheet(f"""
                 QPushButton {{
-                    background-color: {bg};
-                    color: {col};
-                    border: 1px solid {border};
-                    border-radius: 8px;
-                    padding: 8px 10px;
+                    background-color: {pal['accent_solid']};
+                    color: #FFFFFF;
+                    border: 1px solid {pal['accent_solid']};
+                    border-radius: 6px;
+                    padding: 6px 10px;
                     font-size: 13px;
                     font-weight: 600;
-                    min-height: 40px;
+                    min-height: 36px;
                 }}
                 QPushButton:hover {{
-                    background-color: {hover_bg};
-                    color: {text_color};
+                    background-color: {pal['accent_hover']};
+                }}
+            """)
+        else:
+            btn.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {pal['bg2']};
+                    color: {pal['text_sub']};
+                    border: 1px solid {pal['border']};
+                    border-radius: 6px;
+                    padding: 6px 10px;
+                    font-size: 13px;
+                    font-weight: 600;
+                    min-height: 36px;
+                }}
+                QPushButton:hover {{
+                    background-color: {pal['hover']};
+                    color: {pal['text']};
+                    border-color: {pal['border_strong']};
                 }}
             """)
 
@@ -1322,7 +1299,7 @@ class OptiScalerPresetDialog(QDialog):
         mc_layout.setContentsMargins(14, 12, 14, 12)
         mc_layout.setSpacing(10)
 
-        lbl_sec1 = QLabel("📦 独立代理多帧生成 (dashdogy / MFG-Unlocker) 核心设定")
+        lbl_sec1 = QLabel("独立代理多帧生成 (dashdogy / MFG-Unlocker) 核心设定")
         lbl_sec1.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {'#7ED9A2' if is_dark else '#2F8F5B'};")
         mc_layout.addWidget(lbl_sec1)
 
@@ -1463,7 +1440,7 @@ class OptiScalerPresetDialog(QDialog):
         sc_layout.setContentsMargins(14, 12, 14, 12)
         sc_layout.setSpacing(10)
 
-        lbl_sec2 = QLabel("🛡️ 代理 DLL 注入槽位选择")
+        lbl_sec2 = QLabel("代理 DLL 注入槽位选择")
         lbl_sec2.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {'#34d399' if is_dark else '#059669'};")
         sc_layout.addWidget(lbl_sec2)
 
@@ -1487,7 +1464,7 @@ class OptiScalerPresetDialog(QDialog):
         proxy_row.addWidget(self.combo_a_proxy, 1)
         sc_layout.addLayout(proxy_row)
 
-        lbl_hint = QLabel("💡 模式 A 遵循官方标准采用单代理 DLL 挂载 (优先 dxgi.dll；DLSS 5 共存态自动切至 version.dll)，不篡改游戏原版文件。进游戏按快捷键即可在屏幕呼出调参菜单。")
+        lbl_hint = QLabel("模式 A 遵循官方标准采用单代理 DLL 挂载 (优先 dxgi.dll；DLSS 5 共存态自动切至 version.dll)，不篡改游戏原版文件。进游戏按快捷键即可在屏幕呼出调参菜单。")
         lbl_hint.setStyleSheet(f"font-size: 11px; color: {sub_text};")
         lbl_hint.setWordWrap(True)
         sc_layout.addWidget(lbl_hint)
@@ -1520,7 +1497,7 @@ class OptiScalerPresetDialog(QDialog):
         fg_layout.setContentsMargins(14, 12, 14, 12)
         fg_layout.setSpacing(10)
 
-        lbl_fg_sec = QLabel("⚡ 多帧生成 (Frame Generation) 核心设定")
+        lbl_fg_sec = QLabel("多帧生成 (Frame Generation) 核心设定")
         lbl_fg_sec.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {'#8FE3B0' if is_dark else '#0284c7'};")
         fg_layout.addWidget(lbl_fg_sec)
 
@@ -1565,7 +1542,7 @@ class OptiScalerPresetDialog(QDialog):
         fg_layout.addLayout(h_mult)
 
         # Dynamic Multiplier Hint
-        self.lbl_mult_hint = QLabel("✨ 当前选用 Intel XeSS 2.0 官方插帧，已完整解锁 2X / 3X / 4X / 5X / 6X 多倍帧生成！")
+        self.lbl_mult_hint = QLabel("当前选用 Intel XeSS 2.0 官方插帧，已完整解锁 2X / 3X / 4X / 5X / 6X 多倍帧生成！")
         self.lbl_mult_hint.setStyleSheet(f"font-size: 11px; color: {'#34d399' if is_dark else '#059669'};")
         self.lbl_mult_hint.setWordWrap(True)
         fg_layout.addWidget(self.lbl_mult_hint)
@@ -1635,7 +1612,7 @@ class OptiScalerPresetDialog(QDialog):
         fg_layout.addLayout(h_c_scale)
 
         self.lbl_menu_scale_hint = QLabel(
-            "💡 4K (3840×2160) 下 OptiScaler 默认 Menu Scale 仅 1.0，菜单与字体过小；"
+            "4K (3840×2160) 下 OptiScaler 默认 Menu Scale 仅 1.0，菜单与字体过小；"
             "此处选择 2.0 即可获得清晰大字菜单（2K 屏幕推荐 1.5）。"
         )
         self.lbl_menu_scale_hint.setStyleSheet(f"font-size: 11px; color: {sub_text};")
@@ -1661,7 +1638,7 @@ class OptiScalerPresetDialog(QDialog):
         up_layout.setContentsMargins(14, 12, 14, 12)
         up_layout.setSpacing(10)
 
-        lbl_up_sec = QLabel("🎨 超分辨率与画质增强设定")
+        lbl_up_sec = QLabel("超分辨率与画质增强设定")
         lbl_up_sec.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {'#a78bfa' if is_dark else '#7c3aed'};")
         up_layout.addWidget(lbl_up_sec)
 
@@ -1719,7 +1696,7 @@ class OptiScalerPresetDialog(QDialog):
         h_sharp.addWidget(self.chk_rcas)
         h_sharp.addStretch()
 
-        self.chk_c_unlock_mfg = QCheckBox("🚀 启用 MFG-Unlocker 多帧解锁 (dashdogy ASI · XeFG 3X/4X；关闭则仅 2X 更稳)")
+        self.chk_c_unlock_mfg = QCheckBox("启用 MFG-Unlocker 多帧解锁 (dashdogy ASI · XeFG 3X/4X；关闭则仅 2X 更稳)")
         self.chk_c_unlock_mfg.setStyleSheet(f"color: {text_color}; font-size: 12px; font-weight: 600; border: none;")
 
         self.lbl_sharp_val = QLabel("0.00")
@@ -1792,7 +1769,7 @@ class OptiScalerPresetDialog(QDialog):
         mc_layout.setContentsMargins(14, 12, 14, 12)
         mc_layout.setSpacing(10)
 
-        lbl_mfg_sec = QLabel("🎨 强制插帧倍率 (Force Multiplier · 2X~6X)")
+        lbl_mfg_sec = QLabel("强制插帧倍率 (Force Multiplier · 2X~6X)")
         lbl_mfg_sec.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {'#34d399' if is_dark else '#059669'};")
         mc_layout.addWidget(lbl_mfg_sec)
 
@@ -1844,7 +1821,7 @@ class OptiScalerPresetDialog(QDialog):
         h_b_preset.addWidget(self.combo_b_preset, 1)
         mc_layout.addLayout(h_b_preset)
 
-        lbl_b_note = QLabel("✨ 采用 RenoDX 深度光流调度，直接解除 DLSS 3 原生 2X 倍率限制，最高可达 6 倍丝滑插帧！")
+        lbl_b_note = QLabel("采用 RenoDX 深度光流调度，直接解除 DLSS 3 原生 2X 倍率限制，最高可达 6 倍丝滑插帧！")
         lbl_b_note.setStyleSheet(f"font-size: 11px; color: {'#34d399' if is_dark else '#059669'};")
         lbl_b_note.setWordWrap(True)
         mc_layout.addWidget(lbl_b_note)
@@ -1867,35 +1844,35 @@ class OptiScalerPresetDialog(QDialog):
         oc_layout.setContentsMargins(14, 12, 14, 12)
         oc_layout.setSpacing(8)
 
-        lbl_opt_sec = QLabel("🛡️ Blackwell 架构优化内核与薄几何体抗伪影")
+        lbl_opt_sec = QLabel("Blackwell 架构优化内核与薄几何体抗伪影")
         lbl_opt_sec.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {'#8FE3B0' if is_dark else '#0284c7'};")
         oc_layout.addWidget(lbl_opt_sec)
 
-        self.chk_b_blackwell = QCheckBox("🌟 启用 Blackwell 架构优化内核 (BlackwellFrameworkKernels · 全光流运动矢量平滑)")
+        self.chk_b_blackwell = QCheckBox("启用 Blackwell 架构优化内核 (BlackwellFrameworkKernels · 全光流运动矢量平滑)")
         self.chk_b_blackwell.setStyleSheet(f"color: {text_color}; font-size: 12px; font-weight: 600; border: none;")
         oc_layout.addWidget(self.chk_b_blackwell)
 
-        self.chk_b_isr = QCheckBox("🌿 细微几何体中间散射保留 (ISR · 消除草木、电线、细小物体插帧断裂)")
+        self.chk_b_isr = QCheckBox("细微几何体中间散射保留 (ISR · 消除草木、电线、细小物体插帧断裂)")
         self.chk_b_isr.setStyleSheet(f"color: {text_color}; font-size: 12px; border: none;")
         oc_layout.addWidget(self.chk_b_isr)
 
-        self.chk_b_vwb = QCheckBox("🌊 前帧散射融合优化 (VWB · 增强多方向复杂运动前后帧平滑过渡)")
+        self.chk_b_vwb = QCheckBox("前帧散射融合优化 (VWB · 增强多方向复杂运动前后帧平滑过渡)")
         self.chk_b_vwb.setStyleSheet(f"color: {text_color}; font-size: 12px; border: none;")
         oc_layout.addWidget(self.chk_b_vwb)
 
-        self.chk_b_bam = QCheckBox("✨ 边界验证几何扭曲融合 (BAM · 彻底消除动态角色模型边缘撕裂与鬼影)")
+        self.chk_b_bam = QCheckBox("边界验证几何扭曲融合 (BAM · 彻底消除动态角色模型边缘撕裂与鬼影)")
         self.chk_b_bam.setStyleSheet(f"color: {text_color}; font-size: 12px; border: none;")
         oc_layout.addWidget(self.chk_b_bam)
 
-        self.chk_b_hdr = QCheckBox("🌈 HDR UI 防撕裂重构 (HDRUIRecomposition · 修复 HDR 模式下准星与 HUD 闪烁)")
+        self.chk_b_hdr = QCheckBox("HDR UI 防撕裂重构 (HDRUIRecomposition · 修复 HDR 模式下准星与 HUD 闪烁)")
         self.chk_b_hdr.setStyleSheet(f"color: {text_color}; font-size: 12px; border: none;")
         oc_layout.addWidget(self.chk_b_hdr)
 
-        self.chk_b_dynamic = QCheckBox("⚡ NVIDIA Dynamic MFG 动态插帧 (DynamicMFG · 驱动层智能自适应负载)")
+        self.chk_b_dynamic = QCheckBox("NVIDIA Dynamic MFG 动态插帧 (DynamicMFG · 驱动层智能自适应负载)")
         self.chk_b_dynamic.setStyleSheet(f"color: {text_color}; font-size: 12px; border: none;")
         oc_layout.addWidget(self.chk_b_dynamic)
 
-        self.chk_b_temporal = QCheckBox("⏱️ 时间中点平滑修复 (TemporalFix · 解决部分虚幻引擎游戏插帧偶发卡顿)")
+        self.chk_b_temporal = QCheckBox("⏱时间中点平滑修复 (TemporalFix · 解决部分虚幻引擎游戏插帧偶发卡顿)")
         self.chk_b_temporal.setStyleSheet(f"color: {text_color}; font-size: 12px; border: none;")
         oc_layout.addWidget(self.chk_b_temporal)
 
@@ -1983,7 +1960,7 @@ class OptiScalerPresetDialog(QDialog):
         layout.setContentsMargins(18, 18, 18, 18)
         layout.setSpacing(14)
 
-        title = QLabel("🧩 模式 D · MFGAdaUnlock-RenoDX（ReShade / RHI 插件）")
+        title = QLabel("模式 D · MFGAdaUnlock-RenoDX（ReShade / RHI 插件）")
         title.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {text_color};")
         layout.addWidget(title)
 
@@ -2059,7 +2036,7 @@ class OptiScalerPresetDialog(QDialog):
         fg_layout.setContentsMargins(14, 12, 14, 12)
         fg_layout.setSpacing(10)
 
-        lbl_fg_sec = QLabel("🔥 dlssg_for_sm86 原生插帧 (RTX 20/30 系列首选) 核心设定")
+        lbl_fg_sec = QLabel("dlssg_for_sm86 原生插帧 (RTX 20/30 系列首选) 核心设定")
         lbl_fg_sec.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {'#f97316' if is_dark else '#c2410c'};")
         fg_layout.addWidget(lbl_fg_sec)
 
@@ -2083,7 +2060,7 @@ class OptiScalerPresetDialog(QDialog):
         h_mult.addWidget(self.combo_sm86_mult, 1)
         fg_layout.addLayout(h_mult)
 
-        lbl_sm86_note = QLabel("💡 说明: 模式 C (dlssg_for_sm86) 严格按上游教程注入三样东西 —— 单一代理 DLL、dlssg_sm86.ini、整个 dlssg_sm86\\ 目录（运行库/后端/内核包都在里面）。出厂值对齐上游 0.4.0：MaxGeneratedFrames=3（最多 4X）、Preset=Auto。实际能选到的倍率由游戏自带 sl.dlss_g 插件与驱动 profile 决定；游戏不加载 version.dll 时，可在下方切换为 winmm.dll / dbghelp.dll / dinput8.dll（换，不是加）。")
+        lbl_sm86_note = QLabel("说明: 模式 C (dlssg_for_sm86) 严格按上游教程注入三样东西 —— 单一代理 DLL、dlssg_sm86.ini、整个 dlssg_sm86\\ 目录（运行库/后端/内核包都在里面）。出厂值对齐上游 0.4.0：MaxGeneratedFrames=3（最多 4X）、Preset=Auto。实际能选到的倍率由游戏自带 sl.dlss_g 插件与驱动 profile 决定；游戏不加载 version.dll 时，可在下方切换为 winmm.dll / dbghelp.dll / dinput8.dll（换，不是加）。")
         lbl_sm86_note.setStyleSheet(f"font-size: 11px; color: {'#10b981' if is_dark else '#047857'}; line-height: 1.3;")
         lbl_sm86_note.setWordWrap(True)
         fg_layout.addWidget(lbl_sm86_note)
@@ -2166,7 +2143,7 @@ class OptiScalerPresetDialog(QDialog):
         coex_layout.setContentsMargins(14, 12, 14, 12)
         coex_layout.setSpacing(10)
 
-        lbl_coex_sec = QLabel("🛡️ DLSS 5 协同隔离与高级运行时配置")
+        lbl_coex_sec = QLabel("DLSS 5 协同隔离与高级运行时配置")
         lbl_coex_sec.setStyleSheet(f"font-size: 13px; font-weight: bold; color: {'#7ED9A2' if is_dark else '#2F8F5B'};")
         coex_layout.addWidget(lbl_coex_sec)
 
@@ -2248,7 +2225,7 @@ class OptiScalerPresetDialog(QDialog):
         nb_layout.setContentsMargins(6, 4, 6, 4)
         nb_layout.setSpacing(4)
 
-        lbl_nb_title = QLabel("💡【RTX 20/30 系 + DLSS 5 神经重构双通道协同指南】")
+        lbl_nb_title = QLabel("【RTX 20/30 系 + DLSS 5 神经重构双通道协同指南】")
         lbl_nb_title.setStyleSheet(f"font-size: 11px; font-weight: bold; color: {'#34d399' if is_dark else '#15803d'};")
         nb_layout.addWidget(lbl_nb_title)
 
@@ -2336,14 +2313,14 @@ class OptiScalerPresetDialog(QDialog):
             self.chk_b_dynamic.setChecked(bool(self.preset_b.get("dynamic_mfg", 0)))
             self.chk_b_temporal.setChecked(bool(self.preset_b.get("temporal_fix", 1)))
 
-        # 1.5 Mode D 控件回填（与 Mode B 共用同一份 ReShade 预设）
+        # 1.5 Mode D 控件回填（MFGAdaUnlock-RenoDX ReShade 预设）
         if hasattr(self, "combo_d_mult"):
-            _d_mult = int(self.preset_b.get("force_multiplier", 3))
+            _d_mult = int(self.preset_d.get("force_multiplier", 3))
             _idx_dm = self.combo_d_mult.findData(_d_mult)
             if _idx_dm >= 0:
                 self.combo_d_mult.setCurrentIndex(_idx_dm)
-            self.chk_d_dynamic.setChecked(bool(self.preset_b.get("dynamic_mfg", 0)))
-            self.chk_d_hdr.setChecked(bool(self.preset_b.get("hdr_ui_recomposition", 1)))
+            self.chk_d_dynamic.setChecked(bool(self.preset_d.get("dynamic_mfg", 0)))
+            self.chk_d_hdr.setChecked(bool(self.preset_d.get("hdr_ui_recomposition", 1)))
 
         # 2. Mode C
         fg_out = self.preset_c.get("fg_output", "xefg")
@@ -2460,7 +2437,7 @@ class OptiScalerPresetDialog(QDialog):
             self.combo_mult.setEnabled(True)
             if xefg_max is not None and xefg_max <= 1:
                 self.lbl_mult_hint.setText(
-                    "⚠️ 实机日志检测到本机 XeFG 上限为 2X（libxess_fg: Max supported interpolations = 1）："
+                    "实机日志检测到本机 XeFG 上限为 2X（libxess_fg: Max supported interpolations = 1）："
                     "请选 2X，否则 OptiScaler 会一直提示 Restart the game to apply correct XeFG settings!。"
                     "需要 3X/4X 原生多帧请改用模式 A (dashdogy) 或模式 B (RenoDX MFGUnlock)。"
                 )
@@ -2469,7 +2446,7 @@ class OptiScalerPresetDialog(QDialog):
                 )
             elif xefg_max is not None and xefg_max >= 2:
                 self.lbl_mult_hint.setText(
-                    f"✨ 实机日志检测到本机 XeFG 最高支持 {xefg_max + 1}X 插帧，"
+                    f"实机日志检测到本机 XeFG 最高支持 {xefg_max + 1}X 插帧，"
                     f"已可选择到 {xefg_max + 1}X（保存时会自动写入合法的 InterpolationCount）。"
                 )
                 self.lbl_mult_hint.setStyleSheet(
@@ -2477,7 +2454,7 @@ class OptiScalerPresetDialog(QDialog):
                 )
             else:
                 self.lbl_mult_hint.setText(
-                    "✨ XeFG 支持 2X / 3X / 4X，实际上限由 libxess_fg 决定；"
+                    "XeFG 支持 2X / 3X / 4X，实际上限由 libxess_fg 决定；"
                     "保存时会按实机能力自动写入合法的 InterpolationCount，避免二次重启提示。"
                 )
                 self.lbl_mult_hint.setStyleSheet(
@@ -2486,7 +2463,7 @@ class OptiScalerPresetDialog(QDialog):
         else:
             self.combo_mult.setCurrentIndex(0)  # 2X
             self.combo_mult.setEnabled(False)
-            self.lbl_mult_hint.setText("⚠️ FSR 3.1 / Nukem9 通道固定为 2X 双倍插帧，不支持 3X/4X 多倍率 (已自动锁定为 2X)。")
+            self.lbl_mult_hint.setText("FSR 3.1 / Nukem9 通道固定为 2X 双倍插帧，不支持 3X/4X 多倍率 (已自动锁定为 2X)。")
             self.lbl_mult_hint.setStyleSheet(f"font-size: 11px; color: {'#f59e0b' if self.is_dark else '#d97706'};")
 
     def _on_slider_changed(self, val: int):
@@ -2589,12 +2566,12 @@ class OptiScalerPresetDialog(QDialog):
                 self.preset_b["unlock_mfg"] = self.chk_c_unlock_mfg.isChecked()
             save_optiscaler_preset(self.preset_b)
 
-        # 1.5 Mode D (MFGAdaUnlock-RenoDX / ReShade addon) — 与 Mode B 共用 ReShade 预设
+        # 1.5 Mode D (MFGAdaUnlock-RenoDX / ReShade addon)
         if hasattr(self, "combo_d_mult"):
-            self.preset_b["force_multiplier"] = int(self.combo_d_mult.currentData() or 0)
-            self.preset_b["dynamic_mfg"] = 1 if self.chk_d_dynamic.isChecked() else 0
-            self.preset_b["hdr_ui_recomposition"] = 1 if self.chk_d_hdr.isChecked() else 0
-            save_reshade_preset(self.preset_b)
+            self.preset_d["force_multiplier"] = int(self.combo_d_mult.currentData() or 0)
+            self.preset_d["dynamic_mfg"] = 1 if self.chk_d_dynamic.isChecked() else 0
+            self.preset_d["hdr_ui_recomposition"] = 1 if self.chk_d_hdr.isChecked() else 0
+            save_reshade_preset(self.preset_d)
 
         # 2. Update Mode C (dlssg_for_sm86) dictionary & save
         if hasattr(self, "combo_sm86_mult"):
@@ -2607,15 +2584,32 @@ class OptiScalerPresetDialog(QDialog):
             self.preset_c["logging_level"] = self.combo_sm86_log.currentData()
             save_dlssg_sm86_preset(self.preset_c)
 
-        # 3. Forward synchronization to target game directory
+        # 3. Forward synchronization ONLY for the game's currently active backend
+        # (never leak Mode A's RTXMFG-Universal.json into a Mode D/B/C directory!)
         if self.game and self.game.target_dir:
-            IniConfigManager.sync_mode_a_forward(self.game.target_dir, self.preset_a)
-            IniConfigManager.sync_mode_b_forward(self.game.target_dir, self.preset_b, exe_name=self.game.exe_name)
-            IniConfigManager.sync_dlssg_sm86_forward(self.game.target_dir, self.preset_c, exe_name=self.game.exe_name)
-            if hasattr(self, "combo_a_proxy"):
-                self._swap_mode_a_proxy(self.game.target_dir, self.combo_a_proxy.currentData())
-            if hasattr(self, "combo_sm86_proxy"):
-                self._swap_dlssg_sm86_proxy(self.game.target_dir, self.combo_sm86_proxy.currentData())
+            td = Path(self.game.target_dir)
+            active_b = ""
+            mf_p = td / ".mfg_patch_manifest.json"
+            if mf_p.is_file():
+                try:
+                    active_b = str(json.loads(mf_p.read_text(encoding="utf-8")).get("active_backend", "")).lower()
+                except Exception:
+                    active_b = ""
+            if not active_b and getattr(self.game, "patched_backend", None):
+                active_b = str(self.game.patched_backend).lower()
+
+            if active_b in ("mavismmg", "reshade_addon") or (not active_b and (td / "renodx-mfgunlock.addon64").exists()):
+                IniConfigManager.sync_legacy_reshade_forward(td, self.preset_d)
+            elif active_b in ("optiscaler", "optiscaler_fsr") or (not active_b and ((td / "OptiScaler.ini").exists() or (td / "OptiScaler.dll").exists())):
+                IniConfigManager.sync_mode_b_forward(td, self.preset_b, exe_name=self.game.exe_name)
+            elif active_b in ("dlssg_sm86", "sm86") or (not active_b and ((td / "dlssg_sm86.ini").exists() or (td / "dlssg_sm86").exists())):
+                IniConfigManager.sync_dlssg_sm86_forward(td, self.preset_c, exe_name=self.game.exe_name)
+                if hasattr(self, "combo_sm86_proxy"):
+                    self._swap_dlssg_sm86_proxy(str(td), self.combo_sm86_proxy.currentData())
+            elif active_b in ("dashdogy", "standalone") or (not active_b and ((td / "RTXMFG-Universal.json").exists() or (td / "RTXMFG-UI.ini").exists())):
+                IniConfigManager.sync_mode_a_forward(td, self.preset_a)
+                if hasattr(self, "combo_a_proxy"):
+                    self._swap_mode_a_proxy(str(td), self.combo_a_proxy.currentData())
 
         self.accept()
 
@@ -2791,7 +2785,7 @@ LIGHT_THEME = """
     /* 图2右上角标题栏按钮 */
     QPushButton.title-btn {
         background-color: transparent;
-        color: #64748B;
+        color: #9CA3AF;
         border: none;
         border-radius: 6px;
         font-size: 14px;
@@ -2876,7 +2870,7 @@ LIGHT_THEME = """
     /* Sidebar Navigation */
     QPushButton.nav-btn {
         background-color: transparent;
-        color: #64748B;
+        color: #9CA3AF;
         border: none;
         border-radius: 12px;
         padding: 10px 16px;
@@ -3497,6 +3491,7 @@ class ModernMFGGUI(QMainWindow):
         self._suppress_sync = False
 
         self._build_ui()
+        self.switch_page(1)  # Default landing page: DLSS Swapper flat Game Library wall
         self._apply_theme()
         self.center_on_screen()
         self._load_cache_status()
@@ -3554,8 +3549,7 @@ class ModernMFGGUI(QMainWindow):
         theme_str = DARK_THEME if self.is_dark_mode else LIGHT_THEME
         app = QApplication.instance()
         if app:
-            from common.ui_theme import combo_arrow_qss
-            app.setStyleSheet(theme_str + combo_arrow_qss(self.is_dark_mode))
+            app.setStyleSheet(theme_str + fluent_controls_qss(self.is_dark_mode))
             # Synchronize application palette to prevent OS dark palette bleedthrough
             pal = QtGui.QPalette()
             if self.is_dark_mode:
@@ -3584,23 +3578,17 @@ class ModernMFGGUI(QMainWindow):
         card_op = max(0.50, float(getattr(self, "wallpaper_config", {}).get("card_opacity", 0.86)))
         if self.centralWidget():
             if has_wp:
-                tb_bg = f"rgba(26, 28, 36, {card_op:.2f})" if self.is_dark_mode else f"rgba(255, 255, 255, {card_op:.2f})"
-                tb_border = "rgba(255, 255, 255, 0.12)" if self.is_dark_mode else "rgba(0, 0, 0, 0.08)"
+                tb_bg = f"rgba(32, 32, 32, {max(card_op, 0.86):.2f})" if self.is_dark_mode else f"rgba(243, 243, 243, {max(card_op, 0.88):.2f})"
+                tb_border = "rgba(255, 255, 255, 0.08)" if self.is_dark_mode else "rgba(0, 0, 0, 0.08)"
                 self.centralWidget().setStyleSheet(f"""
                     QWidget#CentralWidget {{ background-color: transparent; border: none; }}
-                    QWidget#Sidebar {{
-                        background-color: {tb_bg};
-                        border-top-left-radius: 0px;
-                        border-bottom-left-radius: 16px;
-                        border-right: 1px solid {tb_border};
-                    }}
                     QWidget#TitleBar {{
                         background-color: {tb_bg};
                         border-bottom: 1px solid {tb_border};
                     }}
-                    QScrollArea, QScrollArea > QWidget, QScrollArea QWidget, QStackedWidget {{
+                    QScrollArea, QStackedWidget {{
                         background: transparent;
-                        background-color: transparent;
+                        border: none;
                     }}
                 """)
             else:
@@ -3634,8 +3622,19 @@ class ModernMFGGUI(QMainWindow):
             self.btn_max.set_maximized_state(self.isMaximized())
         if hasattr(self, "btn_close"):
             self.btn_close.set_dark_mode(self.is_dark_mode)
-        if hasattr(self, "table_lib") and self.games:
-            self._populate_library_table()
+        if hasattr(self, "btn_wallpaper"):
+            self.btn_wallpaper.setText("")
+            self.btn_wallpaper.setIcon(fluent_icon("wallpaper", "#EAEAEA" if self.is_dark_mode else "#1A1A1A", size=16))
+            self.btn_wallpaper.setIconSize(QSize(16, 16))
+        if hasattr(self, "nav_rail"):
+            has_wp = bool(getattr(self, "wallpaper_pixmap", None) and not self.wallpaper_pixmap.isNull()
+                          and getattr(self, "wallpaper_config", {}).get("enabled", False))
+            card_op = max(0.55, float(getattr(self, "wallpaper_config", {}).get("card_opacity", 0.86)))
+            self.nav_rail.apply_theme(self.is_dark_mode, wallpaper_active=has_wp, card_opacity=card_op)
+        if hasattr(self, "game_library_widget"):
+            self.game_library_widget.apply_theme(self.is_dark_mode)
+        if hasattr(self, "selected_game_poster"):
+            self.selected_game_poster.set_theme(self.is_dark_mode)
 
         # Top alert bar dynamic styling
         if hasattr(self, "top_alert"):
@@ -3667,14 +3666,36 @@ class ModernMFGGUI(QMainWindow):
         # Apply DWM hardware rounded corners and theme border
         apply_dm_window_frame(self, self.is_dark_mode)
 
-        # 页面临时底板跟随主题刷新（与首页卡片同一材质）
+        # 页面临时底板跟随主题刷新（高可读性 WinUI 3 材质）
         for surface in getattr(self, "_page_surfaces", []):
             try:
                 surface.setStyleSheet(self._page_surface_qss())
             except Exception:
                 pass
 
-        # 半透明玻璃质感输入控件，与启动器卡片一致的透光效果
+        # 刷新全部 WinUI 3 FluentPageHeader / FluentSectionHeader / FluentSettingsCard
+        for hdr in self.findChildren(FluentPageHeader):
+            try:
+                hdr.apply_theme(self.is_dark_mode)
+            except Exception:
+                pass
+        for sh in self.findChildren(FluentSectionHeader):
+            try:
+                sh.apply_theme(self.is_dark_mode)
+            except Exception:
+                pass
+        for sc in self.findChildren(FluentSettingsCard):
+            try:
+                sc.apply_theme(self.is_dark_mode, wallpaper_active=has_wp, card_opacity=card_op)
+            except Exception:
+                pass
+        if hasattr(self, "_refresh_subpage_button_themes"):
+            try:
+                self._refresh_subpage_button_themes()
+            except Exception:
+                pass
+
+        # 仅在有壁纸且非 FluentSettingsCard 内部时微调玻璃输入控件，不破坏卡片背景
         try:
             from common.ui_theme import apply_glass_controls
             apply_glass_controls(self, self.is_dark_mode)
@@ -3757,7 +3778,7 @@ class ModernMFGGUI(QMainWindow):
             tb_img.setPixmap(pix)
             tb_layout.addWidget(tb_img)
         else:
-            tb_icon = QLabel("⚡")
+            tb_icon = QLabel("")
             tb_icon.setStyleSheet("color: #2F8F5B; font-size: 16px; font-weight: bold;")
             tb_layout.addWidget(tb_icon)
 
@@ -3766,9 +3787,11 @@ class ModernMFGGUI(QMainWindow):
         tb_layout.addWidget(tb_title)
         tb_layout.addStretch()
 
-        # Theme switch button (图2样式)
-        self.btn_wallpaper = QPushButton("🖼️")
+        # Wallpaper & theme buttons (monochrome Fluent vector icons, zero emoji)
+        self.btn_wallpaper = QPushButton("")
         self.btn_wallpaper.setFixedSize(30, 30)
+        self.btn_wallpaper.setIcon(fluent_icon("wallpaper", is_dark=self.is_dark_mode, size=16))
+        self.btn_wallpaper.setIconSize(QSize(16, 16))
         self.btn_wallpaper.setObjectName("WallpaperBtn")
         self.btn_wallpaper.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_wallpaper.setToolTip("自定义壁纸与毛玻璃设置")
@@ -3810,75 +3833,27 @@ class ModernMFGGUI(QMainWindow):
         body_layout.setContentsMargins(0, 0, 0, 0)
         body_layout.setSpacing(0)
 
-        # ------------------ SIDEBAR ------------------
-        sidebar = QWidget()
-        sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(220)
-        sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(14, 18, 14, 18)
-        sidebar_layout.setSpacing(8)
-
-        # Logo and Title
-        logo_box = QLabel()
-        if os.path.exists(icon_path):
-            pix_large = QPixmap(icon_path).scaled(38, 38, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            logo_box.setPixmap(pix_large)
-        else:
-            logo_box.setText("⚡")
-            logo_box.setStyleSheet("background-color: #2F8F5B; color: white; border-radius: 8px; font-size: 18px; qproperty-alignment: AlignCenter;")
-        logo_box.setFixedSize(38, 38)
-
-        brand_vbox = QVBoxLayout()
-        brand_vbox.setSpacing(1)
-        lbl_b1 = QLabel("MFG Master")
-        lbl_b1.setStyleSheet("font-size: 15px; font-weight: bold;")
-        lbl_b2 = QLabel("插帧多引擎管理器")
-        lbl_b2.setStyleSheet("font-size: 11px; color: #64748b;")
-        brand_vbox.addWidget(lbl_b1)
-        brand_vbox.addWidget(lbl_b2)
-
-        logo_row = QHBoxLayout()
-        logo_row.addWidget(logo_box)
-        logo_row.addLayout(brand_vbox)
-        sidebar_layout.addLayout(logo_row)
-        sidebar_layout.addSpacing(14)
-
-        # Navigation Buttons
+        # ------------------ DLSS SWAPPER COMPACT FLUENT NAV RAIL ------------------
+        self.nav_rail = FluentNavRail(is_dark=self.is_dark_mode, expanded=False, parent=body_widget)
         self.nav_buttons: List[QPushButton] = []
         nav_items = [
-            ("🏠 首页概览", 0),
-            ("🎮 游戏库管理", 1),
-            ("⚡ 插帧引擎定制", 2),
-            ("🛠️ RHI 模组生态", 3),
-            ("☁️ 组件版本同步", 4),
-            ("🛡️ 系统事务与还原", 5)
+            ("gamepad", "游戏库", 1, False),
+            ("home", "经典概览", 0, False),
+            ("sliders", "插帧引擎", 2, False),
+            ("wrench", "RHI 模组生态", 3, False),
+            ("cloud", "组件版本同步", 4, False),
+            ("shield", "事务与还原", 5, True),
         ]
-
-        for text, page_idx in nav_items:
-            btn = QPushButton(text)
-            btn.setProperty("class", "nav-btn-active" if page_idx == 0 else "nav-btn")
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            btn.clicked.connect(lambda checked=False, idx=page_idx: self.switch_page(idx))
+        for ico_name, label, page_idx, is_footer in nav_items:
+            btn = self.nav_rail.add_item(ico_name, label, page_idx, footer=is_footer)
+            btn.setProperty("page_idx", page_idx)
             self.nav_buttons.append(btn)
-            sidebar_layout.addWidget(btn)
-
-        sidebar_layout.addStretch()
-
-        # Sidebar Bottom Version Badge
-        v_card = QFrame()
-        v_card.setStyleSheet("border: 1px solid #D4D4D4; border-radius: 10px; padding: 10px;")
-        v_layout = QVBoxLayout(v_card)
-        v_layout.setContentsMargins(4, 4, 4, 4)
-        v_layout.setSpacing(3)
-        self.lbl_side_ver = QLabel("当前版本: v1.5.0 Pro")
-        self.lbl_side_ver.setStyleSheet("font-size: 11px; color: #64748b;")
-        self.lbl_side_hook = QLabel("● 核心拦截器就绪")
-        self.lbl_side_hook.setStyleSheet("font-size: 12px; color: #16a34a; font-weight: bold;")
-        v_layout.addWidget(self.lbl_side_ver)
-        v_layout.addWidget(self.lbl_side_hook)
-        sidebar_layout.addWidget(v_card)
-
-        body_layout.addWidget(sidebar)
+        self.nav_rail.item_selected.connect(self.switch_page)
+        self.lbl_side_ver = QLabel("v1.5.0", self)
+        self.lbl_side_ver.hide()
+        self.lbl_side_hook = QLabel("核心拦截器就绪", self)
+        self.lbl_side_hook.hide()
+        body_layout.addWidget(self.nav_rail)
 
         # ------------------ STACKED MAIN CONTENT ------------------
         self.stacked_widget = QStackedWidget()
@@ -3918,22 +3893,18 @@ class ModernMFGGUI(QMainWindow):
                 continue
 
     def _page_surface_qss(self) -> str:
-        """磨砂「页面底板」样式：让整页内容像首页卡片一样透光但可读。"""
+        """WinUI 3 高可读性页面底板：开启壁纸时保留温和云母通透感，同时确保文字与卡片锐利清晰。"""
         has_wp = bool(getattr(self, "wallpaper_pixmap", None) and not self.wallpaper_pixmap.isNull()
                       and getattr(self, "wallpaper_config", {}).get("enabled", False))
         card_op = max(0.50, float(getattr(self, "wallpaper_config", {}).get("card_opacity", 0.86)))
-        if has_wp:
-            bg = (f"rgba(24, 26, 33, {max(card_op, 0.55):.2f})" if self.is_dark_mode
-                  else f"rgba(255, 255, 255, {max(card_op, 0.55):.2f})")
-            bd = "rgba(255, 255, 255, 0.12)" if self.is_dark_mode else "rgba(0, 0, 0, 0.08)"
-        else:
-            bg = "#2A2B2C" if self.is_dark_mode else "#FFFFFF"
-            bd = "#3A3A3A" if self.is_dark_mode else "#E5E5E5"
+        bg = fluent_page_surface_bg(self.is_dark_mode, wallpaper_active=has_wp, card_opacity=card_op)
+        bd = "rgba(255, 255, 255, 0.08)" if self.is_dark_mode else "rgba(0, 0, 0, 0.08)"
         return f"""
             QWidget#PageSurface {{
                 background-color: {bg};
-                border: 1px solid {bd};
-                border-radius: 16px;
+                border: none;
+                border-top: 1px solid {bd};
+                border-radius: 0px;
             }}
         """
 
@@ -3943,11 +3914,10 @@ class ModernMFGGUI(QMainWindow):
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; } QScrollArea > QWidget > QWidget { background: transparent; }")
-        # 页面内容统一铺一层半透明磨砂底板（与首页卡片同一材质），
-        # 避免文字直接压在壁纸上导致「有的全透明、有的不透明」。
+        scroll.setStyleSheet("QScrollArea { background: transparent; border: none; }")
+        content_widget.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         content_widget.setObjectName("PageSurface")
-        content_widget.setContentsMargins(14, 12, 14, 12)
+        content_widget.setContentsMargins(0, 0, 0, 0)
         content_widget.setStyleSheet(self._page_surface_qss())
         if not hasattr(self, "_page_surfaces"):
             self._page_surfaces = []
@@ -3981,7 +3951,7 @@ class ModernMFGGUI(QMainWindow):
         lbl_h1 = QLabel("MFG Multi-Frame Master")
         lbl_h1.setStyleSheet("font-size: 24px; font-weight: 800;")
         lbl_h2 = QLabel("高效、稳定、易用的 DLSS-G 多帧生成双引擎一键修补与还原工具 (兼容国产独立大作)")
-        lbl_h2.setStyleSheet("font-size: 13px; color: #64748b;")
+        lbl_h2.setStyleSheet("font-size: 13px; color: #9CA3AF;")
         lbl_h2.setWordWrap(True)
         lbl_h2.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         hero_text.addWidget(lbl_h1)
@@ -4042,7 +4012,15 @@ class ModernMFGGUI(QMainWindow):
         title_row1.addWidget(lbl_title1)
         title_row1.addStretch()
 
-        self.btn_rescan_header = QPushButton("🔄 刷新库")
+        self.btn_open_poster_wall = QPushButton("海报墙")
+        self.btn_open_poster_wall.setObjectName("BtnOpenPosterWall")
+        self.btn_open_poster_wall.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_poster_wall.setFixedHeight(26)
+        self.btn_open_poster_wall.setToolTip("打开 DLSS Swapper 风格海报游戏库选择与管理游戏")
+        self.btn_open_poster_wall.clicked.connect(lambda: self.switch_page(1))
+        title_row1.addWidget(self.btn_open_poster_wall)
+
+        self.btn_rescan_header = QPushButton("刷新库")
         self.btn_rescan_header.setObjectName("BtnRescanHeader")
         self.btn_rescan_header.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_rescan_header.setFixedHeight(26)
@@ -4050,15 +4028,15 @@ class ModernMFGGUI(QMainWindow):
         title_row1.addWidget(self.btn_rescan_header)
         text_vbox1.addLayout(title_row1)
 
-        lbl_desc1 = QLabel("自动扫描 Steam / Epic / GOG / WeGame 等主流平台及本地游戏库")
-        lbl_desc1.setStyleSheet("font-size: 11px; color: #64748b;")
+        lbl_desc1 = QLabel("DLSS Swapper 风格海报游戏库 · 自动扫描 Steam / Epic / GOG / WeGame 及本地游戏")
+        lbl_desc1.setStyleSheet("font-size: 11px; color: #9CA3AF;")
         lbl_desc1.setWordWrap(True)
         text_vbox1.addWidget(lbl_desc1)
 
         header1.addLayout(text_vbox1, 1)
         c1.addLayout(header1)
 
-        # 2. Game Selection Dropdown
+        # 2. Game Selection Dropdown (fast switcher synced with Poster Library)
         self.combo_games = QComboBox()
         self.combo_games.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_games.setMinimumContentsLength(8)
@@ -4067,17 +4045,28 @@ class ModernMFGGUI(QMainWindow):
         self.combo_games.currentIndexChanged.connect(self._on_game_dropdown_changed)
         c1.addWidget(self.combo_games)
 
-        # 3. Current Game Info Frame (CardGameInfo)
+        # 3. Current Game Info Frame (CardGameInfo) with 2:3 Poster Cover Preview
         self.card_game_info = QFrame()
         self.card_game_info.setObjectName("CardGameInfo")
-        info_layout = QVBoxLayout(self.card_game_info)
-        info_layout.setContentsMargins(12, 10, 12, 10)
+        info_outer = QHBoxLayout(self.card_game_info)
+        info_outer.setContentsMargins(10, 10, 12, 10)
+        info_outer.setSpacing(12)
+
+        self.selected_game_poster = GamePosterThumbnail(
+            width=74, height=111, mode="mfg", is_dark=self.is_dark_mode, parent=self.card_game_info
+        )
+        self.selected_game_poster.clicked.connect(lambda: self.switch_page(1))
+        info_outer.addWidget(self.selected_game_poster, 0, Qt.AlignmentFlag.AlignTop)
+
+        info_layout = QVBoxLayout()
+        info_layout.setContentsMargins(0, 0, 0, 0)
         info_layout.setSpacing(6)
+        info_outer.addLayout(info_layout, 1)
 
         # Row 1: Executable Path
         path_row = QHBoxLayout()
         path_row.setSpacing(6)
-        lbl_p_title = QLabel("📍 路径:")
+        lbl_p_title = QLabel("路径:")
         lbl_p_title.setObjectName("InfoRowTitle")
         lbl_p_title.setStyleSheet("font-size: 11px; font-weight: 700;")
         lbl_p_title.setFixedWidth(46)
@@ -4088,7 +4077,7 @@ class ModernMFGGUI(QMainWindow):
         self.lbl_game_path.setWordWrap(True)
         path_row.addWidget(self.lbl_game_path, 1)
 
-        self.btn_open_game_dir = QPushButton("📂")
+        self.btn_open_game_dir = QPushButton("")
         self.btn_open_game_dir.setToolTip("在文件资源管理器中直接打开游戏所在文件夹")
         self.btn_open_game_dir.setFixedSize(26, 26)
         self.btn_open_game_dir.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -4099,7 +4088,7 @@ class ModernMFGGUI(QMainWindow):
         # Row 2: Architecture / Engine
         arch_row = QHBoxLayout()
         arch_row.setSpacing(6)
-        lbl_a_title = QLabel("🎮 架构:")
+        lbl_a_title = QLabel("架构:")
         lbl_a_title.setObjectName("InfoRowTitle")
         lbl_a_title.setStyleSheet("font-size: 11px; font-weight: 700;")
         lbl_a_title.setFixedWidth(46)
@@ -4114,7 +4103,7 @@ class ModernMFGGUI(QMainWindow):
         # Row 3: Patch Status
         patch_row = QHBoxLayout()
         patch_row.setSpacing(6)
-        lbl_s_title = QLabel("🛡️ 状态:")
+        lbl_s_title = QLabel("状态:")
         lbl_s_title.setObjectName("InfoRowTitle")
         lbl_s_title.setStyleSheet("font-size: 11px; font-weight: 700;")
         lbl_s_title.setFixedWidth(46)
@@ -4133,7 +4122,7 @@ class ModernMFGGUI(QMainWindow):
         pick_col.setSpacing(8)
         pick_col.setContentsMargins(0, 0, 0, 0)
 
-        self.btn_pick_exe = QPushButton("📁 手动选择主程序 (.exe)")
+        self.btn_pick_exe = QPushButton("手动选择主程序 (.exe)")
         self.btn_pick_exe.setObjectName("BtnPickExe")
         self.btn_pick_exe.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pick_exe.setMinimumHeight(36)
@@ -4141,7 +4130,7 @@ class ModernMFGGUI(QMainWindow):
         self.btn_pick_exe.clicked.connect(self.on_pick_exe_manually)
         pick_col.addWidget(self.btn_pick_exe)
 
-        self.btn_pick_dir = QPushButton("📂 手动选择游戏文件夹")
+        self.btn_pick_dir = QPushButton("手动选择游戏文件夹")
         self.btn_pick_dir.setObjectName("BtnPickDir")
         self.btn_pick_dir.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pick_dir.setMinimumHeight(36)
@@ -4149,7 +4138,7 @@ class ModernMFGGUI(QMainWindow):
         self.btn_pick_dir.clicked.connect(self.on_pick_dir_manually)
         pick_col.addWidget(self.btn_pick_dir)
 
-        self.btn_pick_process = QPushButton("🖥️ 从运行中的进程添加")
+        self.btn_pick_process = QPushButton("从运行中的进程添加")
         self.btn_pick_process.setObjectName("BtnPickProcess")
         self.btn_pick_process.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_pick_process.setMinimumHeight(36)
@@ -4164,17 +4153,17 @@ class ModernMFGGUI(QMainWindow):
         grid.addWidget(card1, 0, 0)
 
         # Card 2: 插帧引擎模式
-        card2 = self._create_card("⚙️", "#F5F5F5", "#7e22ce", "插帧引擎后端定制", "dashdogy (模式 A) / OptiScaler (模式 B) / dlssg_for_sm86 (模式 C)")
+        card2 = self._create_card("", "#F5F5F5", "#7e22ce", "插帧引擎后端定制", "dashdogy (模式 A) / OptiScaler (模式 B) / dlssg_for_sm86 (模式 C)")
         c2 = card2.layout()
         self.combo_backend = QComboBox()
         self.combo_backend.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_backend.setMinimumContentsLength(8)
         self.combo_backend.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
-        self.combo_backend.addItem("🤖 智能优选 (架构与环境自适应)", BackendType.SMART_AUTO)
-        self.combo_backend.addItem("🚀 模式 A: dashdogy 原生多帧解锁器 (Universal 1.7.1 · 全显卡默认)", BackendType.STANDALONE)
-        self.combo_backend.addItem("⚡ 模式 B: OptiScaler 跨卡帧生成 (XeSS 2.0 / FSR 3.1 · 全显卡跨架构)", BackendType.OPTISCALER_FSR)
-        self.combo_backend.addItem("🔥 模式 C: dlssg_for_sm86 原生插帧 (RTX 20/30 系首选 · 完美共存 DLSS 5)", BackendType.DLSSG_SM86)
-        self.combo_backend.addItem("🧩 模式 D: MFGAdaUnlock-RenoDX (ReShade/RHI 插件 · RTX 40 解锁 3x/4x/6x · 可与 DLSS 5 共存)", BackendType.RESHADE_ADDON)
+        self.combo_backend.addItem("智能优选 (架构与环境自适应)", BackendType.SMART_AUTO)
+        self.combo_backend.addItem("模式 A: dashdogy 原生多帧解锁器 (Universal 1.7.1 · 全显卡默认)", BackendType.STANDALONE)
+        self.combo_backend.addItem("模式 B: OptiScaler 跨卡帧生成 (XeSS 2.0 / FSR 3.1 · 全显卡跨架构)", BackendType.OPTISCALER_FSR)
+        self.combo_backend.addItem("模式 C: dlssg_for_sm86 原生插帧 (RTX 20/30 系首选 · 完美共存 DLSS 5)", BackendType.DLSSG_SM86)
+        self.combo_backend.addItem("模式 D: MFGAdaUnlock-RenoDX (ReShade/RHI 插件 · RTX 40 解锁 3x/4x/6x · 可与 DLSS 5 共存)", BackendType.RESHADE_ADDON)
         
         # RTX 20/30 架构默认自动锁定为模式 C
         gpu_name = get_system_gpu_name()
@@ -4187,7 +4176,7 @@ class ModernMFGGUI(QMainWindow):
         c2.addWidget(self.combo_backend)
 
         self.lbl_backend_desc = QLabel("推荐机制: 全显卡默认模式 A (Universal 多帧解锁器 1.7.1)；AMD 默认使用 XeSS 多帧生成 (XeMFG)；模式 B/C 仍可手动选择")
-        self.lbl_backend_desc.setStyleSheet("font-size: 11px; color: #64748b; line-height: 1.3;")
+        self.lbl_backend_desc.setStyleSheet("font-size: 11px; color: #9CA3AF; line-height: 1.3;")
         self.lbl_backend_desc.setWordWrap(True)
         c2.addWidget(self.lbl_backend_desc)
 
@@ -4206,12 +4195,12 @@ class ModernMFGGUI(QMainWindow):
         c_notice_layout.setContentsMargins(10, 8, 10, 8)
         c_notice_layout.setSpacing(4)
         
-        lbl_notice_title = QLabel("⚡ 硬件架构检测：NVIDIA RTX 20/30 系列显卡")
+        lbl_notice_title = QLabel("硬件架构检测：NVIDIA RTX 20/30 系列显卡")
         lbl_notice_title.setStyleSheet("font-weight: bold; font-size: 12px; color: #f59e0b;")
         c_notice_layout.addWidget(lbl_notice_title)
 
         lbl_notice_body = QLabel(
-            "• 🔥 模式 C (dlssg_for_sm86 首选推荐)：专为 Turing/Ampere 定制的高性能 SM75/SM86 本地插帧内核，与 DLSS 5 (dxgi.dll) 零冲突完美共存！\n"
+            "• 模式 C (dlssg_for_sm86 首选推荐)：专为 Turing/Ampere 定制的高性能 SM75/SM86 本地插帧内核，与 DLSS 5 (dxgi.dll) 零冲突完美共存！\n"
             "• 模式 A (dashdogy)：基于官方标准 Proxy DLL 规范注入，通用稳定多倍插帧；\n"
             "• 模式 B (OptiScaler)：全显卡通用跨架构转译备选 (XeSS 2.0 / FSR 3.1)。"
         )
@@ -4236,7 +4225,7 @@ class ModernMFGGUI(QMainWindow):
         cg_layout.setContentsMargins(10, 4, 10, 4)
         cg_layout.setSpacing(0)
 
-        self.btn_show_guide = QPushButton("📖 各插帧模式使用指南与英文对照 →")
+        self.btn_show_guide = QPushButton("各插帧模式使用指南与英文对照 →")
         self.btn_show_guide.setProperty("class", "card-action-btn")
         self.btn_show_guide.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_show_guide.setMinimumHeight(34)
@@ -4254,7 +4243,7 @@ class ModernMFGGUI(QMainWindow):
         cp_layout.setContentsMargins(10, 6, 10, 6)
         cp_layout.setSpacing(2)
 
-        self.btn_preset_cfg = QPushButton("⚡ 预设多帧生成参数与倍率 (中文面板) →")
+        self.btn_preset_cfg = QPushButton("预设多帧生成参数与倍率 (中文面板) →")
         self.btn_preset_cfg.setProperty("class", "card-action-btn")
         self.btn_preset_cfg.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_preset_cfg.setMinimumHeight(32)
@@ -4287,7 +4276,7 @@ class ModernMFGGUI(QMainWindow):
         top_row = QHBoxLayout()
         top_row.setSpacing(8)
 
-        lbl_rhi_icon = QLabel("🛠️")
+        lbl_rhi_icon = QLabel("")
         lbl_rhi_icon.setStyleSheet("font-size: 16px; font-family: 'Segoe UI Emoji', 'Microsoft YaHei UI'; background: transparent; border: none;")
         top_row.addWidget(lbl_rhi_icon)
 
@@ -4304,7 +4293,7 @@ class ModernMFGGUI(QMainWindow):
         rb_layout.addWidget(self.lbl_rhi_desc_hint)
 
         # Row 3: Prominent Full-Width Launch Button
-        self.btn_launch_rhi_quick = QPushButton("🚀 立即打开 RHI 安装器 →")
+        self.btn_launch_rhi_quick = QPushButton("立即打开 RHI 安装器 →")
         self.btn_launch_rhi_quick.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_launch_rhi_quick.setStyleSheet("""
             QPushButton {
@@ -4329,7 +4318,7 @@ class ModernMFGGUI(QMainWindow):
         grid.addWidget(card2, 0, 1)
 
         # Card 3: 架构与环境检测
-        card3 = self._create_card("⚡", "#ffedd5", "#c2410c", "Streamline 与 DLSS-G 状态", "NVIDIA Streamline 运行时、DLSS-G 310.x 资格与运行锁")
+        card3 = self._create_card("", "#ffedd5", "#c2410c", "Streamline 与 DLSS-G 状态", "NVIDIA Streamline 运行时、DLSS-G 310.x 资格与运行锁")
         c3 = card3.layout()
         self.lbl_streamline_stat = QLabel("Streamline: 待检测 | nvngx_dlssg: 待检测")
         self.lbl_streamline_stat.setStyleSheet("font-size: 13px; font-weight: 600;")
@@ -4341,7 +4330,7 @@ class ModernMFGGUI(QMainWindow):
         self.lbl_lock_stat.setWordWrap(True)
         c3.addWidget(self.lbl_lock_stat)
 
-        btn_rescan = QPushButton("🔄 重新扫描本地游戏库 →")
+        btn_rescan = QPushButton("重新扫描本地游戏库 →")
         btn_rescan.setProperty("class", "card-action-btn")
         btn_rescan.setStyleSheet("color: #c2410c; font-weight: bold;")
         btn_rescan.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -4350,7 +4339,7 @@ class ModernMFGGUI(QMainWindow):
         grid.addWidget(card3, 1, 0)
 
         # Card 4: 云端组件同步与加速
-        card4 = self._create_card("☁️", "#ccfbf1", "#0f766e", "云端组件库与热更新", "GitHub 资产热更新、智能测速与本地离线版本缓存")
+        card4 = self._create_card("", "#ccfbf1", "#0f766e", "云端组件库与热更新", "GitHub 资产热更新、智能测速与本地离线版本缓存")
         card4.setMinimumHeight(350)
         c4 = card4.layout()
         c4.setSpacing(8)
@@ -4401,7 +4390,7 @@ class ModernMFGGUI(QMainWindow):
         c4.addWidget(self.combo_mirror)
 
         # 3. Mirror status badge
-        self.lbl_mirror_status = QLabel("⏳ 正在自动测试各镜像源延迟并优选最快可用节点...")
+        self.lbl_mirror_status = QLabel("正在自动测试各镜像源延迟并优选最快可用节点...")
         self.lbl_mirror_status.setStyleSheet("font-size: 11px; color: #16a34a; font-weight: 600; padding: 1px 0;")
         self.lbl_mirror_status.setWordWrap(True)
         c4.addWidget(self.lbl_mirror_status)
@@ -4416,15 +4405,15 @@ class ModernMFGGUI(QMainWindow):
         self.combo_opti_channel.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_opti_channel.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.combo_opti_channel.setMinimumHeight(32)
-        self.combo_opti_channel.addItem("🔥 Nightly 预览版 (推荐 · Opti 10 / 多帧)", "nightly")
-        self.combo_opti_channel.addItem("🛡️ Stable 稳定版 (官方传统 v0.9.4)", "stable")
+        self.combo_opti_channel.addItem("Nightly 预览版 (推荐 · Opti 10 / 多帧)", "nightly")
+        self.combo_opti_channel.addItem("Stable 稳定版 (官方传统 v0.9.4)", "stable")
         self.combo_opti_channel.setToolTip("选择 OptiScaler 云端下载通道：Nightly (Opti 10 预览) 或 Stable (v0.9.4 稳定版)")
         h_channel.addWidget(self.combo_opti_channel, 1)
         c4.addLayout(h_channel)
 
         # 5. Local Cache Summary
         self.lbl_cache_summary = QLabel("本地缓存: 正在读取...")
-        self.lbl_cache_summary.setStyleSheet("font-size: 11px; color: #64748b; line-height: 1.4;")
+        self.lbl_cache_summary.setStyleSheet("font-size: 11px; color: #9CA3AF; line-height: 1.4;")
         self.lbl_cache_summary.setWordWrap(True)
         c4.addWidget(self.lbl_cache_summary)
 
@@ -4432,14 +4421,14 @@ class ModernMFGGUI(QMainWindow):
         sync_btn_row = QHBoxLayout()
         sync_btn_row.setSpacing(10)
 
-        btn_sync = QPushButton("☁️ 检查并同步最新版本 →")
+        btn_sync = QPushButton("检查并同步最新版本 →")
         btn_sync.setProperty("class", "card-action-btn")
         btn_sync.setStyleSheet(f"color: {'#8fe3b0' if self.is_dark_mode else '#0f766e'}; font-weight: bold;")
         btn_sync.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_sync.clicked.connect(self.on_sync_updates_click)
         sync_btn_row.addWidget(btn_sync)
 
-        btn_clear_quick = QPushButton("🗑️ 删除缓存")
+        btn_clear_quick = QPushButton("删除缓存")
         btn_clear_quick.setProperty("class", "card-action-btn")
         btn_clear_quick.setStyleSheet("color: #dc2626; font-weight: bold;")
         btn_clear_quick.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -4491,217 +4480,177 @@ class ModernMFGGUI(QMainWindow):
     def _build_library_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(28, 20, 28, 20)
-        layout.setSpacing(14)
+        layout.setContentsMargins(20, 14, 20, 14)
+        layout.setSpacing(0)
 
-        # Header
-        h_row = QHBoxLayout()
-        h_row.setSpacing(14)
+        # Full-window DLSS Swapper Style Flat Poster Grid / List Library Widget
+        self.game_library_widget = DLSSSwapperGameLibraryWidget(
+            mode="mfg",
+            compact_mode=False,
+            show_action_buttons=True,
+            is_dark=self.is_dark_mode,
+            parent=page,
+        )
+        self.lbl_lib_count = self.game_library_widget.lbl_summary
+        self.game_library_widget.game_selected.connect(self._on_library_game_clicked)
+        self.game_library_widget.rescan_requested.connect(self.trigger_background_scan)
+        self.game_library_widget.add_manual_requested.connect(self.on_open_add_game_dialog)
+        self.game_library_widget.add_process_requested.connect(self.on_add_from_process)
+        self.game_library_widget.path_dropped.connect(lambda p: self.on_open_add_game_dialog(initial_path=p))
+        self.game_library_widget.library_changed.connect(self._on_library_metadata_changed)
 
-        title_box = QVBoxLayout()
-        title_box.setSpacing(3)
-        title = QLabel("已检索游戏库管理")
-        title.setStyleSheet("font-size: 20px; font-weight: bold;")
-        title_box.addWidget(title)
-
-        self.lbl_lib_count = QLabel("智能扫描并检索已安装的本地游戏与启动程序")
-        self.lbl_lib_count.setStyleSheet("font-size: 12px; color: #64748B;")
-        title_box.addWidget(self.lbl_lib_count)
-        h_row.addLayout(title_box)
-        h_row.addStretch()
-
-        self.lib_search = QLineEdit()
-        self.lib_search.setPlaceholderText("🔍 快速搜索游戏名称...")
-        self.lib_search.setFixedWidth(240)
-        self.lib_search.setMinimumHeight(36)
-        self.lib_search.textChanged.connect(self._filter_library_table)
-        h_row.addWidget(self.lib_search)
-
-        btn_add_lib = QPushButton("➕ 手动添加游戏")
-        btn_add_lib.setProperty("class", "primary-btn")
-        btn_add_lib.setMinimumHeight(36)
-        btn_add_lib.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_add_lib.clicked.connect(self.on_pick_exe_manually)
-        h_row.addWidget(btn_add_lib)
-
-        btn_from_proc = QPushButton("🖥️ 从进程添加")
-        btn_from_proc.setMinimumHeight(36)
-        btn_from_proc.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_from_proc.setToolTip("从当前运行中的程序里选游戏（任务管理器式），自动定位游戏目录")
-        btn_from_proc.clicked.connect(self.on_add_from_process)
-        h_row.addWidget(btn_from_proc)
-
-        layout.addLayout(h_row)
-
-        # Table in Card frame
-        card_table = QFrame()
-        card_table.setProperty("class", "card")
-        card_layout = QVBoxLayout(card_table)
-        card_layout.setContentsMargins(8, 8, 8, 8)
-        card_layout.setSpacing(0)
-
-        self.table_lib = QTableWidget()
-        self.table_lib.setColumnCount(5)
-        self.table_lib.setHorizontalHeaderLabels(["游戏名称", "平台", "DLSS-G 资格", "补丁状态", "真实主程序路径"])
-        self.table_lib.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.table_lib.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        self.table_lib.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
-        self.table_lib.horizontalHeader().setSectionResizeMode(2, QHeaderView.ResizeMode.Fixed)
-        self.table_lib.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
-        self.table_lib.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        self.table_lib.setColumnWidth(0, 240)
-        self.table_lib.setColumnWidth(1, 90)
-        self.table_lib.setColumnWidth(2, 130)
-        self.table_lib.setColumnWidth(3, 130)
-        self.table_lib.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.table_lib.verticalHeader().setVisible(False)
-        self.table_lib.verticalHeader().setDefaultSectionSize(44)
-        self.table_lib.cellClicked.connect(self._on_table_cell_clicked)
-        self.table_lib.cellDoubleClicked.connect(self._on_table_cell_double_clicked)
-        card_layout.addWidget(self.table_lib)
-
-        layout.addWidget(card_table, 1)
+        layout.addWidget(self.game_library_widget, 1)
 
         return page
 
     def _build_engine_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(28, 20, 28, 20)
-        layout.setSpacing(16)
+        layout.setContentsMargins(28, 22, 28, 24)
+        layout.setSpacing(12)
 
-        title = QLabel("插帧三引擎深度定制与高级参数 (模式 A · dashdogy & 模式 B · OptiScaler & 模式 C · dlssg_for_sm86)")
-        title.setStyleSheet("font-size: 20px; font-weight: bold;")
-        layout.addWidget(title)
+        hdr = FluentPageHeader(
+            "插帧四引擎深度定制与参数预设",
+            "按显卡架构与 DLSS 5 共存需求选择内核，点击右侧按钮直接进入对应模式参数面板（实时同步游戏 INI）",
+            is_dark=self.is_dark_mode,
+        )
+        layout.addWidget(hdr)
 
-        card_standalone = self._create_card("A", "#E8E8E8", "#26784C", "模式 A: dashdogy/MFG-Unlocker 原生多帧解锁器", "Universal 1.7.1 全架构通用版，RTX 20/30/40/50 与 AMD / Intel 全显卡可用")
-        cs_layout = card_standalone.layout()
-        cs_layout.addWidget(QLabel("• 适用硬件: RTX 20/30/40/50 全系 + AMD Radeon / Intel Arc（AMD 默认走 XeSS 多帧生成）"))
-        cs_layout.addWidget(QLabel("• 注入方式: Proxy DLL 劫持 (智能选取: winmm.dll > version.dll > dinput8.dll)"))
-        cs_layout.addWidget(QLabel("• 交互菜单: 游戏内按 【Backspace】（退格键）呼出 ImGui 菜单，支持免重启切换 DLSS 预设"))
-        cs_layout.addWidget(QLabel("• 多倍率支持: DLSS MFG 2X / 3X / 4X / 6X；AMD / Intel 走 XeMFG 多帧生成"))
-        cs_layout.addWidget(QLabel("• 注入规范: 严格遵循官方 Proxy DLL 标准 (dxgi/version/winmm/dinput8)，不篡改游戏原版文件"))
+        engine_specs = [
+            (
+                "A", "#34D399",
+                "模式 A · dashdogy / MFG-Unlocker 原生多帧解锁器",
+                "Universal 1.7.1 全架构通用版，RTX 20/30/40/50 与 AMD / Intel 全显卡可用（AMD 默认走 XeSS 多帧生成），仅通过 Proxy DLL 挂载，不篡改游戏原版文件。",
+                ["DLSS MFG 2X–6X / XeMFG", "Proxy DLL 挂载", "游戏内 Backspace 菜单"],
+                "A",
+            ),
+            (
+                "B", "#60CDFF",
+                "模式 B · OptiScaler 跨架构转译（XeSS 2.0 / FSR 3.1）",
+                "将游戏原生 DLSS 3 帧生成桥接至 Intel XeFG 或 AMD FSR 3.1 算力管线，全自动托管共存配置并避让 DLSS 5 呈现链冲突。",
+                ["Intel XeFG 2X–6X / FSR 3.1 2X", "全显卡通用转译", "游戏内 Insert 菜单"],
+                "B",
+            ),
+            (
+                "C", "#F59E0B",
+                "模式 C · dlssg_for_sm86 原生插帧（RTX 20 / 30 系首选）",
+                "专为 Turing / Ampere 显卡研发的原生 DLSS-G 插帧内核，内置 0–3 级硬件流水线优化，不劫持 SwapChain Present，可与 DLSS 5 完美共存。",
+                ["RTX 20/30 原生加速", "version.dll 完美共存 DLSS 5", "INI 双向实时同步"],
+                "C",
+            ),
+            (
+                "D", "#A78BFA",
+                "模式 D · MFGAdaUnlock-RenoDX（ReShade / RHI 插件）",
+                "通过 ReShade Addon（renodx-mfgunlock.addon64）解锁高倍多帧生成，与 DLSS 5 共用同一 RHI/ReShade 底座同时加载，支持动态倍率与 HDR UI 重组。",
+                ["RTX 40 解锁 3X–6X", "ReShade Addon 共存 DLSS 5", "游戏内 Home 面板"],
+                "D",
+            ),
+        ]
 
-        btn_page2_a_preset = QPushButton("⚙️ 打开模式 A / dashdogy 中文预设与倍率参数面板 →")
-        btn_page2_a_preset.setProperty("class", "card-action-btn")
-        btn_page2_a_preset.setStyleSheet("color: #26784C; font-weight: bold; font-size: 13px; margin-top: 6px;")
-        btn_page2_a_preset.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_page2_a_preset.clicked.connect(lambda: self.on_open_preset_config_dialog(initial_mode="A"))
-        cs_layout.addWidget(btn_page2_a_preset)
-        layout.addWidget(card_standalone)
+        self._engine_cfg_buttons = []
+        for badge_txt, acc_hex, title_txt, desc_txt, chips, mode_key in engine_specs:
+            card = FluentSettingsCard(
+                title=title_txt,
+                subtitle=desc_txt,
+                badge_text=badge_txt,
+                accent_hex=acc_hex,
+                is_dark=self.is_dark_mode,
+            )
+            for idx_c, ch in enumerate(chips):
+                card.add_chip(ch, accent_hex=acc_hex if idx_c == 0 else None)
 
-        card_optiscaler = self._create_card("B", "#e0f2fe", "#0284c7", "模式 B: OptiScaler / XeSS 2.0 / FSR 3.1 跨架构转译 (全显卡插帧)", "跨显卡转译方案，将原生 DLSS 3 转译为 Intel XeFG 或 AMD FSR 3.1 帧生成")
-        co_layout = card_optiscaler.layout()
-        co_layout.addWidget(QLabel("• 核心原理: 将游戏内 DLSS 3 帧生成开关桥接至 Intel XeFG 或 AMD FSR 3.1 算力管线"))
-        co_layout.addWidget(QLabel("• 多倍率支持: 原生支持 Intel XeSS 2.0 官方插帧 (2X/3X/4X) 与 FSR 3.1 (2X) 双重内核自由切换"))
-        co_layout.addWidget(QLabel("• 注入方式: Proxy DLL 劫持 (独立运行优先 dxgi.dll；共存态自动迁移至 winmm/version 避让 DLSS 5)"))
-        co_layout.addWidget(QLabel("• 交互菜单: 游戏内默认按 【Insert】 键呼出 OptiScaler 菜单"))
-        co_layout.addWidget(QLabel("• 免调参防闪退: 工具箱全自动托管参数，共存态下自动关闭双重 ImGui 与 Present 冲突"))
-
-        btn_page2_preset = QPushButton("⚙️ 打开模式 B / OptiScaler 中文预设与倍率参数面板 →")
-        btn_page2_preset.setProperty("class", "card-action-btn")
-        btn_page2_preset.setStyleSheet("color: #0284c7; font-weight: bold; font-size: 13px; margin-top: 6px;")
-        btn_page2_preset.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_page2_preset.clicked.connect(lambda: self.on_open_preset_config_dialog(initial_mode="B"))
-        co_layout.addWidget(btn_page2_preset)
-        layout.addWidget(card_optiscaler)
-
-        card_dlssg_sm86 = self._create_card("C", "#ffedd5", "#c2410c", "🔥 模式 C: dlssg_for_sm86 原生插帧 (RTX 20/30 系显卡首选推荐 · 完美共存 DLSS 5)", "专为 NVIDIA Turing (RTX 20XX) 与 Ampere (RTX 30XX) 深度研发的原生 DLSS-G 插帧核心")
-        csm_layout = card_dlssg_sm86.layout()
-        csm_layout.addWidget(QLabel("• 核心原理: 截获 NVSDK_NGX_D3D12_EvaluateFeature 并调用原生插帧内核，不劫持 SwapChain Present 呈现交换链"))
-        csm_layout.addWidget(QLabel("• 完美共存 DLSS 5: dxgi.dll 归属于 DLSS 5 底座，dlssg_sm86 代理运行于 version.dll，超分自动设为 Off 让位神经重构"))
-        csm_layout.addWidget(QLabel("• 硬件级流水线加速: 内置 0/1/2/3 级硬件流水线优化（Optimized），媲美 40 系的原生丝滑流畅体验"))
-        csm_layout.addWidget(QLabel("• 双向实时同步: 支持桌面 UI 调参即时同步至 dlssg_sm86.ini，文件修改后台自动反向刷新"))
-        csm_layout.addWidget(QLabel("• 进游戏指南: 开启游戏内【DirectX 12】并同时开启【DLSS 超分辨率】与【DLSS 帧生成】即刻畅玩"))
-
-        btn_page2_c_preset = QPushButton("⚙️ 打开模式 C / dlssg_for_sm86 中文预设与参数面板 →")
-        btn_page2_c_preset.setProperty("class", "card-action-btn")
-        btn_page2_c_preset.setStyleSheet("color: #c2410c; font-weight: bold; font-size: 13px; margin-top: 6px;")
-        btn_page2_c_preset.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_page2_c_preset.clicked.connect(lambda: self.on_open_preset_config_dialog(initial_mode="C"))
-        csm_layout.addWidget(btn_page2_c_preset)
-        layout.addWidget(card_dlssg_sm86)
+            btn_cfg = QPushButton("配置参数")
+            btn_cfg.setIcon(fluent_icon("sliders", "#EAEAEA" if self.is_dark_mode else "#1F1F1F", size=14))
+            btn_cfg.setFixedHeight(34)
+            btn_cfg.setMinimumWidth(104)
+            btn_cfg.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_cfg.setStyleSheet(fluent_button_qss("secondary", self.is_dark_mode))
+            btn_cfg.clicked.connect(lambda _=False, mk=mode_key: self.on_open_preset_config_dialog(initial_mode=mk))
+            card.add_header_widget(btn_cfg)
+            self._engine_cfg_buttons.append(btn_cfg)
+            layout.addWidget(card)
 
         layout.addStretch()
         return self._wrap_scroll(page)
 
     def _build_rhi_page(self) -> QWidget:
-        """New RHI (ReShade HDR Installer) page."""
+        """WinUI 3 RHI (ReShade HDR Installer) page."""
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(28, 20, 28, 20)
-        layout.setSpacing(16)
+        layout.setContentsMargins(28, 22, 28, 24)
+        layout.setSpacing(12)
 
-        title = QLabel("🛠️ RHI (ReShade HDR Installer) 模组生态集成")
-        title.setStyleSheet("font-size: 20px; font-weight: bold;")
-        layout.addWidget(title)
+        layout.addWidget(FluentPageHeader(
+            "RHI 模组生态管理（ReShade HDR Installer）",
+            "一键部署 ReShade (Addon 支持版)、RenoDX HDR 与模式 D 多帧生成插件底座",
+            is_dark=self.is_dark_mode,
+        ))
 
-        card_rhi = self._create_card("🛠️", "#E8E8E8", "#2F8F5B", "RankFTW/RHI 全能图形与 HDR 模组安装器", "一键安装 ReShade (Addon 版)、RenoDX、OptiScaler 跨架构插帧及 DLSS 核心库")
-        c_layout = card_rhi.layout()
-        c_layout.addWidget(QLabel("• 项目开源地址: https://github.com/RankFTW/RHI"))
-        c_layout.addWidget(QLabel("• 核心功能: 自动化为任意游戏部署 ReShade with Addon Support、配置 RenoDX HDR 以及 DLSS/FSR 模组。"))
+        card_rhi = FluentSettingsCard(
+            title="RankFTW / RHI 图形与 HDR 模组安装器",
+            subtitle="开源地址：github.com/RankFTW/RHI · 自动化为任意游戏部署 ReShade Addon 底座、RenoDX 与超分模组",
+            icon_name="wrench",
+            accent_hex="#34D399",
+            is_dark=self.is_dark_mode,
+        )
 
-        # Manual path & current path selection box
-        path_box = QVBoxLayout()
-        path_box.setSpacing(8)
+        self.btn_launch_rhi = QPushButton("启动 RHI 工具")
+        self.btn_launch_rhi.setIcon(fluent_icon("play", "#FFFFFF", size=14))
+        self.btn_launch_rhi.setFixedHeight(34)
+        self.btn_launch_rhi.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_launch_rhi.setStyleSheet(fluent_button_qss("primary", self.is_dark_mode))
+        self.btn_launch_rhi.clicked.connect(self.on_launch_rhi_click)
+        card_rhi.add_header_widget(self.btn_launch_rhi)
 
-        lbl_path_title = QLabel("RHI 可执行文件路径:")
-        lbl_path_title.setStyleSheet("font-weight: 600; font-size: 12px;")
-        path_box.addWidget(lbl_path_title)
+        self.btn_download_rhi = QPushButton("下载最新安装包")
+        self.btn_download_rhi.setIcon(fluent_icon("download", "#EAEAEA" if self.is_dark_mode else "#1F1F1F", size=14))
+        self.btn_download_rhi.setFixedHeight(34)
+        self.btn_download_rhi.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_download_rhi.setStyleSheet(fluent_button_qss("secondary", self.is_dark_mode))
+        self.btn_download_rhi.clicked.connect(self.on_download_rhi_click)
+        card_rhi.add_header_widget(self.btn_download_rhi)
 
         h_path = QHBoxLayout()
-        h_path.setSpacing(10)
-
+        h_path.setSpacing(8)
         self.line_rhi_path = QLineEdit()
         self.line_rhi_path.setReadOnly(True)
-        self.line_rhi_path.setPlaceholderText("自动检测或手动指定 RHI 路径 (RHI.exe / RHI-Setup.exe)...")
+        self.line_rhi_path.setFixedHeight(34)
+        self.line_rhi_path.setPlaceholderText("自动检测或手动指定 RHI.exe / RHI-Setup.exe 路径...")
         h_path.addWidget(self.line_rhi_path, 1)
 
-        self.btn_browse_rhi = QPushButton("📁 手动指定路径 (.exe)")
-        self.btn_browse_rhi.setProperty("class", "secondary-btn")
+        self.btn_browse_rhi = QPushButton("指定路径")
+        self.btn_browse_rhi.setIcon(fluent_icon("folder", "#EAEAEA" if self.is_dark_mode else "#1F1F1F", size=14))
+        self.btn_browse_rhi.setFixedHeight(34)
         self.btn_browse_rhi.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_browse_rhi.setStyleSheet(fluent_button_qss("secondary", self.is_dark_mode))
         self.btn_browse_rhi.clicked.connect(self.on_browse_rhi_click)
         h_path.addWidget(self.btn_browse_rhi)
 
-        self.btn_reset_rhi = QPushButton("🔄 重置为自动检测")
-        self.btn_reset_rhi.setProperty("class", "secondary-btn")
+        self.btn_reset_rhi = QPushButton("自动检测")
+        self.btn_reset_rhi.setIcon(fluent_icon("refresh", "#EAEAEA" if self.is_dark_mode else "#1F1F1F", size=14))
+        self.btn_reset_rhi.setFixedHeight(34)
         self.btn_reset_rhi.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_reset_rhi.setStyleSheet(fluent_button_qss("secondary", self.is_dark_mode))
         self.btn_reset_rhi.clicked.connect(self.on_reset_rhi_click)
         h_path.addWidget(self.btn_reset_rhi)
+        card_rhi.add_body_layout(h_path)
 
-        path_box.addLayout(h_path)
-        c_layout.addLayout(path_box)
-
-        self.lbl_rhi_status = QLabel("本地状态: 正在检测 RHI...")
-        self.lbl_rhi_status.setStyleSheet("font-size: 13px; font-weight: bold; color: #16a34a;")
-        c_layout.addWidget(self.lbl_rhi_status)
-
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(12)
-
-        self.btn_launch_rhi = QPushButton("🚀 启动 / 运行 RHI 工具")
-        self.btn_launch_rhi.setProperty("class", "primary-btn")
-        self.btn_launch_rhi.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_launch_rhi.clicked.connect(self.on_launch_rhi_click)
-        btn_row.addWidget(self.btn_launch_rhi)
-
-        self.btn_download_rhi = QPushButton("☁️ 下载最新 RHI-Setup.exe (使用加速镜像)")
-        self.btn_download_rhi.setProperty("class", "secondary-btn")
-        self.btn_download_rhi.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_download_rhi.clicked.connect(self.on_download_rhi_click)
-        btn_row.addWidget(self.btn_download_rhi)
-
-        btn_row.addStretch()
-        c_layout.addLayout(btn_row)
+        self.lbl_rhi_status = QLabel("本地状态：正在检测 RHI...")
+        self.lbl_rhi_status.setStyleSheet("font-size: 12px; font-weight: 600; color: #34D399; background: transparent; border: none;")
+        card_rhi.add_body_widget(self.lbl_rhi_status)
         layout.addWidget(card_rhi)
 
-        # Real-time ReShade & Addon Ecosystem Status Card for Current Game
-        card_eco = self._create_card("🎮", "#ede9fe", "#7c3aed", "当前选中游戏模组生态实时检测 (ReShade / RenoDX / HDR)", "实时感知目标游戏目录的 ReShade 宿主与已部署的全部 .addon64 模组")
-        ce_layout = card_eco.layout()
+        card_eco = FluentSettingsCard(
+            title="当前选中游戏模组生态实时检测",
+            subtitle="实时识别目标游戏目录的 ReShade 宿主及已部署的全部 .addon64 扩展模组",
+            icon_name="layers",
+            accent_hex="#A78BFA",
+            is_dark=self.is_dark_mode,
+        )
         self.lbl_rhi_eco_status = QLabel("正在读取当前选定游戏模组状态...")
-        self.lbl_rhi_eco_status.setStyleSheet("font-size: 13px; line-height: 1.6;")
+        self.lbl_rhi_eco_status.setStyleSheet("font-size: 13px; line-height: 1.6; background: transparent; border: none;")
         self.lbl_rhi_eco_status.setWordWrap(True)
-        ce_layout.addWidget(self.lbl_rhi_eco_status)
+        card_eco.add_body_widget(self.lbl_rhi_eco_status)
         layout.addWidget(card_eco)
 
         self._refresh_rhi_display()
@@ -4711,113 +4660,130 @@ class ModernMFGGUI(QMainWindow):
     def _build_updater_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(28, 20, 28, 20)
-        layout.setSpacing(16)
+        layout.setContentsMargins(28, 22, 28, 24)
+        layout.setSpacing(12)
 
-        title = QLabel("云端组件版本同步与离线缓存管理")
-        title.setStyleSheet("font-size: 20px; font-weight: bold;")
-        layout.addWidget(title)
+        layout.addWidget(FluentPageHeader(
+            "云端组件版本同步与离线缓存",
+            "管理全部插帧内核版本、镜像加速节点与 AppData 离线组件库",
+            is_dark=self.is_dark_mode,
+        ))
 
-        # Mirror speed test & health monitoring card
-        self.card_mirror_info = self._create_card("⚡", "#fef3c7", "#b45309", "云端更新源与镜像加速节点状态", "多节点实时测速与自动故障转移，保障网络环境极速稳定")
-        m_layout = self.card_mirror_info.layout()
+        # Mirror speed test card
+        self.card_mirror_info = FluentSettingsCard(
+            title="云端更新源与镜像加速节点",
+            subtitle="多节点实时测速与自动故障转移，保障组件下载稳定高速",
+            icon_name="bolt",
+            accent_hex="#F59E0B",
+            is_dark=self.is_dark_mode,
+        )
+        self.btn_page4_speed_test = QPushButton("重新测速")
+        self.btn_page4_speed_test.setIcon(fluent_icon("refresh", "#EAEAEA" if self.is_dark_mode else "#1F1F1F", size=14))
+        self.btn_page4_speed_test.setFixedHeight(32)
+        self.btn_page4_speed_test.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_page4_speed_test.setStyleSheet(fluent_button_qss("secondary", self.is_dark_mode))
+        self.btn_page4_speed_test.clicked.connect(self.start_mirror_speed_test)
+        self.card_mirror_info.add_header_widget(self.btn_page4_speed_test)
 
-        self.lbl_page4_mirror_status = QLabel("⏳ 正在自动测试各镜像源延迟并优选最快可用节点...")
-        self.lbl_page4_mirror_status.setStyleSheet("font-size: 13px; font-weight: 600; color: #16a34a;")
+        self.lbl_page4_mirror_status = QLabel("正在自动测试各镜像源延迟并优选最快可用节点...")
+        self.lbl_page4_mirror_status.setStyleSheet("font-size: 12px; font-weight: 600; color: #34D399; background: transparent; border: none;")
         self.lbl_page4_mirror_status.setWordWrap(True)
-        m_layout.addWidget(self.lbl_page4_mirror_status)
-
-        m_btn_row = QHBoxLayout()
-        btn_page4_speed_test = QPushButton("⚡ 重新对各节点测速")
-        btn_page4_speed_test.setProperty("class", "secondary-btn")
-        btn_page4_speed_test.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_page4_speed_test.setToolTip("重新对所有镜像加速节点发起并行测速，并自动优选最快节点")
-        btn_page4_speed_test.clicked.connect(self.start_mirror_speed_test)
-        m_btn_row.addWidget(btn_page4_speed_test)
-        m_btn_row.addStretch()
-        m_layout.addLayout(m_btn_row)
-
+        self.card_mirror_info.add_body_widget(self.lbl_page4_mirror_status)
         layout.addWidget(self.card_mirror_info)
 
-        self.card_cache_info = self._create_card("🗄️", "#ccfbf1", "#0f766e", "本地组件资产库与存储管理", "独立存储于 AppData 目录，避免污染软件根目录")
-        c_layout = self.card_cache_info.layout()
-        self.lbl_cache_detailed = QLabel("正在读取版本缓存索引...")
-        self.lbl_cache_detailed.setStyleSheet("font-size: 13px; line-height: 1.6;")
-        self.lbl_cache_detailed.setWordWrap(True)
-        c_layout.addWidget(self.lbl_cache_detailed)
+        # Local cache card
+        self.card_cache_info = FluentSettingsCard(
+            title="本地组件资产库与存储管理",
+            subtitle="独立缓存于 AppData 目录，零污染软件本体与游戏目录",
+            icon_name="folder",
+            accent_hex="#34D399",
+            is_dark=self.is_dark_mode,
+        )
+        self.btn_sync_now = QPushButton("同步最新组件")
+        self.btn_sync_now.setIcon(fluent_icon("cloud", "#FFFFFF", size=14))
+        self.btn_sync_now.setFixedHeight(32)
+        self.btn_sync_now.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_sync_now.setStyleSheet(fluent_button_qss("primary", self.is_dark_mode))
+        self.btn_sync_now.clicked.connect(self.on_sync_updates_click)
+        self.card_cache_info.add_header_widget(self.btn_sync_now)
 
-        btn_row = QHBoxLayout()
-        btn_row.setSpacing(12)
+        self.btn_open_cache_folder = QPushButton("打开目录")
+        self.btn_open_cache_folder.setIcon(fluent_icon("folder", "#EAEAEA" if self.is_dark_mode else "#1F1F1F", size=14))
+        self.btn_open_cache_folder.setFixedHeight(32)
+        self.btn_open_cache_folder.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_cache_folder.setStyleSheet(fluent_button_qss("secondary", self.is_dark_mode))
+        self.btn_open_cache_folder.clicked.connect(self.on_open_cache_dir_click)
+        self.card_cache_info.add_header_widget(self.btn_open_cache_folder)
 
-        btn_sync_now = QPushButton("☁️ 立即同步最新组件 (异步下载)")
-        btn_sync_now.setProperty("class", "primary-btn")
-        btn_sync_now.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_sync_now.clicked.connect(self.on_sync_updates_click)
-        btn_row.addWidget(btn_sync_now)
-
-        self.btn_clear_cache = QPushButton("🗑️ 删除/清空本地缓存")
-        self.btn_clear_cache.setProperty("class", "warning-btn")
+        self.btn_clear_cache = QPushButton("清空缓存")
+        self.btn_clear_cache.setIcon(fluent_icon("trash", "#F87171", size=14))
+        self.btn_clear_cache.setFixedHeight(32)
         self.btn_clear_cache.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_clear_cache.setStyleSheet(fluent_button_qss("danger", self.is_dark_mode))
         self.btn_clear_cache.clicked.connect(self.on_clear_cache_click)
-        btn_row.addWidget(self.btn_clear_cache)
+        self.card_cache_info.add_header_widget(self.btn_clear_cache)
 
-        btn_open_folder = QPushButton("📁 打开缓存所在文件夹")
-        btn_open_folder.setProperty("class", "secondary-btn")
-        btn_open_folder.setCursor(Qt.CursorShape.PointingHandCursor)
-        btn_open_folder.clicked.connect(self.on_open_cache_dir_click)
-        btn_row.addWidget(btn_open_folder)
-
-        btn_row.addStretch()
-        c_layout.addLayout(btn_row)
+        self.lbl_cache_detailed = QLabel("正在读取版本缓存索引...")
+        self.lbl_cache_detailed.setStyleSheet("font-size: 12px; line-height: 1.6; background: transparent; border: none;")
+        self.lbl_cache_detailed.setWordWrap(True)
+        self.card_cache_info.add_body_widget(self.lbl_cache_detailed)
         layout.addWidget(self.card_cache_info)
 
-        # Per-component Online Upgrade & Multi-Version Switcher Card
-        self.card_component_versions = self._create_card(
-            "🧩", "#e0f2fe", "#0284c7",
-            "各插帧引擎模型在线升级与多版本切换",
-            "支持单独检查更新、切换本地已缓存版本、下载历史/新版 Release（API 限流时自动走网页镜像通道）及本地导入"
+        # Per-component Multi-Version Switcher Card
+        self.card_component_versions = FluentSettingsCard(
+            title="各插帧引擎模型在线升级与多版本切换",
+            subtitle="支持单独检查更新、切换本地已缓存版本、下载历史/新版 Release 及本地手动导入",
+            icon_name="library",
+            accent_hex="#60CDFF",
+            is_dark=self.is_dark_mode,
         )
-        cv_layout = self.card_component_versions.layout()
-
-        cv_top_row = QHBoxLayout()
-        cv_top_row.setSpacing(10)
-        self.lbl_comp_check_summary = QLabel("提示：可点击右侧按钮检查全部引擎模型的云端可用版本")
-        self.lbl_comp_check_summary.setStyleSheet("font-size: 12px; color: #64748b;")
-        self.lbl_comp_check_summary.setWordWrap(True)
-        cv_top_row.addWidget(self.lbl_comp_check_summary, 1)
-
-        self.btn_check_all_components = QPushButton("⟳ 检查全部组件云端版本")
-        self.btn_check_all_components.setProperty("class", "secondary-btn")
+        self.btn_check_all_components = QPushButton("检查全部版本")
+        self.btn_check_all_components.setIcon(fluent_icon("refresh", "#EAEAEA" if self.is_dark_mode else "#1F1F1F", size=14))
+        self.btn_check_all_components.setFixedHeight(32)
         self.btn_check_all_components.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_check_all_components.setStyleSheet(fluent_button_qss("secondary", self.is_dark_mode))
         self.btn_check_all_components.clicked.connect(lambda: self.check_all_components_online(silent=False))
-        cv_top_row.addWidget(self.btn_check_all_components)
-        cv_layout.addLayout(cv_top_row)
+        self.card_component_versions.add_header_widget(self.btn_check_all_components)
+
+        self.lbl_comp_check_summary = QLabel("提示：点击右上角「检查全部版本」即可拉取云端最新 Release 列表")
+        self.lbl_comp_check_summary.setStyleSheet("font-size: 12px; color: #C6C6C6; background: transparent; border: none;")
+        self.lbl_comp_check_summary.setWordWrap(True)
+        self.card_component_versions.add_body_widget(self.lbl_comp_check_summary)
 
         component_specs = [
-            (BackendType.STANDALONE, "模式 A · dashdogy/MFG-Unlocker", "RTX 20/30/40/50 + AMD/Intel 通用多帧解锁器", True, None),
+            (BackendType.STANDALONE, "模式 A · dashdogy / MFG-Unlocker", "RTX 20/30/40/50 + AMD/Intel 通用多帧解锁器", True, None),
             (BackendType.OPTISCALER_FSR, "模式 B · OptiScaler 跨架构转译", "XeSS 2.0 (XeFG) / AMD FSR 3.1 转译桥接", False, "optiscaler"),
             (BackendType.DLSSG_SM86, "模式 C · dlssg_for_sm86 原生插帧", "RTX 20/30 系原生 DLSS-G 加速内核", False, None),
-            (BackendType.RESHADE_ADDON, "模式 D · RenoDX MFGUnlock 插件", "ReShade Addon (支持官方原版 / zeXPro 汉化通道)", True, "mfg_addon"),
+            (BackendType.RESHADE_ADDON, "模式 D · RenoDX MFGUnlock 插件", "ReShade Addon（官方原版 / zeXPro 汉化通道）", True, "mfg_addon"),
             (BackendType.RHI, "RHI · ReShade HDR Installer", "RankFTW/RHI 模组底座安装工具", False, None),
         ]
 
+        self._comp_row_frames = []
         for b_enum, b_title, b_sub, allow_import, channel_kind in component_specs:
             b_key = b_enum.value
             row_box = QFrame()
-            row_box.setStyleSheet("QFrame { border: 1px solid rgba(148, 163, 184, 0.25); border-radius: 8px; padding: 8px; }")
+            row_box.setObjectName("CompVersionRow")
+            row_box.setStyleSheet(
+                "QFrame#CompVersionRow { background-color: rgba(255,255,255,0.04); "
+                "border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; }"
+                if self.is_dark_mode else
+                "QFrame#CompVersionRow { background-color: #F7F7F7; border: 1px solid #E5E5E5; border-radius: 6px; }"
+            )
+            self._comp_row_frames.append(row_box)
             rb_v = QVBoxLayout(row_box)
-            rb_v.setContentsMargins(10, 8, 10, 8)
+            rb_v.setContentsMargins(12, 9, 12, 9)
             rb_v.setSpacing(6)
 
             head_h = QHBoxLayout()
             head_h.setSpacing(8)
-            lbl_n = QLabel(f"<b>{b_title}</b> <span style='color:#64748b; font-size:11px;'>— {b_sub}</span>")
+            lbl_n = QLabel(f"<b>{b_title}</b>  <span style='color:#B3B3B3; font-size:11px;'>{b_sub}</span>")
             lbl_n.setTextFormat(Qt.TextFormat.RichText)
             lbl_n.setWordWrap(True)
+            lbl_n.setStyleSheet("background: transparent; border: none;")
             head_h.addWidget(lbl_n, 1)
 
             lbl_badge = QLabel("本地就绪")
-            lbl_badge.setStyleSheet("font-size: 11px; font-weight: 700; color: #059669;")
+            lbl_badge.setStyleSheet("font-size: 11px; font-weight: 700; color: #34D399; background: transparent; border: none;")
             head_h.addWidget(lbl_badge)
             rb_v.addLayout(head_h)
 
@@ -4830,41 +4796,49 @@ class ModernMFGGUI(QMainWindow):
                 combo_ch.addItem("Nightly 预览", "nightly")
                 combo_ch.addItem("Stable 稳定", "stable")
                 combo_ch.setMinimumWidth(115)
+                combo_ch.setFixedHeight(30)
                 ctrl_h.addWidget(combo_ch)
             elif channel_kind == "mfg_addon":
                 combo_ch = QComboBox()
                 combo_ch.addItem("zeXPro 汉化版", "zexpro_chs")
                 combo_ch.addItem("官方原版", "official")
                 combo_ch.setMinimumWidth(125)
+                combo_ch.setFixedHeight(30)
                 ctrl_h.addWidget(combo_ch)
 
             combo_ver = QComboBox()
-            combo_ver.setMinimumHeight(30)
+            combo_ver.setFixedHeight(30)
             combo_ver.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             ctrl_h.addWidget(combo_ver, 1)
 
-            btn_chk = QPushButton("⟳ 检查")
-            btn_chk.setProperty("class", "secondary-btn")
+            btn_chk = QPushButton("检查")
+            btn_chk.setIcon(fluent_icon("refresh", "#EAEAEA" if self.is_dark_mode else "#1F1F1F", size=13))
+            btn_chk.setFixedHeight(30)
             btn_chk.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_chk.setStyleSheet(fluent_button_qss("secondary", self.is_dark_mode))
             btn_chk.clicked.connect(lambda _=False, bk=b_key: self._check_single_component(bk, silent=False))
             ctrl_h.addWidget(btn_chk)
 
-            btn_apply = QPushButton("☁️ 应用/下载")
-            btn_apply.setProperty("class", "primary-btn")
+            btn_apply = QPushButton("应用 / 下载")
+            btn_apply.setIcon(fluent_icon("download", "#FFFFFF", size=13))
+            btn_apply.setFixedHeight(30)
             btn_apply.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn_apply.setStyleSheet(fluent_button_qss("primary", self.is_dark_mode))
             btn_apply.clicked.connect(lambda _=False, bk=b_key: self._apply_or_download_component_version(bk))
             ctrl_h.addWidget(btn_apply)
 
             if allow_import:
-                btn_imp = QPushButton("＋ 导入")
-                btn_imp.setProperty("class", "secondary-btn")
+                btn_imp = QPushButton("导入")
+                btn_imp.setIcon(fluent_icon("add", "#EAEAEA" if self.is_dark_mode else "#1F1F1F", size=13))
+                btn_imp.setFixedHeight(30)
                 btn_imp.setToolTip("从本地导入 .dll / .addon64 文件到组件库并激活")
                 btn_imp.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn_imp.setStyleSheet(fluent_button_qss("secondary", self.is_dark_mode))
                 btn_imp.clicked.connect(lambda _=False, bk=b_key: self._import_local_component_action(bk))
                 ctrl_h.addWidget(btn_imp)
 
             rb_v.addLayout(ctrl_h)
-            cv_layout.addWidget(row_box)
+            self.card_component_versions.add_body_widget(row_box)
 
             self._component_ui_rows[b_key] = {
                 "backend": b_enum,
@@ -4877,53 +4851,102 @@ class ModernMFGGUI(QMainWindow):
             }
 
         layout.addWidget(self.card_component_versions)
-
         layout.addStretch()
         return self._wrap_scroll(page)
 
     def _build_backup_page(self) -> QWidget:
-        """Enhanced Backup & Rollback Page with Clear Game Selection and Manifest Viewer."""
+        """WinUI 3 Backup & Rollback Page."""
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(28, 20, 28, 20)
-        layout.setSpacing(16)
+        layout.setContentsMargins(28, 22, 28, 24)
+        layout.setSpacing(12)
 
-        title = QLabel("系统清单事务与一键无损还原")
-        title.setStyleSheet("font-size: 20px; font-weight: bold;")
-        layout.addWidget(title)
+        layout.addWidget(FluentPageHeader(
+            "系统清单事务与一键无损还原",
+            "基于 .mfg_patch_manifest.json 精准追踪注入文件，安全还原游戏原生目录",
+            is_dark=self.is_dark_mode,
+        ))
 
-        # Card 1: Target Game Selector for Rollback
-        card_target = self._create_card("🎯", "#E8E8E8", "#26784C", "选择还原目标游戏", "明确查看当前选中的游戏、补丁状态及事务清单详情")
-        ct_layout = card_target.layout()
-
+        card_target = FluentSettingsCard(
+            title="选择还原目标游戏",
+            subtitle="查看目标游戏的当前补丁状态与文件清单快照",
+            icon_name="gamepad",
+            accent_hex="#34D399",
+            is_dark=self.is_dark_mode,
+        )
         self.combo_backup_game = QComboBox()
+        self.combo_backup_game.setFixedHeight(34)
         self.combo_backup_game.currentIndexChanged.connect(self._on_backup_game_changed)
-        ct_layout.addWidget(self.combo_backup_game)
+        card_target.add_body_widget(self.combo_backup_game)
 
         self.lbl_backup_detail = QLabel("请在上方选择需要检查或还原的游戏...")
-        self.lbl_backup_detail.setStyleSheet("font-size: 13px; line-height: 1.5;")
+        self.lbl_backup_detail.setStyleSheet("font-size: 12px; line-height: 1.55; background: transparent; border: none;")
         self.lbl_backup_detail.setWordWrap(True)
-        ct_layout.addWidget(self.lbl_backup_detail)
-
+        card_target.add_body_widget(self.lbl_backup_detail)
         layout.addWidget(card_target)
 
-        # Card 2: Rollback Action
-        card_action = self._create_card("🛡️", "#fee2e2", "#dc2626", "一键安全纯净回滚", "基于 .mfg_patch_manifest.json 事务清单精准还原原始文件，绝不误删游戏自带内容")
-        ca_layout = card_action.layout()
+        card_action = FluentSettingsCard(
+            title="一键安全纯净回滚",
+            subtitle="仅清理工具箱写入的代理与配置文件，绝不误删游戏本体内容",
+            icon_name="shield",
+            accent_hex="#F87171",
+            is_dark=self.is_dark_mode,
+        )
+        self.lbl_manifest_summary = QLabel("清单状态：未检测到修补快照")
+        self.lbl_manifest_summary.setStyleSheet("font-size: 12px; color: #C6C6C6; background: transparent; border: none;")
+        card_action.add_body_widget(self.lbl_manifest_summary)
 
-        self.lbl_manifest_summary = QLabel("清单状态: 未检测到修补快照")
-        self.lbl_manifest_summary.setStyleSheet("font-size: 12px; color: #64748b;")
-        ca_layout.addWidget(self.lbl_manifest_summary)
-
-        self.btn_execute_restore = QPushButton("🔄 还原当前选中游戏: 【未选择】 到官方纯净原版")
-        self.btn_execute_restore.setProperty("class", "warning-btn")
+        self.btn_execute_restore = QPushButton("还原当前选中游戏：【未选择】 到官方纯净原版")
+        self.btn_execute_restore.setIcon(fluent_icon("rotate_ccw", "#F87171", size=14))
+        self.btn_execute_restore.setFixedHeight(36)
         self.btn_execute_restore.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_execute_restore.setStyleSheet(fluent_button_qss("danger", self.is_dark_mode))
         self.btn_execute_restore.clicked.connect(self.on_restore_click)
-        ca_layout.addWidget(self.btn_execute_restore)
-
+        card_action.add_body_widget(self.btn_execute_restore)
         layout.addWidget(card_action)
+
         layout.addStretch()
         return self._wrap_scroll(page)
+
+    def _refresh_subpage_button_themes(self):
+        """Sync monochrome icons & WinUI 3 button styles on subpages when theme toggles."""
+        is_dark = self.is_dark_mode
+        ic = "#EAEAEA" if is_dark else "#1F1F1F"
+        sec_qss = fluent_button_qss("secondary", is_dark)
+        pri_qss = fluent_button_qss("primary", is_dark)
+        dan_qss = fluent_button_qss("danger", is_dark)
+        for btn in getattr(self, "_engine_cfg_buttons", []):
+            btn.setIcon(fluent_icon("sliders", ic, size=14))
+            btn.setStyleSheet(sec_qss)
+        for attr, icon_name, qss in (
+            ("btn_launch_rhi", "play", pri_qss),
+            ("btn_download_rhi", "download", sec_qss),
+            ("btn_browse_rhi", "folder", sec_qss),
+            ("btn_reset_rhi", "refresh", sec_qss),
+            ("btn_page4_speed_test", "refresh", sec_qss),
+            ("btn_sync_now", "cloud", pri_qss),
+            ("btn_open_cache_folder", "folder", sec_qss),
+            ("btn_clear_cache", "trash", dan_qss),
+            ("btn_check_all_components", "refresh", sec_qss),
+            ("btn_execute_restore", "rotate_ccw", dan_qss),
+        ):
+            btn = getattr(self, attr, None)
+            if btn is not None:
+                c = "#FFFFFF" if qss == pri_qss else ("#F87171" if qss == dan_qss else ic)
+                btn.setIcon(fluent_icon(icon_name, c, size=14))
+                btn.setStyleSheet(qss)
+        for row_f in getattr(self, "_comp_row_frames", []):
+            row_f.setStyleSheet(
+                "QFrame#CompVersionRow { background-color: rgba(255,255,255,0.04); "
+                "border: 1px solid rgba(255,255,255,0.08); border-radius: 6px; }"
+                if is_dark else
+                "QFrame#CompVersionRow { background-color: #F7F7F7; border: 1px solid #E5E5E5; border-radius: 6px; }"
+            )
+        sub_c = "#C6C6C6" if is_dark else "#555555"
+        for lbl_attr in ("lbl_comp_check_summary", "lbl_manifest_summary"):
+            lbl = getattr(self, lbl_attr, None)
+            if lbl is not None:
+                lbl.setStyleSheet(f"font-size: 12px; color: {sub_c}; background: transparent; border: none;")
 
     def _create_card(self, badge_char: str, badge_color: str, badge_text_color: str, title: str, desc: str) -> QFrame:
         card = QFrame()
@@ -4940,7 +4963,7 @@ class ModernMFGGUI(QMainWindow):
         badge.setStyleSheet(f"""
             background-color: {badge_color};
             color: {badge_text_color};
-            border-radius: 10px;
+            border-radius: 8px;
             font-size: 16px;
             font-weight: 800;
             qproperty-alignment: AlignCenter;
@@ -4954,7 +4977,7 @@ class ModernMFGGUI(QMainWindow):
         lbl_title.setStyleSheet("font-size: 14px; font-weight: bold;")
         lbl_title.setWordWrap(True)
         lbl_desc = QLabel(desc)
-        lbl_desc.setStyleSheet("font-size: 11px; color: #64748b;")
+        lbl_desc.setStyleSheet("font-size: 12px; color: #B8B8B8;")
         lbl_desc.setWordWrap(True)
         text_vbox.addWidget(lbl_title)
         text_vbox.addWidget(lbl_desc)
@@ -4965,18 +4988,18 @@ class ModernMFGGUI(QMainWindow):
 
     # ------------------ EVENT HANDLERS & LOGIC ------------------
     def switch_page(self, index: int):
+        prev_idx = self.stacked_widget.currentIndex()
         self.stacked_widget.setCurrentIndex(index)
-        for i, btn in enumerate(self.nav_buttons):
-            if i == index:
-                btn.setProperty("class", "nav-btn-active")
-                btn.setStyleSheet("background-color: #2F8F5B; color: #ffffff; font-weight: bold; border-radius: 10px;")
-            else:
-                btn.setProperty("class", "nav-btn")
-                btn.setStyleSheet("background-color: transparent; border-radius: 10px;")
+        if hasattr(self, "nav_rail"):
+            self.nav_rail.set_active(index)
+        if prev_idx != index:
+            animate_page_transition(self.stacked_widget.currentWidget(), duration_ms=165)
 
         # Update backup page selector if switching there
         if index == 5:
             self._update_backup_page_dropdown()
+        elif index == 1 and hasattr(self, "game_library_widget"):
+            self.game_library_widget.refresh_statuses()
 
     def _toggle_maximize(self):
         if self.isMaximized():
@@ -5035,7 +5058,7 @@ class ModernMFGGUI(QMainWindow):
             if hasattr(self, "lbl_rhi_desc_hint"):
                 self.lbl_rhi_desc_hint.setText("当前为模式 D ReShade 插件 · 与 DLSS 5 共用 RHI 底座，互不冲突")
         elif backend_str in [BackendType.DLSSG_SM86.value, "dlssg_sm86"]:
-            self.lbl_backend_desc.setText("模式 C (dlssg_for_sm86): 🔥 RTX 20/30 系首选！官方原生 2X 插帧内核，与 DLSS 5 (dxgi.dll) 完美共存")
+            self.lbl_backend_desc.setText("模式 C (dlssg_for_sm86): RTX 20/30 系首选！官方原生 2X 插帧内核，与 DLSS 5 (dxgi.dll) 完美共存")
             self.lbl_backend_desc.setStyleSheet("font-size: 11px; color: #10b981; font-weight: 600;")
             if hasattr(self, "lbl_rhi_desc_hint"):
                 self.lbl_rhi_desc_hint.setText("当前为模式 C 原生 2X 插帧 · 零冲突共存 DLSS 5 (若需 3X/4X 多帧请选模式 A)")
@@ -5073,7 +5096,7 @@ class ModernMFGGUI(QMainWindow):
             summary_b = get_preset_summary()
             summary_c = get_dlssg_sm86_preset_summary()
             if hasattr(self, "lbl_preset_summary"):
-                self.lbl_preset_summary.setText(f"🚀 模式 A (dashdogy): {summary_a}\n⚡ 模式 B (OptiScaler): {summary_b}\n🔥 模式 C (dlssg_for_sm86): {summary_c}")
+                self.lbl_preset_summary.setText(f"模式 A (dashdogy): {summary_a}\n模式 B (OptiScaler): {summary_b}\n模式 C (dlssg_for_sm86): {summary_c}")
         except Exception:
             pass
 
@@ -5137,7 +5160,7 @@ class ModernMFGGUI(QMainWindow):
                 }
             """
             btn_rescan_qss = """
-                QPushButton#BtnRescanHeader {
+                QPushButton#BtnRescanHeader, QPushButton#BtnOpenPosterWall {
                     background-color: #2A2B2C;
                     color: #7ED9A2;
                     border: 1px solid #3A3A3A;
@@ -5146,7 +5169,7 @@ class ModernMFGGUI(QMainWindow):
                     font-weight: 600;
                     padding: 2px 10px;
                 }
-                QPushButton#BtnRescanHeader:hover {
+                QPushButton#BtnRescanHeader:hover, QPushButton#BtnOpenPosterWall:hover {
                     background-color: #2F8F5B;
                     color: #ffffff;
                     border: 1px solid #3E9E69;
@@ -5229,7 +5252,7 @@ class ModernMFGGUI(QMainWindow):
                 }
             """
             btn_rescan_qss = """
-                QPushButton#BtnRescanHeader {
+                QPushButton#BtnRescanHeader, QPushButton#BtnOpenPosterWall {
                     background-color: #F5F5F5;
                     color: #26784C;
                     border: 1px solid #D4D4D4;
@@ -5238,7 +5261,7 @@ class ModernMFGGUI(QMainWindow):
                     font-weight: 600;
                     padding: 2px 10px;
                 }
-                QPushButton#BtnRescanHeader:hover {
+                QPushButton#BtnRescanHeader:hover, QPushButton#BtnOpenPosterWall:hover {
                     background-color: #E8E8E8;
                     color: #1e40af;
                     border: 1px solid #3E9E69;
@@ -5288,6 +5311,8 @@ class ModernMFGGUI(QMainWindow):
             self.btn_pick_dir.setStyleSheet(btn_pick_qss)
         if hasattr(self, "btn_rescan_header"):
             self.btn_rescan_header.setStyleSheet(btn_rescan_qss)
+        if hasattr(self, "btn_open_poster_wall"):
+            self.btn_open_poster_wall.setStyleSheet(btn_rescan_qss)
         if hasattr(self, "btn_open_game_dir"):
             self.btn_open_game_dir.setStyleSheet(btn_open_dir_qss)
         if hasattr(self, "badge_game"):
@@ -5455,7 +5480,7 @@ class ModernMFGGUI(QMainWindow):
             details = " · ".join(feedback_messages)
             if not silent:
                 if hasattr(self, "top_alert"):
-                    self.top_alert.setText(f"🔄 检测到游戏内配置已变更，工具箱已实时自动同步！({details})")
+                    self.top_alert.setText(f"检测到游戏内配置已变更，工具箱已实时自动同步！({details})")
                 if hasattr(self, "lbl_status"):
                     self.lbl_status.setText(f"● 双向同步: 已自动同步游戏内改动 ({details})")
 
@@ -5471,7 +5496,7 @@ class ModernMFGGUI(QMainWindow):
 
             game_sync_note = ""
             if self.selected_game:
-                game_sync_note = f"\n\n【双向同步执行成功】\n✅ 已直接同步更新目标游戏目录: {self.selected_game.name}\n({self.selected_game.target_dir})"
+                game_sync_note = f"\n\n【双向同步执行成功】\n已直接同步更新目标游戏目录: {self.selected_game.name}\n({self.selected_game.target_dir})"
 
             ModernDialog.info(
                 self,
@@ -5507,8 +5532,8 @@ class ModernMFGGUI(QMainWindow):
 
         cache_dir_display = str(self.updater.cache_dir)
         self.lbl_cache_detailed.setText(
-            f"📁 缓存存储路径: {cache_dir_display}\n"
-            f"💾 缓存占用空间: {size_mb:.2f} MB （安全存放于系统 AppData，不在软件根目录）\n\n"
+            f"缓存存储路径: {cache_dir_display}\n"
+            f"缓存占用空间: {size_mb:.2f} MB （安全存放于系统 AppData，不在软件根目录）\n\n"
             f"• 模式 A · dashdogy/MFG-Unlocker (Standalone): {dash_tag}\n"
             f"• 模式 B · optiscaler/OptiScaler (XeSS 2.0 / FSR 3.1): {opti_tag}\n"
             f"• 模式 C · dlssg_for_sm86 原生插帧 (RTX 20/30 首选): {sm86_tag}\n"
@@ -5569,14 +5594,14 @@ class ModernMFGGUI(QMainWindow):
                 self.lbl_rhi_status.setStyleSheet("font-size: 13px; font-weight: bold; color: #16a34a;")
 
             self.btn_launch_rhi.setEnabled(True)
-            self.btn_download_rhi.setText("☁️ 重新下载 / 更新安装包")
+            self.btn_download_rhi.setText("重新下载 / 更新安装包")
         else:
             if hasattr(self, "line_rhi_path"):
                 self.line_rhi_path.setText("")
             self.lbl_rhi_status.setText("● 未检测到 RHI (可点击上方手动指定路径，或点击下方自动下载)")
             self.lbl_rhi_status.setStyleSheet("font-size: 13px; font-weight: bold; color: #d97706;")
             self.btn_launch_rhi.setEnabled(False)
-            self.btn_download_rhi.setText("☁️ 下载最新 RHI 安装包 (带 Addon 支持)")
+            self.btn_download_rhi.setText("下载最新 RHI 安装包 (带 Addon 支持)")
 
         if hasattr(self, "lbl_rhi_eco_status"):
             if not self.selected_game:
@@ -5599,11 +5624,11 @@ class ModernMFGGUI(QMainWindow):
                         pass
 
                 if is_reshade:
-                    reshade_stat_str = "<span style='color: #16a34a; font-weight: bold;'>✅ 已安装 (ReShade64 with Full Add-on Support)</span>"
+                    reshade_stat_str = "<span style='color: #16a34a; font-weight: bold;'>已安装 (ReShade64 with Full Add-on Support)</span>"
                 elif has_dxgi:
-                    reshade_stat_str = "<span style='color: #d97706; font-weight: bold;'>⚠️ 已存在 dxgi.dll (非官方 Addon 版或被占用)</span>"
+                    reshade_stat_str = "<span style='color: #d97706; font-weight: bold;'>已存在 dxgi.dll (非官方 Addon 版或被占用)</span>"
                 else:
-                    reshade_stat_str = "<span style='color: #64748b;'>❌ 未安装 (可在本工具箱启用【模式 B】自动注入，或通过 RHI 部署)</span>"
+                    reshade_stat_str = "<span style='color: #9CA3AF;'>未安装 (可在本工具箱启用【模式 B】自动注入，或通过 RHI 部署)</span>"
 
                 if addons_found:
                     formatted_addons = []
@@ -5616,20 +5641,20 @@ class ModernMFGGUI(QMainWindow):
                             formatted_addons.append(f"<span>{a}</span>")
                     addons_str = ", ".join(formatted_addons)
                 else:
-                    addons_str = "<span style='color: #64748b;'>未检测到任何 .addon64 模组</span>"
+                    addons_str = "<span style='color: #9CA3AF;'>未检测到任何 .addon64 模组</span>"
 
                 coexist_tip = (
-                    "🛡️ <b>智能模组共存保护机制：</b><br>"
+                    "<b>智能模组共存保护机制：</b><br>"
                     "• 本工具箱与 RHI 模组生态完全兼容无冲突。<br>"
                     "• 启用【模式 B】时，会自动同时注入 ReShade 6.8 框架与插帧插件。<br>"
                     "• 卸载【模式 B】时，若检测到您还安装了其他 Addon（如 HDR 模组），将<b>严格保留 ReShade 框架</b>，绝不破坏您的其他模组！"
                 )
 
                 self.lbl_rhi_eco_status.setText(
-                    f"🎮 <b>目标游戏：</b> <b>{g.name}</b> ({g.source})<br>"
-                    f"📁 <b>程序目录：</b> <code>{target_dir}</code><br>"
-                    f"🔌 <b>ReShade 框架：</b> {reshade_stat_str}<br>"
-                    f"📦 <b>已安装插件 ({len(addons_found)} 个)：</b> {addons_str}<br><br>"
+                    f"<b>目标游戏：</b> <b>{g.name}</b> ({g.source})<br>"
+                    f"<b>程序目录：</b> <code>{target_dir}</code><br>"
+                    f"<b>ReShade 框架：</b> {reshade_stat_str}<br>"
+                    f"<b>已安装插件 ({len(addons_found)} 个)：</b> {addons_str}<br><br>"
                     f"{coexist_tip}"
                 )
 
@@ -5733,10 +5758,10 @@ class ModernMFGGUI(QMainWindow):
                 self.combo_games.clear()
                 target_idx = 0
                 for idx, g in enumerate(self.games):
-                    prefix = "✅ " if g.qualification == QualificationStatus.QUALIFIED else (
-                        "⚠️ " if g.qualification == QualificationStatus.MISSING_DLSSG else "❌ "
+                    prefix = "" if g.qualification == QualificationStatus.QUALIFIED else (
+                        "" if g.qualification == QualificationStatus.MISSING_DLSSG else ""
                     )
-                    patch_tag = (" [已修补-模式A]" if ("dashdogy" in str(g.patched_backend).lower() or "standalone" in str(g.patched_backend).lower()) else (" [已修补-模式B]" if "optiscaler" in str(g.patched_backend).lower() else "")) if g.is_patched else ""
+                    patch_tag = self._format_patch_dropdown_tag(g)
                     self.combo_games.addItem(f"{prefix}{g.name} ({g.source}){patch_tag}", g)
                     if last_exe and g.exe_path.lower() == last_exe.lower():
                         target_idx = idx
@@ -5752,7 +5777,7 @@ class ModernMFGGUI(QMainWindow):
             else:
                 self.combo_games.blockSignals(True)
                 self.combo_games.clear()
-                self.combo_games.addItem("🔍 正在扫描本地游戏库...", None)
+                self.combo_games.addItem("正在扫描本地游戏库...", None)
                 self.combo_games.blockSignals(False)
                 if hasattr(self, "lbl_game_path"):
                     self.lbl_game_path.setText("正在检索系统游戏库...")
@@ -5765,7 +5790,7 @@ class ModernMFGGUI(QMainWindow):
 
     def trigger_background_scan(self):
         if hasattr(self, "btn_rescan_header"):
-            self.btn_rescan_header.setText("⏳ 正在刷新...")
+            self.btn_rescan_header.setText("正在刷新...")
             self.btn_rescan_header.setEnabled(False)
         self.lbl_status.setText("● 正在检索系统游戏库 (Steam, Epic, GOG, WeGame 及本地游戏)...")
 
@@ -5780,7 +5805,7 @@ class ModernMFGGUI(QMainWindow):
 
     def _on_scan_finished(self, games: List[GameInfo]):
         if hasattr(self, "btn_rescan_header"):
-            self.btn_rescan_header.setText("🔄 刷新库")
+            self.btn_rescan_header.setText("刷新库")
             self.btn_rescan_header.setEnabled(True)
 
         # 1. Retrieve custom games from cache
@@ -5832,6 +5857,7 @@ class ModernMFGGUI(QMainWindow):
         if not curr_exe and merged_games:
             curr_exe = merged_games[0].exe_path
 
+        GameCacheManager.apply_metadata(merged_games, cache)
         GameCacheManager.save_cache(
             last_selected_exe=curr_exe,
             custom_games=custom_games,
@@ -5847,10 +5873,10 @@ class ModernMFGGUI(QMainWindow):
         qualified_count = 0
 
         for idx, g in enumerate(self.games):
-            prefix = "✅ " if g.qualification == QualificationStatus.QUALIFIED else (
-                "⚠️ " if g.qualification == QualificationStatus.MISSING_DLSSG else "❌ "
+            prefix = "" if g.qualification == QualificationStatus.QUALIFIED else (
+                "" if g.qualification == QualificationStatus.MISSING_DLSSG else ""
             )
-            patch_tag = (" [已修补-模式A]" if ("dashdogy" in str(g.patched_backend).lower() or "standalone" in str(g.patched_backend).lower()) else (" [已修补-模式B]" if "optiscaler" in str(g.patched_backend).lower() else "")) if g.is_patched else ""
+            patch_tag = self._format_patch_dropdown_tag(g)
             self.combo_games.addItem(f"{prefix}{g.name} ({g.source}){patch_tag}", g)
             if curr_exe and g.exe_path.lower() == curr_exe.lower():
                 target_idx = idx
@@ -5894,74 +5920,86 @@ class ModernMFGGUI(QMainWindow):
         return container
 
     def _populate_library_table(self):
-        if not hasattr(self, "table_lib"):
+        """Sync the DLSS Swapper style poster/list library view and Dashboard cover thumbnail."""
+        if hasattr(self, "game_library_widget"):
+            sel_exe = self.selected_game.exe_path if self.selected_game else None
+            self.game_library_widget.set_games(self.games, sel_exe)
+        if hasattr(self, "selected_game_poster"):
+            self.selected_game_poster.set_game(self.selected_game)
+
+    def _on_library_game_selected(self, game: GameInfo):
+        """Synchronize selection state without opening modal (used programmatically & by modal)."""
+        if not game:
             return
-        self.table_lib.setRowCount(len(self.games))
-        if hasattr(self, "lbl_lib_count"):
-            qual_count = sum(1 for g in self.games if g.qualification == QualificationStatus.QUALIFIED)
-            self.lbl_lib_count.setText(f"共发现 {len(self.games)} 款游戏 · 其中 {qual_count} 款支持 DLSS-G 帧生成 (双击直接选中调校)")
+        for i in range(self.combo_games.count()):
+            item = self.combo_games.itemData(i)
+            if item and getattr(item, "exe_path", "").lower() == game.exe_path.lower():
+                if self.combo_games.currentIndex() != i:
+                    self.combo_games.setCurrentIndex(i)
+                break
 
-        for row, g in enumerate(self.games):
-            # 0. 游戏名称
-            name_item = QTableWidgetItem(g.name)
-            name_item.setFont(QFont("Microsoft YaHei UI", 10, QFont.Weight.Bold))
-            name_item.setToolTip(f"游戏名称: {g.name}\n双击直接开启配置")
-            self.table_lib.setItem(row, 0, name_item)
+    def _on_library_game_clicked(self, game: GameInfo):
+        """Clicking a poster card selects the game and opens the DLSS Swapper Image-2 injection modal."""
+        self._on_library_game_selected(game)
+        self.open_game_detail_dialog(game)
 
-            # 1. 平台
-            src_str = g.source
-            if src_str.lower() == "steam":
-                w_src = self._create_cell_badge("Steam", "#F5F5F5", "#26784C", "#E8E8E8", "#2A2B2C", "#7ED9A2", "#3A3A3A")
-            elif "epic" in src_str.lower():
-                w_src = self._create_cell_badge("Epic", "#F3F4F6", "#374151", "#E5E7EB", "#2A2B2C", "#94A3B8", "#3A3A3A")
-            else:
-                w_src = self._create_cell_badge(src_str, "#F5F5F5", "#92400E", "#E5E5E5", "#78350F", "#FCD34D", "#B45309")
-            self.table_lib.setCellWidget(row, 1, w_src)
+    def open_game_detail_dialog(self, game: Optional[GameInfo] = None):
+        """Open Image 2 style Game Detail & Dual Injection (MFG + DLSS 5) dialog."""
+        target = game or self.selected_game
+        if not target:
+            return
+        self._on_library_game_selected(target)
 
-            # 2. DLSS-G 资格
-            if g.qualification == QualificationStatus.QUALIFIED:
-                w_qual = self._create_cell_badge("✅ 原生支持", "#DEF7EC", "#03543F", "#BCF0DA", "#064E3B", "#6EE7B7", "#059669")
-            elif g.qualification == QualificationStatus.MISSING_DLSSG:
-                w_qual = self._create_cell_badge("⚠️ 仅Streamline", "#FEF08A", "#854D0E", "#FDE047", "#713F12", "#FDE047", "#854D0E")
-            else:
-                w_qual = self._create_cell_badge("❌ 不支持", "#FDE8E8", "#9B1C1C", "#FBD5D5", "#7F1D1D", "#FCA5A5", "#991B1B")
-            self.table_lib.setCellWidget(row, 2, w_qual)
+        def _open_preset(_g, initial_mode=None):
+            self.on_open_preset_config_dialog(initial_mode=initial_mode)
 
-            # 3. 补丁状态
-            if g.is_patched:
-                patch_str = f"已修补 [{g.patched_backend}]"
-                w_patch = self._create_cell_badge(patch_str, "#E8E8E8", "#26784C", "#D4D4D4", "#1E3A8A", "#A7F3D0", "#2F8F5B")
-            else:
-                w_patch = self._create_cell_badge("未修补", "#EFEFEF", "#64748B", "#E5E5E5", "#2A2B2C", "#94A3B8", "#3A3A3A")
-            self.table_lib.setCellWidget(row, 3, w_patch)
+        def _open_rhi(_g):
+            self.switch_page(3)
 
-            # 4. 真实主程序路径
-            path_item = QTableWidgetItem(g.exe_path)
-            path_item.setForeground(QColor("#64748B" if not self.is_dark_mode else "#94A3B8"))
-            path_item.setToolTip(f"主程序绝对路径:\n{g.exe_path}")
-            self.table_lib.setItem(row, 4, path_item)
+        dlg = GameDetailInjectDialog(
+            game=target,
+            is_dark=self.is_dark_mode,
+            focus_section="mfg",
+            on_open_mfg_preset=_open_preset,
+            on_open_rhi=_open_rhi,
+            parent=self,
+        )
+        dlg.game_changed.connect(self._on_detail_dialog_game_changed)
+        dlg.exec()
 
-    def _filter_library_table(self, query: str):
-        q = query.strip().lower()
-        for row in range(self.table_lib.rowCount()):
-            name_item = self.table_lib.item(row, 0)
-            if not name_item:
-                continue
-            match = q in name_item.text().lower()
-            self.table_lib.setRowHidden(row, not match)
+    def _on_detail_dialog_game_changed(self, game: GameInfo):
+        """Sync MFG dropdown, Dashboard info, and poster wall dual badges after modal injection/restore."""
+        GameCacheManager.reconcile_patch_state(self.games)
+        for i in range(self.combo_games.count()):
+            item = self.combo_games.itemData(i)
+            if item and getattr(item, "exe_path", "").lower() == game.exe_path.lower():
+                prefix = "" if item.qualification == QualificationStatus.QUALIFIED else (
+                    "" if item.qualification == QualificationStatus.MISSING_DLSSG else ""
+                )
+                patch_tag = self._format_patch_dropdown_tag(item)
+                self.combo_games.setItemText(i, f"{prefix}{item.name} ({item.source}){patch_tag}")
+                if self.combo_games.currentIndex() == i:
+                    self._on_game_dropdown_changed(i)
+                break
+        if hasattr(self, "game_library_widget"):
+            self.game_library_widget.refresh_statuses()
+        if hasattr(self, "selected_game_poster"):
+            self.selected_game_poster.set_game(self.selected_game)
+        self._update_backup_page_dropdown()
 
-    def _on_table_cell_clicked(self, row: int, col: int):
-        if 0 <= row < len(self.games):
-            self.combo_games.setCurrentIndex(row)
+    def _on_library_game_activated(self, game: GameInfo):
+        """Double-clicking selects the game and switches to classic Dashboard if needed."""
+        self._on_library_game_selected(game)
+        self.switch_page(0)
 
-    def _on_table_cell_double_clicked(self, row: int, col: int):
-        if 0 <= row < len(self.games):
-            self.combo_games.setCurrentIndex(row)
-            self.switch_page(0)
-
-    def _on_table_row_double_clicked(self, item: QTableWidgetItem):
-        if item:
-            self._on_table_cell_double_clicked(item.row(), item.column())
+    def _on_library_metadata_changed(self):
+        """Refresh Dashboard cover/dropdown when user edits favorites, custom covers, or removes a custom game."""
+        cached_games, _ = GameCacheManager.get_cached_games()
+        if cached_games is not None and len(cached_games) != len(self.games):
+            self._load_cached_games_instant()
+            return
+        if hasattr(self, "selected_game_poster"):
+            self.selected_game_poster.set_game(self.selected_game)
 
     def _format_game_arch_text(self, game: GameInfo) -> str:
         """Format architecture and detected engine/frameworks for display."""
@@ -5987,6 +6025,26 @@ class ModernMFGGUI(QMainWindow):
 
         return " | ".join(parts)
 
+    @staticmethod
+    def _format_backend_short_name(backend: Optional[str]) -> str:
+        """Map internal backend identifier to unified short display label (模式A/B/C/D)."""
+        b_lower = str(backend or "").lower()
+        if "dashdogy" in b_lower or "standalone" in b_lower:
+            return "模式A"
+        if "optiscaler" in b_lower or "fsr" in b_lower:
+            return "模式B"
+        if "dlssg" in b_lower or "sm86" in b_lower:
+            return "模式C"
+        if "mavis" in b_lower or "reshade" in b_lower or "adaunlock" in b_lower:
+            return "模式D"
+        return str(backend) if backend else "未知模式"
+
+    def _format_patch_dropdown_tag(self, game: GameInfo) -> str:
+        """Format consistent dropdown badge tag for all patched modes (A/B/C/D)."""
+        if not game or not game.is_patched:
+            return ""
+        return f" [已修补-{self._format_backend_short_name(game.patched_backend)}]"
+
     def _format_game_patch_status(self, game: GameInfo) -> Tuple[str, str]:
         """Format patch status text and color."""
         if game.is_patched:
@@ -5999,15 +6057,15 @@ class ModernMFGGUI(QMainWindow):
                 mode_name = "模式 B: OptiScaler / FSR 3.1"
             elif "standalone" in b_lower or "dashdogy" in b_lower:
                 mode_name = "模式 A: dashdogy 原生多帧解锁器"
-            elif "mavis" in b_lower or "reshade" in b_lower:
-                mode_name = "模式 B: RenoDX + ReShade"
+            elif "mavis" in b_lower or "reshade" in b_lower or "adaunlock" in b_lower:
+                mode_name = "模式 D: MFGAdaUnlock-RenoDX (ReShade 插件)"
             else:
                 mode_name = backend_str or "自定义补丁"
             color = "#16a34a" if not self.is_dark_mode else "#4ade80"
-            return f"🟢 已激活 {mode_name} (已注入){ver}", color
+            return f"已激活 {mode_name} (已注入){ver}", color
         else:
             color = "#64748b" if not self.is_dark_mode else "#94a3b8"
-            return "⚪ 官方原版 (未安装补丁)", color
+            return "官方原版 (未安装补丁)", color
     def _on_open_selected_game_dir(self):
         """Open selected game directory in Windows Explorer."""
         if not hasattr(self, "selected_game") or not self.selected_game:
@@ -6030,6 +6088,10 @@ class ModernMFGGUI(QMainWindow):
             return
 
         self.selected_game = game
+        if hasattr(self, "selected_game_poster"):
+            self.selected_game_poster.set_game(game)
+        if hasattr(self, "game_library_widget"):
+            self.game_library_widget.set_selected_game(game.exe_path)
         if hasattr(self, "lbl_game_path"):
             self.lbl_game_path.setText(game.exe_path)
         if hasattr(self, "lbl_info_arch"):
@@ -6049,10 +6111,10 @@ class ModernMFGGUI(QMainWindow):
         self.lbl_streamline_stat.setText(f"Streamline: {sl_str} | nvngx_dlssg: {dlssg_str}")
 
         if game.is_running:
-            self.lbl_lock_stat.setText("运行状态: ⚠️ 游戏正在运行中！请先关闭后再执行修补")
+            self.lbl_lock_stat.setText("运行状态: 游戏正在运行中！请先关闭后再执行修补")
             self.lbl_lock_stat.setStyleSheet("font-size: 11px; color: #dc2626; font-weight: bold;")
         else:
-            self.lbl_lock_stat.setText("运行状态: ✅ 未运行 (可安全执行修补与还原)")
+            self.lbl_lock_stat.setText("运行状态: 未运行 (可安全执行修补与还原)")
             self.lbl_lock_stat.setStyleSheet("font-size: 11px; color: #16a34a;")
 
         # 注意：renodx-mfgunlock.addon64 现在是「模式 D」的正式组件，
@@ -6113,7 +6175,7 @@ class ModernMFGGUI(QMainWindow):
 
         selected_idx = 0
         for i, g in enumerate(self.games):
-            status_text = f" [已修补-{g.patched_backend}]" if g.is_patched else " [未修补]"
+            status_text = self._format_patch_dropdown_tag(g) if g.is_patched else " [未修补]"
             self.combo_backup_game.addItem(f"{g.name}{status_text}", g)
             if self.selected_game and g.exe_path == self.selected_game.exe_path:
                 selected_idx = i
@@ -6149,22 +6211,34 @@ class ModernMFGGUI(QMainWindow):
             except Exception:
                 manifest_info = "\n• 清单已存在"
 
-        status_str = f"【已修补】后端: {g.patched_backend} (版本: {g.installed_version or '最新'})" if g.is_patched else "【官方纯净原版】未安装补丁"
+        short_b = self._format_backend_short_name(g.patched_backend)
+        status_str = f"【已修补】后端: {short_b} ({g.patched_backend} · 版本: {g.installed_version or '最新'})" if g.is_patched else "【官方纯净原版】未安装补丁"
         self.lbl_backup_detail.setText(
-            f"🎮 目标游戏: {g.name} ({g.source})\n"
-            f"📁 主程序: {g.exe_path}\n"
-            f"⚡ 补丁状态: {status_str}"
+            f"目标游戏: {g.name} ({g.source})\n"
+            f"主程序: {g.exe_path}\n"
+            f"补丁状态: {status_str}"
             f"{manifest_info}"
         )
 
         if g.is_patched:
             self.lbl_manifest_summary.setText(f"清单状态: 已记录修补快照 ({g.patched_backend})，可随时一键安全无损撤销。")
-            self.btn_execute_restore.setText(f"🔄 立即还原 【{g.name}】 到官方纯净原版")
+            self.btn_execute_restore.setText(f"立即还原 【{g.name}】 到官方纯净原版")
             self.btn_execute_restore.setEnabled(True)
         else:
             self.lbl_manifest_summary.setText("清单状态: 当前游戏未安装补丁，处于官方原始纯净状态。")
-            self.btn_execute_restore.setText(f"✅ 当前游戏已是官方纯净原版 (无需还原)")
+            self.btn_execute_restore.setText(f"当前游戏已是官方纯净原版 (无需还原)")
             self.btn_execute_restore.setEnabled(False)
+
+    def on_open_add_game_dialog(self, initial_path: Optional[str] = None):
+        """Open unified WinUI 3 AddGameDialog (drag folder / pick root folder auto-find exe / process / exe)."""
+        from common.add_game_dialog import AddGameDialog
+        dlg = AddGameDialog(is_dark=self.is_dark_mode, initial_path=initial_path, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_exe_path:
+            self._process_manual_selection(
+                dlg.selected_exe_path,
+                is_file=True,
+                custom_name=dlg.selected_game_name or None,
+            )
 
     def on_add_from_process(self):
         """从运行中的进程里选择游戏并加入游戏库。"""
@@ -6183,32 +6257,42 @@ class ModernMFGGUI(QMainWindow):
         self._process_manual_selection(file_path, is_file=True)
 
     def on_pick_dir_manually(self):
-        dir_path = QFileDialog.getExistingDirectory(self, "选择游戏安装根目录", "C:\\")
+        dir_path = QFileDialog.getExistingDirectory(self, "选择游戏安装根目录（自动查找主程序 .exe）", "C:\\")
         if not dir_path:
             return
         self._process_manual_selection(dir_path, is_file=False)
 
-    def _process_manual_selection(self, path: str, is_file: bool):
+    def _process_manual_selection(self, path: str, is_file: bool, custom_name: Optional[str] = None):
         if is_file:
             info = self.scanner.get_game_info_from_exe(path)
         else:
-            target_dir = path
-            game_name = os.path.basename(path)
-            info = self.scanner.analyze_game_directory(game_name, "手动自定义", target_dir)
+            # Smart recursive root-folder EXE auto-discovery (UE Shipping / Unity / DLSS / x64)
+            from common.add_game_dialog import find_game_exe_candidates
+            cands = find_game_exe_candidates(path)
+            if cands:
+                info = self.scanner.get_game_info_from_exe(cands[0]["exe_path"])
+                if info:
+                    info.name = custom_name or os.path.basename(path) or info.name
+            else:
+                target_dir = path
+                game_name = custom_name or os.path.basename(path)
+                info = self.scanner.analyze_game_directory(game_name, "手动自定义", target_dir)
         if not info:
             ModernDialog.warning(self, "检测提示", "所选路径中未发现有效游戏主程序！", self.is_dark_mode)
             return
+        if custom_name:
+            info.name = custom_name
 
         # Persist custom game into local cache so it survives rescans & restarts
         GameCacheManager.add_custom_game(info)
 
         self.games.insert(0, info)
-        prefix = "✅ " if info.qualification == QualificationStatus.QUALIFIED else "❌ "
-        self.combo_games.insertItem(0, f"{prefix}{info.name} (手动自定义)", info)
+        self.combo_games.insertItem(0, f"{info.name} (手动自定义)", info)
         self.combo_games.setCurrentIndex(0)
         self._populate_library_table()
         self._update_backup_page_dropdown()
-        self.switch_page(0)
+        if hasattr(self, "game_library_widget"):
+            self.game_library_widget.set_games(self.games, info.exe_path)
         ModernDialog.success(self, "添加成功", f"已成功载入游戏: {info.name}\n主程序: {info.exe_path}", self.is_dark_mode)
 
     def _on_progress_updated(self, val: int, text: str, detail: str):
@@ -6362,7 +6446,7 @@ class ModernMFGGUI(QMainWindow):
 
     def check_all_components_online(self, silent: bool = False):
         if hasattr(self, "lbl_comp_check_summary"):
-            self.lbl_comp_check_summary.setText("⏳ 正在查询云端发布源（支持 API + 网页镜像自动回退）...")
+            self.lbl_comp_check_summary.setText("正在查询云端发布源（支持 API + 网页镜像自动回退）...")
         for b_key in self._component_ui_rows:
             self._check_single_component(b_key, silent=silent)
 
@@ -6394,14 +6478,14 @@ class ModernMFGGUI(QMainWindow):
             self._remote_releases_cache[backend_key] = releases
             newest = releases[0]
             if newest.get("is_newer"):
-                row["badge"].setText(f"🆕 发现新版本: {newest.get('tag_name')}")
+                row["badge"].setText(f"发现新版本: {newest.get('tag_name')}")
                 row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #d97706;")
             else:
-                row["badge"].setText("✅ 已是最新")
+                row["badge"].setText("已是最新")
                 row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #059669;")
         else:
-            row["badge"].setText("⚠️ 检查失败")
-            row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #64748b;")
+            row["badge"].setText("检查失败")
+            row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #9CA3AF;")
             row["badge"].setToolTip("请检查网络连接或切换加速节点后重试")
         self._refresh_component_version_rows()
         if hasattr(self, "lbl_comp_check_summary"):
@@ -6411,9 +6495,9 @@ class ModernMFGGUI(QMainWindow):
                 if self._remote_releases_cache.get(k)
             )
             self.lbl_comp_check_summary.setText(
-                "🆕 检测到有可更新组件！在对应组件下拉中选择版本后点击【应用/下载】即可升级。"
+                "检测到有可更新组件！在对应组件下拉中选择版本后点击【应用/下载】即可升级。"
                 if has_update else
-                "✅ 各组件云端检查完成：下拉菜单可切换本地历史版本或下载云端指定版本。"
+                "各组件云端检查完成：下拉菜单可切换本地历史版本或下载云端指定版本。"
             )
 
     def _apply_or_download_component_version(self, backend_key: str):
@@ -6439,7 +6523,7 @@ class ModernMFGGUI(QMainWindow):
         tag = rel.get("tag_name", "")
         mirror_prefix = self.get_effective_mirror_prefix()
         row["btn_apply"].setEnabled(False)
-        row["badge"].setText(f"⬇️ 下载 {tag}...")
+        row["badge"].setText(f"下载 {tag}...")
         row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #0284c7;")
 
         def _dl_worker():
@@ -6457,10 +6541,10 @@ class ModernMFGGUI(QMainWindow):
         if row:
             row["btn_apply"].setEnabled(True)
             if ok:
-                row["badge"].setText("✅ 已下载并激活")
+                row["badge"].setText("已下载并激活")
                 row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #059669;")
             else:
-                row["badge"].setText("❌ 下载失败")
+                row["badge"].setText("下载失败")
                 row["badge"].setStyleSheet("font-size: 11px; font-weight: 700; color: #dc2626;")
         self._load_cache_status()
         self._refresh_rhi_display()
@@ -6559,14 +6643,14 @@ class ModernMFGGUI(QMainWindow):
                 if is_rtx20_30:
                     if actual_backend in [BackendType.DLSSG_SM86.value, "dlssg_sm86"]:
                         msg += (
-                            "\n\n⚡ 【RTX 20/30 系列专属模式 C 原生插帧已就绪】\n"
+                            "\n\n【RTX 20/30 系列专属模式 C 原生插帧已就绪】\n"
                             "• 已部署专为 Turing/Ampere 定制的高性能 SM75/SM86 插帧内核；\n"
                             "• 采用独立代理 (version.dll) 极简三件套注入，与 DLSS 5 (dxgi.dll) 零冲突完美共存；\n"
                             "• 默认目标帧率上限 3X (生成 2 帧)，硬件优化等级 2，FG Lite (Model C) 极速低延迟！"
                         )
                     else:
                         msg += (
-                            "\n\n⚡ 【RTX 20/30 系列专属优化已就绪】\n"
+                            "\n\n【RTX 20/30 系列专属优化已就绪】\n"
                             "• 已自动配置 Ampere/Turing 架构流控补偿 (Rtx30FlipMetering)；\n"
                             "• 严格遵循标准 Proxy DLL 注入规范，不修改游戏原版文件；\n"
                             "• 本配置与 DLSS 5 (dxgi.dll) 完美双轨共存，互不干扰！"
@@ -6605,8 +6689,8 @@ class ModernMFGGUI(QMainWindow):
                 )
                 curr_idx = self.combo_games.currentIndex()
                 if 0 <= curr_idx < self.combo_games.count():
-                    prefix = "✅ " if self.selected_game.qualification == QualificationStatus.QUALIFIED else "⚠️ "
-                    self.combo_games.setItemText(curr_idx, f"{prefix}{self.selected_game.name} ({self.selected_game.source}) [已修补-{actual_backend}]")
+                    prefix = "" if self.selected_game.qualification == QualificationStatus.QUALIFIED else ""
+                    self.combo_games.setItemText(curr_idx, f"{prefix}{self.selected_game.name} ({self.selected_game.source}){self._format_patch_dropdown_tag(self.selected_game)}")
                 self._on_game_dropdown_changed(curr_idx)
                 self._populate_library_table()
                 self._update_backup_page_dropdown()
@@ -6702,7 +6786,7 @@ class ModernMFGGUI(QMainWindow):
                 GameCacheManager.update_patch_state(self.selected_game.exe_path, False)
                 curr_idx = self.combo_games.currentIndex()
                 if 0 <= curr_idx < self.combo_games.count():
-                    prefix = "✅ " if self.selected_game.qualification == QualificationStatus.QUALIFIED else "⚠️ "
+                    prefix = "" if self.selected_game.qualification == QualificationStatus.QUALIFIED else ""
                     self.combo_games.setItemText(curr_idx, f"{prefix}{self.selected_game.name} ({self.selected_game.source})")
                 self._on_game_dropdown_changed(curr_idx)
                 self._populate_library_table()
@@ -6920,7 +7004,7 @@ class ModernMFGGUI(QMainWindow):
         if hasattr(self, "btn_speed_test"):
             self.btn_speed_test.setEnabled(False)
         if hasattr(self, "lbl_mirror_status"):
-            self.lbl_mirror_status.setText("⏳ 正在自动测试各镜像源延迟并优选最快可用节点...")
+            self.lbl_mirror_status.setText("正在自动测试各镜像源延迟并优选最快可用节点...")
 
         self.speed_test_worker = MirrorSpeedTestWorker(MIRROR_SOURCES, test_url)
         self.speed_test_worker.node_tested.connect(self._on_speed_test_node_tested)
@@ -6954,16 +7038,16 @@ class ModernMFGGUI(QMainWindow):
         if hasattr(self, "combo_mirror"):
             idx_auto = self.combo_mirror.findData("auto")
             if idx_auto >= 0:
-                self.combo_mirror.setItemText(idx_auto, f"⚡ 智能测速优选 (已优选: {self._get_mirror_short_name(best_id)} · {best_lat}ms)")
+                self.combo_mirror.setItemText(idx_auto, f"智能测速优选 (已优选: {self._get_mirror_short_name(best_id)} · {best_lat}ms)")
 
             cur_id = self.combo_mirror.currentData()
             msg = ""
             if cur_id == "auto":
-                msg = f"✅ 测速完成！智能优选已锁定最快可用节点: [{self._get_mirror_short_name(best_id)}] (延迟 {best_lat}ms · 即开即下)"
+                msg = f"测速完成！智能优选已锁定最快可用节点: [{self._get_mirror_short_name(best_id)}] (延迟 {best_lat}ms · 即开即下)"
             elif cur_id in results and results[cur_id].get("ok"):
-                msg = f"🟢 当前手动指定节点 [{self._get_mirror_short_name(cur_id)}] 连接正常 (延迟 {results[cur_id]['latency']}ms)"
+                msg = f"当前手动指定节点 [{self._get_mirror_short_name(cur_id)}] 连接正常 (延迟 {results[cur_id]['latency']}ms)"
             else:
-                msg = f"⚠️ 当前手动指定节点不可用！下载时将自动无缝故障转移至可用节点: [{self._get_mirror_short_name(best_id)}]"
+                msg = f"当前手动指定节点不可用！下载时将自动无缝故障转移至可用节点: [{self._get_mirror_short_name(best_id)}]"
 
             if hasattr(self, "lbl_mirror_status"):
                 self.lbl_mirror_status.setText(msg)
@@ -6978,13 +7062,13 @@ class ModernMFGGUI(QMainWindow):
         if cur_id == "auto":
             best_info = self.mirror_speed_results.get(self.best_mirror_id, {})
             lat = best_info.get("latency", 0)
-            msg = f"✅ 智能测速优选已锁定最快可用节点: [{self._get_mirror_short_name(self.best_mirror_id)}] (延迟 {lat}ms · 即开即下)"
+            msg = f"智能测速优选已锁定最快可用节点: [{self._get_mirror_short_name(self.best_mirror_id)}] (延迟 {lat}ms · 即开即下)"
         elif cur_id in self.mirror_speed_results:
             info = self.mirror_speed_results[cur_id]
             if info.get("ok"):
-                msg = f"🟢 当前手动指定节点 [{self._get_mirror_short_name(cur_id)}] 连接正常 (延迟 {info['latency']}ms)"
+                msg = f"当前手动指定节点 [{self._get_mirror_short_name(cur_id)}] 连接正常 (延迟 {info['latency']}ms)"
             else:
-                msg = f"⚠️ 当前手动指定节点不可用或超时！下载时将自动无缝故障转移至备用可用节点"
+                msg = f"当前手动指定节点不可用或超时！下载时将自动无缝故障转移至备用可用节点"
 
         if hasattr(self, "lbl_mirror_status"):
             self.lbl_mirror_status.setText(msg)
@@ -7040,6 +7124,7 @@ MainWindow = ModernMFGGUI
 
 
 def main():
+    enable_windows_dpi_awareness()
     app = QApplication(sys.argv)
     from common.ui_theme import install_combo_arrows
     install_combo_arrows(app)

@@ -625,8 +625,8 @@ class DLSSIndicatorWindow(DMBaseWindow):
             pix = QPixmap(str(icon_path)).scaled(54, 54, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
             self.icon_lbl.setPixmap(pix)
         else:
-            self.icon_lbl.setText("⚡")
-            self.icon_lbl.setStyleSheet("font-size: 28px; color: #2F8F5B;")
+            from common.fluent_icons import fluent_pixmap
+            self.icon_lbl.setPixmap(fluent_pixmap("bolt", 32, "#2F8F5B"))
         b_layout.addWidget(self.icon_lbl, 0, Qt.AlignmentFlag.AlignVCenter)
 
         info_box = QVBoxLayout()
@@ -658,12 +658,14 @@ class DLSSIndicatorWindow(DMBaseWindow):
         self.master_status_title.setWordWrap(True)
         status_row.addWidget(self.master_status_title)
 
-        self.badge_status = QLabel("⚪ 检测中...")
-        self.badge_status.setStyleSheet("padding: 4px 14px; border-radius: 8px; font-size: 12px; font-weight: 700;")
+        from common.fluent_icons import fluent_icon
+        self.badge_status = QLabel("检测中...")
+        self.badge_status.setStyleSheet("padding: 4px 14px; border-radius: 6px; font-size: 12px; font-weight: 600;")
         status_row.addWidget(self.badge_status)
         status_row.addStretch()
 
-        self.btn_refresh = QPushButton("🔄 刷新检测")
+        self.btn_refresh = QPushButton("刷新检测")
+        self.btn_refresh.setIcon(fluent_icon("refresh", is_dark=self.is_dark_mode, size=14))
         self.btn_refresh.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_refresh.clicked.connect(self.refresh_all_statuses)
         status_row.addWidget(self.btn_refresh)
@@ -677,27 +679,29 @@ class DLSSIndicatorWindow(DMBaseWindow):
         batch_row = QHBoxLayout()
         batch_row.setSpacing(10)
 
-        self.btn_enable_all = QPushButton("⚡ 一键全部开启")
+        self.btn_enable_all = QPushButton("一键全部开启")
+        self.btn_enable_all.setIcon(fluent_icon("bolt", "#FFFFFF", size=14))
         self.btn_enable_all.setObjectName("BtnEnableAll")
-        self.btn_enable_all.setMinimumHeight(44)
+        self.btn_enable_all.setMinimumHeight(40)
         self.btn_enable_all.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.btn_enable_all.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_enable_all.setToolTip("一次性开启全部 4 项水印 / HUD 指示器")
         self.btn_enable_all.setStyleSheet("""
             QPushButton#BtnEnableAll {
-                background-color: #2F8F5B;
+                background-color: #0078D4;
                 color: #FFFFFF;
                 border: none;
-                border-radius: 10px;
-                font-size: 14px;
-                font-weight: 700;
+                border-radius: 6px;
+                font-size: 13px;
+                font-weight: 600;
             }
-            QPushButton#BtnEnableAll:hover { background-color: #26784C; }
+            QPushButton#BtnEnableAll:hover { background-color: #198CE6; }
         """)
         self.btn_enable_all.clicked.connect(lambda: self.apply_all(True))
         batch_row.addWidget(self.btn_enable_all)
 
-        self.btn_disable_all = QPushButton("🛑 一键全部关闭")
+        self.btn_disable_all = QPushButton("一键全部关闭")
+        self.btn_disable_all.setIcon(fluent_icon("close", "#FFFFFF", size=14))
         self.btn_disable_all.setObjectName("BtnDisableAll")
         self.btn_disable_all.setMinimumHeight(44)
         self.btn_disable_all.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -736,7 +740,7 @@ class DLSSIndicatorWindow(DMBaseWindow):
 
         # Card 1: NVIDIA DLSS
         self.card_dlss, self.badge_dlss, self.btn_toggle_dlss, self.lbl_reason_dlss = self._create_feature_card(
-            title="🟢 NVIDIA DLSS 官方超分水印",
+            title="NVIDIA DLSS 官方超分水印",
             desc="注册表级 1024 · 左下角显示 DLSS 版本、渲染分辨率与 Preset K/M/E 档位",
             on_click=self.toggle_dlss_indicator
         )
@@ -744,7 +748,7 @@ class DLSSIndicatorWindow(DMBaseWindow):
 
         # Card 2: OptiScaler 性能叠加 (超分引擎 / 分辨率 / FPS)
         self.card_xess, self.badge_xess, self.btn_toggle_xess, self.lbl_reason_xess = self._create_feature_card(
-            title="🔵 OptiScaler 性能叠加（超分引擎 / 分辨率 / FPS）",
+            title="OptiScaler 性能叠加（超分引擎 / 分辨率 / FPS）",
             desc="写入游戏 OptiScaler.ini 的 [Menu] ShowFps，屏幕左上角显示当前超分引擎、渲染→输出分辨率与实时帧率",
             on_click=self.toggle_xess_indicator
         )
@@ -752,7 +756,7 @@ class DLSSIndicatorWindow(DMBaseWindow):
 
         # Card 3: 帧生成 Full 叠加 (实时 / 插帧后双 FPS)
         self.card_mfg, self.badge_mfg, self.btn_toggle_mfg, self.lbl_reason_mfg = self._create_feature_card(
-            title="⚡ 帧生成 Full 叠加（判断 2X / 3X / 4X）",
+            title="帧生成 Full 叠加（判断 2X / 3X / 4X）",
             desc="把叠加升级为 Full 模式：显示实时/插帧后双 FPS、FG 管线与 Reflex 延迟，用双 FPS 比值即可确认当前倍率",
             on_click=self.toggle_mfg_indicator
         )
@@ -760,7 +764,7 @@ class DLSSIndicatorWindow(DMBaseWindow):
 
         # Card 4: ReShade 监控
         self.card_reshade, self.badge_reshade, self.btn_toggle_reshade, self.lbl_reason_reshade = self._create_feature_card(
-            title="📊 ReShade 帧率监控（需已安装 ReShade 底座）",
+            title="ReShade 帧率监控（需已安装 ReShade 底座）",
             desc="写入游戏 ReShade.ini 的 [OVERLAY] ShowFPS / ShowFrameTime，屏幕顶角显示 FPS 与帧时间",
             on_click=self.toggle_reshade_indicator
         )
@@ -776,7 +780,7 @@ class DLSSIndicatorWindow(DMBaseWindow):
         r_layout.setContentsMargins(20, 16, 20, 16)
         r_layout.setSpacing(12)
 
-        ref_title = QLabel("💡 全架构超分模式与插帧刷新率匹配速查")
+        ref_title = QLabel("全架构超分模式与插帧刷新率匹配速查")
         ref_title.setStyleSheet("font-size: 14px; font-weight: 700;")
         r_layout.addWidget(ref_title)
 
@@ -818,7 +822,7 @@ class DLSSIndicatorWindow(DMBaseWindow):
         r_layout.addWidget(sep_mfg)
 
         # 插帧倍率与刷新率匹配指引
-        fg_guide_title = QLabel("⚡ 插帧倍率与显示刷新率匹配速查（防撕裂与帧平滑最佳实践）")
+        fg_guide_title = QLabel("插帧倍率与显示刷新率匹配速查（防撕裂与帧平滑最佳实践）")
         fg_guide_title.setStyleSheet("font-size: 13px; font-weight: 700; color: #D97706;")
         r_layout.addWidget(fg_guide_title)
 
@@ -874,7 +878,7 @@ class DLSSIndicatorWindow(DMBaseWindow):
         lbl_title.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Preferred)
         top_row.addWidget(lbl_title, 1)
 
-        badge = QLabel("⚪ 检测中")
+        badge = QLabel("检测中")
         badge.setStyleSheet("padding: 2px 10px; border-radius: 6px; font-size: 11px; font-weight: 700;")
         badge.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
         top_row.addWidget(badge, 0, Qt.AlignmentFlag.AlignTop)
@@ -1036,7 +1040,7 @@ class DLSSIndicatorWindow(DMBaseWindow):
         def apply_btn(btn: QPushButton, is_on: bool):
             if is_dark:
                 if is_on:
-                    btn.setText("🛑 关闭该指示")
+                    btn.setText("关闭该指示")
                     btn.setStyleSheet("""
                         QPushButton {
                             background-color: #303132;
@@ -1048,7 +1052,7 @@ class DLSSIndicatorWindow(DMBaseWindow):
                         QPushButton:hover { background-color: #3A3A3A; color: #FCA5A5; }
                     """)
                 else:
-                    btn.setText("🚀 开启该指示")
+                    btn.setText("开启该指示")
                     btn.setStyleSheet("""
                         QPushButton {
                             background-color: #303132;
@@ -1061,7 +1065,7 @@ class DLSSIndicatorWindow(DMBaseWindow):
                     """)
             else:
                 if is_on:
-                    btn.setText("🛑 关闭该指示")
+                    btn.setText("关闭该指示")
                     btn.setStyleSheet("""
                         QPushButton {
                             background-color: #F5F5F5;
@@ -1073,7 +1077,7 @@ class DLSSIndicatorWindow(DMBaseWindow):
                         QPushButton:hover { background-color: #FEE2E2; border-color: #FCA5A5; }
                     """)
                 else:
-                    btn.setText("🚀 开启该指示")
+                    btn.setText("开启该指示")
                     btn.setStyleSheet("""
                         QPushButton {
                             background-color: #E8E8E8;
@@ -1102,44 +1106,44 @@ class DLSSIndicatorWindow(DMBaseWindow):
                 parts.append(f"ReShade → {names}{tail}")
 
             if parts:
-                text = "🎯 写入目标（真实游戏目录）：" + "；".join(parts)
+                text = "写入目标（真实游戏目录）：" + "；".join(parts)
                 if active_dir and not (active_dir / "OptiScaler.ini").exists():
                     text += f"（当前游戏「{get_game_display_name(active_dir)}」未部署模式 C，OptiScaler 叠加不会显示）"
                 self.lbl_targets.setText(text)
             else:
-                self.lbl_targets.setText("⚠️ 未检测到已部署 OptiScaler / ReShade 的游戏目录：请先用【模式 B/C】修补游戏")
+                self.lbl_targets.setText("未检测到已部署 OptiScaler / ReShade 的游戏目录：请先用模式 B/C 修补游戏")
 
         # 1. DLSS
         s_dlss = get_dlss_indicator_status()
-        apply_badge(self.badge_dlss, s_dlss, "🟢 已开启 (1024)", "⚪ 已关闭 (0)")
+        apply_badge(self.badge_dlss, s_dlss, "已开启 (1024)", "已关闭 (0)")
         apply_btn(self.btn_toggle_dlss, s_dlss)
 
         # 2. OptiScaler performance overlay
         s_xess = get_xess_fsr_status()
-        apply_badge(self.badge_xess, s_xess, "🟢 已开启 (ShowFps)", "⚪ 已关闭")
+        apply_badge(self.badge_xess, s_xess, "已开启 (ShowFps)", "已关闭")
         apply_btn(self.btn_toggle_xess, s_xess)
 
         # 3. Frame generation Full overlay
         s_mfg = get_mfg_hud_status()
-        apply_badge(self.badge_mfg, s_mfg, "🟢 已开启 (Full)", "⚪ 已关闭")
+        apply_badge(self.badge_mfg, s_mfg, "已开启 (Full)", "已关闭")
         apply_btn(self.btn_toggle_mfg, s_mfg)
 
         # 4. ReShade
         s_reshade = get_reshade_overlay_status()
-        apply_badge(self.badge_reshade, s_reshade, "🟢 已开启 (FPS)", "⚪ 已关闭")
+        apply_badge(self.badge_reshade, s_reshade, "已开启 (FPS)", "已关闭")
         apply_btn(self.btn_toggle_reshade, s_reshade)
 
         # Batch controls share the same neutral styling as the per-card toggles
         if hasattr(self, "btn_enable_all"):
             apply_btn(self.btn_enable_all, False)
-            self.btn_enable_all.setText("⚡ 一键全部开启")
+            self.btn_enable_all.setText("一键全部开启")
         if hasattr(self, "btn_disable_all"):
             apply_btn(self.btn_disable_all, True)
-            self.btn_disable_all.setText("⛔ 一键全部关闭")
+            self.btn_disable_all.setText("一键全部关闭")
 
         # 5. Per-card "is it actually usable?" hints
-        reason_ok = "#34D399" if is_dark else "#059669"
-        reason_warn = "#FBBF24" if is_dark else "#D97706"
+        reason_ok = "#6CCB5F" if is_dark else "#0F7B0F"
+        reason_warn = "#FCE100" if is_dark else "#9D5D00"
 
         def set_reason(lbl, text: str, ok: bool):
             lbl.setText(text)
@@ -1147,28 +1151,28 @@ class DLSSIndicatorWindow(DMBaseWindow):
 
         active_has_c = bool(active_dir and (active_dir / "OptiScaler.ini").exists())
 
-        set_reason(self.lbl_reason_dlss, "✅ 可用：注册表级水印，对所有游戏生效", True)
+        set_reason(self.lbl_reason_dlss, "可用：注册表级水印，对所有游戏生效", True)
 
         if active_has_c:
-            set_reason(self.lbl_reason_xess, "✅ 当前游戏已部署模式 C，可正常显示", True)
+            set_reason(self.lbl_reason_xess, "当前游戏已部署模式 C，可正常显示", True)
         elif opti_inis:
             set_reason(
                 self.lbl_reason_xess,
-                f"⚠️ 未生效：已检测到 {len(opti_inis)} 个模式 C 游戏，但当前游戏未部署（请用模式 C 修补）",
+                f"未生效：已检测到 {len(opti_inis)} 个模式 C 游戏，但当前游戏未部署（请用模式 C 修补）",
                 False
             )
         else:
-            set_reason(self.lbl_reason_xess, "⚠️ 未生效：未检测到模式 C 游戏（请用模式 C 修补）", False)
+            set_reason(self.lbl_reason_xess, "未生效：未检测到模式 C 游戏（请用模式 C 修补）", False)
 
         if active_has_c:
-            set_reason(self.lbl_reason_mfg, "✅ 依赖性能叠加，当前游戏可正常显示", True)
+            set_reason(self.lbl_reason_mfg, "依赖性能叠加，当前游戏可正常显示", True)
         else:
-            set_reason(self.lbl_reason_mfg, "⚠️ 未生效：需当前游戏部署模式 C，并先开启性能叠加", False)
+            set_reason(self.lbl_reason_mfg, "未生效：需当前游戏部署模式 C，并先开启性能叠加", False)
 
         if reshade_inis:
-            set_reason(self.lbl_reason_reshade, f"✅ 已检测到 {len(reshade_inis)} 个 ReShade 底座", True)
+            set_reason(self.lbl_reason_reshade, f"已检测到 {len(reshade_inis)} 个 ReShade 底座", True)
         else:
-            set_reason(self.lbl_reason_reshade, "⚠️ 未生效：未检测到 ReShade 底座（请用模式 B / RHI 安装）", False)
+            set_reason(self.lbl_reason_reshade, "未生效：未检测到 ReShade 底座（请用模式 B / RHI 安装）", False)
 
         # Master Summary
         active_count = sum([1 for s in (s_dlss, s_xess, s_mfg, s_reshade) if s])
@@ -1176,17 +1180,17 @@ class DLSSIndicatorWindow(DMBaseWindow):
         none_on = (active_count == 0)
 
         if all_on:
-            self.badge_status.setText("🟢 全部已开启 (4/4 运行中)")
-            self.badge_status.setStyleSheet(f"padding: 4px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; background-color: {on_bg}; color: {on_fg}; border: 1px solid {on_border};")
+            self.badge_status.setText("全部已开启 (4/4 运行中)")
+            self.badge_status.setStyleSheet(f"padding: 4px 14px; border-radius: 6px; font-size: 12px; font-weight: 600; background-color: {on_bg}; color: {on_fg}; border: 1px solid {on_border};")
             if not silent:
                 self.set_status("全部 4 项水印与 HUD 指示器已开启，进游戏即可看到超分与插帧状态。")
         elif none_on:
-            self.badge_status.setText("⚪ 已全部关闭 (0/4 未激活)")
-            self.badge_status.setStyleSheet(f"padding: 4px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; background-color: {off_bg}; color: {off_fg}; border: 1px solid {off_border};")
+            self.badge_status.setText("已全部关闭 (0/4 未激活)")
+            self.badge_status.setStyleSheet(f"padding: 4px 14px; border-radius: 6px; font-size: 12px; font-weight: 600; background-color: {off_bg}; color: {off_fg}; border: 1px solid {off_border};")
             if not silent:
-                self.set_status("所有屏幕水印与 HUD 指示器当前处于【未开启】状态。")
+                self.set_status("所有屏幕水印与 HUD 指示器当前处于未开启状态。")
         else:
-            self.badge_status.setText(f"🟡 部分开启 ({active_count}/4 运行中)")
+            self.badge_status.setText(f"部分开启 ({active_count}/4 运行中)")
             part_bg = "#78350F" if is_dark else "#F5F5F5"
             part_fg = "#FBBF24" if is_dark else "#D97706"
             part_bd = "#D97706" if is_dark else "#E5E5E5"
@@ -1279,6 +1283,8 @@ class DLSSIndicatorWindow(DMBaseWindow):
 
 
 def main():
+    from common.fluent_icons import enable_windows_dpi_awareness
+    enable_windows_dpi_awareness()
     app = QApplication(sys.argv)
     from common.ui_theme import install_combo_arrows
     install_combo_arrows(app)

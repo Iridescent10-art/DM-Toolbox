@@ -373,8 +373,17 @@ class DMFooterBar(QFrame):
         self.root_layout.setContentsMargins(16, 7, 10, 11)
 
     def set_dark_mode(self, is_dark: bool):
-        color = "#94A3B8" if is_dark else "#64748B"
-        self.lbl_status.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 500;")
+        bg = "rgba(32, 32, 32, 0.90)" if is_dark else "rgba(243, 243, 243, 0.92)"
+        bd = "rgba(255, 255, 255, 0.08)" if is_dark else "rgba(0, 0, 0, 0.08)"
+        color = "#C6C6C6" if is_dark else "#555555"
+        self.setStyleSheet(f"""
+            QFrame#DMFooterBar {{
+                background-color: {bg};
+                border: none;
+                border-top: 1px solid {bd};
+            }}
+        """)
+        self.lbl_status.setStyleSheet(f"color: {color}; font-size: 11px; font-weight: 500; background: transparent; border: none;")
         self.size_grip.set_dark_mode(is_dark)
 
 
@@ -436,30 +445,36 @@ class DMCardFrame(QFrame):
     def apply_theme(self, is_dark: bool, wallpaper_active: bool = False, card_opacity: float = 0.80):
         self.is_dark = is_dark
         if wallpaper_active:
-            styles = get_acrylic_qss_styles(is_dark, card_opacity, has_wallpaper=True)
+            op = max(0.90, min(0.97, float(card_opacity) + 0.08))
+            bg = f"rgba(40, 40, 40, {op:.2f})" if is_dark else f"rgba(255, 255, 255, {op:.2f})"
+            bd = "#3A3A3A" if is_dark else "#E3E3E3"
+            hov = "#60CDFF" if is_dark else "#0067C0"
             self.setStyleSheet(f"""
                 QFrame#DMCardFrame {{
-                    {styles['card']}
+                    background-color: {bg};
+                    border: 1px solid {bd};
+                    border-radius: 8px;
                 }}
                 QFrame#DMCardFrame:hover {{
-                    {styles['card_hover']}
+                    border: 1px solid {hov};
                 }}
             """)
         else:
-            bg = "#2A2B2C" if is_dark else "#FFFFFF"
-            border = "#3A3A3A" if is_dark else "#E5E5E5"
+            bg = "#2B2B2B" if is_dark else "#FFFFFF"
+            border = "#3A3A3A" if is_dark else "#E3E3E3"
+            hov = "#60CDFF" if is_dark else "#0067C0"
             self.setStyleSheet(f"""
                 QFrame#DMCardFrame {{
                     background-color: {bg};
                     border: 1px solid {border};
-                    border-radius: 14px;
+                    border-radius: 8px;
                 }}
                 QFrame#DMCardFrame:hover {{
-                    border: 1px solid {'#3E9E69' if is_dark else '#2F8F5B'};
+                    border: 1px solid {hov};
                 }}
             """)
-        title_c = "#E8E8E8" if is_dark else "#1A1A1A"
-        sub_c = "#A0A0A0" if is_dark else "#8A8A8A"
+        title_c = "#FFFFFF" if is_dark else "#1A1A1A"
+        sub_c = "#C6C6C6" if is_dark else "#555555"
         if hasattr(self, "lbl_title"):
             self.lbl_title.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {title_c}; border: none; background: transparent;")
         if hasattr(self, "lbl_sub"):
@@ -733,9 +748,10 @@ class DMBaseWindow(QMainWindow):
 
         tb_layout.addStretch()
 
-        # 图2右上角自定义壁纸按钮 (位于主题切换按钮左侧)
-        self.btn_wallpaper = QPushButton("🖼️")
+        # 右上角自定义壁纸按钮 (单色 Fluent 矢量图标，无 emoji)
+        self.btn_wallpaper = QPushButton("")
         self.btn_wallpaper.setFixedSize(30, 30)
+        self.btn_wallpaper.setIconSize(QSize(16, 16))
         self.btn_wallpaper.setObjectName("WallpaperBtn")
         self.btn_wallpaper.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_wallpaper.setToolTip("自定义壁纸与毛玻璃设置")
@@ -951,19 +967,25 @@ class DMBaseWindow(QMainWindow):
                 }}
             """)
 
-        # 2.5 自定义壁纸按钮样式
+        # 2.5 自定义壁纸按钮样式 (DLSS Swapper 单色 Fluent 矢量图标)
         if hasattr(self, "btn_wallpaper"):
+            try:
+                from common.fluent_icons import fluent_icon
+                self.btn_wallpaper.setText("")
+                self.btn_wallpaper.setIcon(fluent_icon("wallpaper", text_color, size=16))
+                self.btn_wallpaper.setIconSize(QSize(16, 16))
+            except Exception:
+                pass
             self.btn_wallpaper.setStyleSheet(f"""
                 QPushButton#WallpaperBtn {{
                     background-color: transparent;
                     color: {text_color};
                     border: none;
-                    border-radius: 10px;
-                    font-size: 15px;
-                    padding: 4px 6px;
+                    border-radius: 6px;
+                    padding: 4px;
                 }}
                 QPushButton#WallpaperBtn:hover {{
-                    background-color: {'#3A3A3A' if self.is_dark_mode else '#E5E5E5'};
+                    background-color: {'#2D2D2D' if self.is_dark_mode else '#E5E5E5'};
                 }}
             """)
 
@@ -1268,52 +1290,51 @@ class ModernDialog(QDialog):
         self.is_dark = self._resolve_is_dark(parent, is_dark)
         is_dark_eff = self.is_dark
 
-        # 配色系统：严格遵循 WCAG 2.1 AAA 高对比度规范
+        # WinUI 3 / DLSS Swapper 统一高对比度配色（深炭灰 / 纯白）
         if is_dark_eff:
-            bg_color = "#1E293B"      # 深深蓝灰卡片底色
-            border_color = "#334155"  # 深灰边框
-            text_color = "#F8FAFC"    # 标题文字 (纯净高亮白)
-            msg_color = "#CBD5E1"     # 正文文字 (浅灰蓝，对比度 > 9:1)
-            btn_sec_bg = "#334155"
-            btn_sec_border = "#475569"
-            btn_sec_text = "#F8FAFC"
-            btn_sec_hover = "#475569"
-            btn_can_bg = "#0F172A"
-            btn_can_border = "#334155"
-            btn_can_text = "#94A3B8"
-            btn_can_hover = "#1E293B"
-            btn_can_hover_text = "#F8FAFC"
+            bg_color = "#272727"
+            border_color = "#3E3E3E"
+            text_color = "#FFFFFF"
+            msg_color = "#CFCFCF"
+            btn_sec_bg = "#323232"
+            btn_sec_border = "#454545"
+            btn_sec_text = "#FFFFFF"
+            btn_sec_hover = "#3C3C3C"
+            btn_can_bg = "#2D2D2D"
+            btn_can_border = "#454545"
+            btn_can_text = "#D4D4D4"
+            btn_can_hover = "#383838"
+            btn_can_hover_text = "#FFFFFF"
             badge_map = {
-                "success": ("✓", "#064E3B", "#34D399"),
-                "info": ("ℹ", "#0C4A6E", "#38BDF8"),
-                "warning": ("⚠", "#78350F", "#FBBF24"),
-                "error": ("✕", "#7F1D1D", "#F87171"),
-                "question": ("?", "#4C1D95", "#A78BFA")
+                "success": ("check", "rgba(52, 211, 153, 0.16)", "#34D399"),
+                "info": ("info", "rgba(96, 205, 255, 0.16)", "#60CDFF"),
+                "warning": ("warning", "rgba(251, 191, 36, 0.16)", "#FBBF24"),
+                "error": ("close", "rgba(248, 113, 113, 0.16)", "#F87171"),
+                "question": ("info", "rgba(167, 139, 250, 0.16)", "#A78BFA")
             }
         else:
-            # 白天模式：彻底消除白字泛白、浅灰模糊，确保极其清晰锐利
-            bg_color = "#FFFFFF"      # 纯白卡片底色
-            border_color = "#CBD5E1"  # 明亮利落边框
-            text_color = "#0F172A"    # 标题文字 (深岩灰，极强对比度)
-            msg_color = "#334155"     # 正文文字 (深墨蓝灰，对比度 > 9.5:1)
-            btn_sec_bg = "#F1F5F9"
-            btn_sec_border = "#CBD5E1"
-            btn_sec_text = "#1E293B"  # 深色文字，绝非泛白
-            btn_sec_hover = "#E2E8F0"
-            btn_can_bg = "#F8FAFC"
-            btn_can_border = "#CBD5E1"
-            btn_can_text = "#334155"  # 深岩灰文字，清晰易辨
-            btn_can_hover = "#E2E8F0"
-            btn_can_hover_text = "#0F172A"
+            bg_color = "#FFFFFF"
+            border_color = "#D8D8D8"
+            text_color = "#1A1A1A"
+            msg_color = "#4A4A4A"
+            btn_sec_bg = "#F3F3F3"
+            btn_sec_border = "#D1D1D1"
+            btn_sec_text = "#1A1A1A"
+            btn_sec_hover = "#EAEAEA"
+            btn_can_bg = "#F6F6F6"
+            btn_can_border = "#D1D1D1"
+            btn_can_text = "#333333"
+            btn_can_hover = "#EAEAEA"
+            btn_can_hover_text = "#1A1A1A"
             badge_map = {
-                "success": ("✓", "#DCFCE7", "#16A34A"),
-                "info": ("ℹ", "#E0F2FE", "#0284C7"),
-                "warning": ("⚠", "#FEF3C7", "#D97706"),
-                "error": ("✕", "#FEE2E2", "#DC2626"),
-                "question": ("?", "#EDE9FE", "#7C3AED")
+                "success": ("check", "#ECFDF5", "#16A34A"),
+                "info": ("info", "#EFF6FF", "#0067C0"),
+                "warning": ("warning", "#FFFBEB", "#D97706"),
+                "error": ("close", "#FEF2F2", "#DC2626"),
+                "question": ("info", "#F5F3FF", "#7C3AED")
             }
 
-        icon_char, b_bg, b_fg = badge_map.get(dialog_type, badge_map["info"])
+        icon_name, b_bg, b_fg = badge_map.get(dialog_type, badge_map["info"])
 
         # 尺寸自适应
         dialog_width = 540 if (custom_buttons and len(custom_buttons) >= 3) else 480
@@ -1329,7 +1350,7 @@ class ModernDialog(QDialog):
             QFrame#ModernDialogCard {{
                 background-color: {bg_color};
                 border: 1px solid {border_color};
-                border-radius: 14px;
+                border-radius: 10px;
             }}
         """)
 
@@ -1337,44 +1358,41 @@ class ModernDialog(QDialog):
         shadow = QGraphicsDropShadowEffect(self)
         shadow.setBlurRadius(24)
         shadow.setOffset(0, 6)
-        shadow.setColor(QColor(0, 0, 0, 80 if is_dark_eff else 30))
+        shadow.setColor(QColor(0, 0, 0, 90 if is_dark_eff else 30))
         card.setGraphicsEffect(shadow)
 
         card_layout = QVBoxLayout(card)
         card_layout.setContentsMargins(22, 18, 22, 18)
         card_layout.setSpacing(14)
 
-        # 1. Header (图标徽章 + 标题 + 关闭按钮)
+        # 1. Header (单色矢量图标徽章 + 标题 + 关闭按钮)
         header = QHBoxLayout()
         header.setSpacing(12)
 
-        badge = QLabel(icon_char)
+        from common.fluent_icons import fluent_pixmap, fluent_icon as _f_ico
+        badge = QLabel()
         badge.setFixedSize(36, 36)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        badge.setPixmap(fluent_pixmap(icon_name, b_fg, size=18, stroke=2.0))
         badge.setStyleSheet(f"""
             background-color: {b_bg};
-            color: {b_fg};
-            border-radius: 10px;
-            font-size: 18px;
-            font-weight: bold;
-            qproperty-alignment: AlignCenter;
+            border-radius: 8px;
             border: none;
         """)
         header.addWidget(badge)
 
         lbl_title = QLabel(title)
-        lbl_title.setStyleSheet(f"font-size: 15px; font-weight: bold; color: {text_color}; border: none;")
+        lbl_title.setStyleSheet(f"font-size: 15px; font-weight: 700; color: {text_color}; border: none; background: transparent;")
         header.addWidget(lbl_title, 1)
 
-        btn_x = QPushButton("✕")
+        btn_x = QPushButton()
+        btn_x.setIcon(_f_ico("close", "#B3B3B3" if is_dark_eff else "#555555", size=14))
         btn_x.setFixedSize(28, 28)
         btn_x.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_x.setStyleSheet(f"""
             QPushButton {{
                 background: transparent;
-                color: {'#94A3B8' if is_dark_eff else '#64748B'};
                 border: none;
-                font-size: 13px;
-                font-weight: bold;
                 border-radius: 6px;
             }}
             QPushButton:hover {{

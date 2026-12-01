@@ -502,7 +502,7 @@ def CleanGameDirectoryState(
             if is_injected_proxy_dll(str(p_path)):
                 if target_proxy_norm == proxy_name:
                     pass  # Exempt! Active target proxy
-                elif mode not in ("A", "C", "D", "DLSSG_SM86", "SM86") or (target_proxy_norm and target_proxy_norm != proxy_name):
+                elif mode not in ("A", "C", "DLSSG_SM86", "SM86") or (target_proxy_norm and target_proxy_norm != proxy_name):
                     safe_remove_file(p_path)
                     actions_taken.append(f"清理非目标代理槽位的 {proxy_name}")
 
@@ -552,11 +552,16 @@ def CleanGameDirectoryState(
                     if is_injected_proxy_dll(str(dxgi_path)):
                         safe_remove_file(dxgi_path)
                         actions_taken.append("清理非目标代理槽位的 dxgi.dll")
-            elif mode in ("C", "D", "DLSSG_SM86", "SM86"):
+            elif mode in ("C", "DLSSG_SM86", "SM86"):
                 if target_proxy_norm != "dxgi.dll":
                     if is_injected_proxy_dll(str(dxgi_path)) or is_reshade_dll_file(str(dxgi_path)):
                         safe_remove_file(dxgi_path)
                         actions_taken.append("清理非目标代理槽位的 dxgi.dll")
+            elif mode == "D":
+                # Mode D (MFGAdaUnlock-RenoDX) uses ReShade on dxgi.dll; purge non-ReShade injected proxies.
+                if is_injected_proxy_dll(str(dxgi_path)):
+                    safe_remove_file(dxgi_path)
+                    actions_taken.append("清理非 ReShade 代理槽位的 dxgi.dll (模式 D)")
             elif mode == "":
                 if is_injected_proxy_dll(str(dxgi_path)):
                     safe_remove_file(dxgi_path)
@@ -610,6 +615,26 @@ def CleanGameDirectoryState(
                 safe_remove_file(f)
 
                 actions_taken.append(f"清理非模式 A 配置文件: {cfg}")
+
+        for log_pat in ("RTXMFG-*.log", "RTXMFG-*-intervals.csv"):
+            for lf in td.glob(log_pat):
+                if safe_remove_file(lf):
+                    actions_taken.append(f"清理非模式 A 日志文件: {lf.name}")
+
+        coex_marker = td / ".mfg_coex_backup.json"
+        if coex_marker.exists():
+            if mode in ("D", ""):
+                safe_remove_file(coex_marker)
+                actions_taken.append("清理遗留的共存标记: .mfg_coex_backup.json")
+            else:
+                try:
+                    import json as _json
+                    _cdata = _json.loads(coex_marker.read_text(encoding="utf-8"))
+                    if isinstance(_cdata, dict) and str(_cdata.get("backend", "")).upper() == "A":
+                        safe_remove_file(coex_marker)
+                        actions_taken.append("清理非模式 A 共存标记: .mfg_coex_backup.json")
+                except Exception:
+                    pass
 
     # Mode B (OptiScaler / XeSS 2.0 / FSR 3.1) configs & runtime DLLs:
 
@@ -688,7 +713,7 @@ def CleanGameDirectoryState(
 
     # Mode C (dlssg_for_sm86) isolation:
     # Purge dlssg_sm86 files when NOT switching to Mode C
-    is_mode_c_target = mode in ("C", "D", "DLSSG_SM86", "SM86")
+    is_mode_c_target = mode in ("C", "DLSSG_SM86", "SM86")
     if not is_mode_c_target:
         dlssg_sm86_dir = td / "dlssg_sm86"
         dlssg_sm86_ini = td / "dlssg_sm86.ini"

@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QApplication, QWidget, QVBoxLayout, QHBoxLayout, QLabel,
     QPushButton, QFrame, QScrollArea, QComboBox, QLineEdit,
     QFileDialog, QRadioButton, QButtonGroup, QSizePolicy,
-    QCheckBox, QSpacerItem, QDialog
+    QCheckBox, QSpacerItem, QDialog, QStackedWidget
 )
 
 # Root directory resolution
@@ -46,6 +46,13 @@ from dm_ui_core import (
     get_global_theme, set_global_theme,
     SCROLLBAR_LIGHT_QSS, SCROLLBAR_DARK_QSS
 )
+from common.fluent_icons import FluentNavRail, fluent_icon, fluent_palette
+from common.game_library_widget import (
+    DLSSSwapperGameLibraryWidget,
+    DLSSSwapperGamePickerDialog,
+    GamePosterThumbnail,
+)
+from common.game_detail_dialog import GameDetailInjectDialog
 
 # Import Shared Game Recognition and RHI from App 2
 from apps.app2_mfg.core.game_cache import GameCacheManager
@@ -227,13 +234,55 @@ class DLSS5MainWindow(DMBaseWindow):
             pass
 
     def _init_ui(self):
-        # Create a smooth scroll area inside body_layout
+        is_dark = get_global_theme() == "dark"
+
+        # -------------------------------------------------------------
+        # DLSS Swapper Style Shell: Collapsible WinUI 3 FluentNavRail + Main Stack
+        #   Page 0 (Default): Full Flat Game Library Poster Wall
+        #   Page 1 (Advanced): DLSS 5 Cloud Models, Source Dir & Patches
+        # -------------------------------------------------------------
+        shell_row = QHBoxLayout()
+        shell_row.setContentsMargins(0, 0, 0, 0)
+        shell_row.setSpacing(0)
+
+        self.nav_rail = FluentNavRail(is_dark=is_dark, expanded=False, parent=self)
+        self.btn_nav_library = self.nav_rail.add_item("gamepad", "游戏库", 0, footer=False)
+        self.btn_nav_advanced = self.nav_rail.add_item("sliders", "高级设置与模型", 1, footer=True)
+        self.nav_rail.item_selected.connect(self.switch_main_view)
+        shell_row.addWidget(self.nav_rail, 0)
+
+        self.main_stack = QStackedWidget(self)
+        self.main_stack.setStyleSheet("QStackedWidget { background: transparent; border: none; }")
+
+        # ---- Page 0: Full-Window Flat DLSS Swapper Poster Wall ----
+        self.library_page = QFrame(self)
+        self.library_page.setObjectName("DLSS5LibraryPage")
+        lib_page_l = QVBoxLayout(self.library_page)
+        lib_page_l.setContentsMargins(16, 12, 16, 10)
+        lib_page_l.setSpacing(0)
+
+        self.game_library_widget = DLSSSwapperGameLibraryWidget(
+            mode="dlss5",
+            compact_mode=False,
+            show_action_buttons=True,
+            is_dark=is_dark,
+            parent=self.library_page,
+        )
+        self.game_library_widget.game_selected.connect(self._on_library_game_clicked)
+        self.game_library_widget.rescan_requested.connect(self._rescan_games_action)
+        self.game_library_widget.add_manual_requested.connect(self._add_custom_game_action)
+        self.game_library_widget.path_dropped.connect(lambda p: self._add_custom_game_action(initial_path=p))
+        self.game_library_widget.add_process_requested.connect(self._add_from_process_action)
+        self.game_library_widget.library_changed.connect(self._on_library_metadata_changed)
+        lib_page_l.addWidget(self.game_library_widget, 1)
+        self.main_stack.addWidget(self.library_page)
+
+        # ---- Page 1: Advanced Config, Cloud Model Updater & Patches ----
         scroll = QScrollArea(self)
         scroll.setObjectName("DLSS5ScrollArea")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        is_dark = get_global_theme() == "dark"
         scroll.setStyleSheet(SCROLLBAR_DARK_QSS if is_dark else SCROLLBAR_LIGHT_QSS)
         scroll.viewport().setAutoFillBackground(False)
         scroll.viewport().setStyleSheet("background: transparent;")
@@ -248,8 +297,10 @@ class DLSS5MainWindow(DMBaseWindow):
         self.content_layout.setContentsMargins(6, 4, 16, 12)
         self.content_layout.setSpacing(14)
         scroll.setWidget(container)
+        self.main_stack.addWidget(scroll)
 
-        self.body_layout.addWidget(scroll, 1)
+        shell_row.addWidget(self.main_stack, 1)
+        self.body_layout.addLayout(shell_row, 1)
 
         # Top banner with DLSS 5 logo and GPU badge
         banner_layout = QHBoxLayout()
@@ -287,7 +338,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self.lbl_gpu_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         gpu_name = self.gpu_info.get("gpu_name", "NVIDIA RTX")
         short_gpu = gpu_name.replace("NVIDIA GeForce ", "").replace("NVIDIA ", "")
-        self.lbl_gpu_badge.setText(f"🖥️ {short_gpu}")
+        self.lbl_gpu_badge.setText(short_gpu)
         self.lbl_gpu_badge.setToolTip(f"物理显卡: {gpu_name}")
         self.lbl_gpu_badge.setMaximumWidth(260)
         self.lbl_gpu_badge.setFixedHeight(34)
@@ -306,7 +357,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self.content_layout.addLayout(banner_layout)
 
         # -------------------------------------------------------------
-        # Card 1: 🎮 游戏选择与识别 (共用二号软件多帧生成)
+        # Card 1: 🎮 游戏选择与海报库 (DLSS Swapper 模式 · 共用二号软件多帧生成)
         # -------------------------------------------------------------
         self.card_game = DMCardFrame()
         card_game_layout = self.card_game.card_layout
@@ -314,24 +365,45 @@ class DLSS5MainWindow(DMBaseWindow):
         card_game_layout.setSpacing(12)
 
         card_game_header = QHBoxLayout()
-        lbl_g_title = QLabel("🎮 目标游戏选择 (多帧生成实时同步)")
+        card_game_header.setSpacing(6)
+        lbl_g_title = QLabel("目标游戏选择与海报库")
         lbl_g_title.setFont(QFont("Microsoft YaHei UI", 11, QFont.Weight.Bold))
         card_game_header.addWidget(lbl_g_title)
         card_game_header.addStretch(1)
 
-        self.btn_rescan = QPushButton("🔄 重新扫描游戏")
+        self.btn_open_library_modal = QPushButton("返回平铺游戏库")
+        self.btn_open_library_modal.setIcon(fluent_icon("gamepad", is_dark=is_dark, size=14))
+        self.btn_open_library_modal.setFixedHeight(28)
+        self.btn_open_library_modal.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_open_library_modal.setToolTip("切换到 DLSS Swapper 平铺海报游戏库")
+        self.btn_open_library_modal.clicked.connect(lambda: self.switch_main_view(0))
+        card_game_header.addWidget(self.btn_open_library_modal)
+
+        self.btn_toggle_wall = QPushButton("弹窗选游戏")
+        self.btn_toggle_wall.setIcon(fluent_icon("grid", is_dark=is_dark, size=14))
+        self.btn_toggle_wall.setFixedHeight(28)
+        self.btn_toggle_wall.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_toggle_wall.setToolTip("打开独立海报库选择弹窗")
+        self.btn_toggle_wall.clicked.connect(self._open_library_modal_action)
+        card_game_header.addWidget(self.btn_toggle_wall)
+
+        self.btn_rescan = QPushButton("重新扫描")
+        self.btn_rescan.setIcon(fluent_icon("refresh", is_dark=is_dark, size=14))
         self.btn_rescan.setFixedHeight(28)
         self.btn_rescan.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_rescan.clicked.connect(self._rescan_games_action)
         card_game_header.addWidget(self.btn_rescan)
 
-        self.btn_add_custom = QPushButton("🔍 手动添加游戏 (.exe)")
+        self.btn_add_custom = QPushButton("添加游戏")
+        self.btn_add_custom.setIcon(fluent_icon("add", is_dark=is_dark, size=14))
         self.btn_add_custom.setFixedHeight(28)
         self.btn_add_custom.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.btn_add_custom.setToolTip("手动选择游戏主程序 (.exe)")
         self.btn_add_custom.clicked.connect(self._add_custom_game_action)
         card_game_header.addWidget(self.btn_add_custom)
 
-        self.btn_add_from_process = QPushButton("🖥️ 从进程添加")
+        self.btn_add_from_process = QPushButton("从进程添加")
+        self.btn_add_from_process.setIcon(fluent_icon("process", is_dark=is_dark, size=14))
         self.btn_add_from_process.setFixedHeight(28)
         self.btn_add_from_process.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_add_from_process.setToolTip("从当前运行中的程序里选游戏，自动识别安装目录")
@@ -340,28 +412,38 @@ class DLSS5MainWindow(DMBaseWindow):
 
         card_game_layout.addLayout(card_game_header)
 
-        # Game combo box
+        # Selected Game Spotlight Box (2:3 Poster Cover + Quick Dropdown + Paths)
+        self.game_info_frame = QFrame()
+        self.game_info_frame.setObjectName("DLSS5GameInfoFrame")
+        self.game_info_frame.setStyleSheet("""
+            QFrame#DLSS5GameInfoFrame {
+                background: rgba(125, 125, 125, 0.08);
+                border-radius: 8px;
+            }
+        """)
+        spotlight_outer = QHBoxLayout(self.game_info_frame)
+        spotlight_outer.setContentsMargins(10, 10, 12, 10)
+        spotlight_outer.setSpacing(14)
+
+        self.selected_game_poster = GamePosterThumbnail(
+            width=78, height=117, mode="dlss5", is_dark=is_dark, parent=self.game_info_frame
+        )
+        self.selected_game_poster.clicked.connect(self._open_library_modal_action)
+        spotlight_outer.addWidget(self.selected_game_poster, 0, Qt.AlignmentFlag.AlignTop)
+
+        info_box_layout = QVBoxLayout()
+        info_box_layout.setContentsMargins(0, 0, 0, 0)
+        info_box_layout.setSpacing(6)
+
+        # Game combo box (synced live with DLSS Swapper poster wall & App 2 cache)
         self.combo_games = QComboBox()
-        self.combo_games.setFixedHeight(36)
+        self.combo_games.setFixedHeight(34)
         self.combo_games.setFont(QFont("Microsoft YaHei UI", 10))
         self.combo_games.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo_games.setMinimumContentsLength(18)
         self.combo_games.setMinimumWidth(200)
         self.combo_games.currentIndexChanged.connect(self._on_game_selected_changed)
-        card_game_layout.addWidget(self.combo_games)
-
-        # Game detail info box
-        self.game_info_frame = QFrame()
-        self.game_info_frame.setStyleSheet("""
-            QFrame {
-                background: rgba(125, 125, 125, 0.08);
-                border-radius: 8px;
-                padding: 6px 10px;
-            }
-        """)
-        info_box_layout = QVBoxLayout(self.game_info_frame)
-        info_box_layout.setContentsMargins(10, 8, 10, 8)
-        info_box_layout.setSpacing(6)
+        info_box_layout.addWidget(self.combo_games)
 
         self.lbl_game_path = QLabel("游戏主程序: (未选择)")
         self.lbl_game_path.setFont(QFont("Microsoft YaHei UI", 9))
@@ -382,13 +464,15 @@ class DLSS5MainWindow(DMBaseWindow):
         game_btn_row = QHBoxLayout()
         game_btn_row.setSpacing(10)
 
-        self.btn_open_game_dir = QPushButton("📁 打开游戏目录")
+        self.btn_open_game_dir = QPushButton("打开游戏目录")
+        self.btn_open_game_dir.setIcon(fluent_icon("folder", is_dark=is_dark, size=14))
         self.btn_open_game_dir.setFixedHeight(28)
         self.btn_open_game_dir.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_open_game_dir.clicked.connect(self._open_game_dir_action)
         game_btn_row.addWidget(self.btn_open_game_dir)
 
-        self.btn_copy_exe = QPushButton("📋 复制主程序完整路径")
+        self.btn_copy_exe = QPushButton("复制主程序完整路径")
+        self.btn_copy_exe.setIcon(fluent_icon("copy", is_dark=is_dark, size=14))
         self.btn_copy_exe.setFixedHeight(28)
         self.btn_copy_exe.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_copy_exe.clicked.connect(self._copy_exe_action)
@@ -397,11 +481,13 @@ class DLSS5MainWindow(DMBaseWindow):
         game_btn_row.addStretch(1)
         info_box_layout.addLayout(game_btn_row)
 
+        spotlight_outer.addLayout(info_box_layout, 1)
         card_game_layout.addWidget(self.game_info_frame)
+
         self.content_layout.addWidget(self.card_game)
 
         # -------------------------------------------------------------
-        # Card 2: 🛠️ ReShade / RHI 模组底座助手 (共用二号软件 RHI)
+        # Card 2: 🛠ReShade / RHI 模组底座助手 (共用二号软件 RHI)
         # -------------------------------------------------------------
         self.card_rhi = DMCardFrame()
         card_rhi_layout = self.card_rhi.card_layout
@@ -409,7 +495,7 @@ class DLSS5MainWindow(DMBaseWindow):
         card_rhi_layout.setSpacing(10)
 
         rhi_head = QHBoxLayout()
-        lbl_rhi_title = QLabel("🛠️ ReShade / RHI 模组底座助手")
+        lbl_rhi_title = QLabel("ReShade / RHI 模组底座助手")
         lbl_rhi_title.setFont(QFont("Microsoft YaHei UI", 11, QFont.Weight.Bold))
         rhi_head.addWidget(lbl_rhi_title)
         rhi_head.addStretch(1)
@@ -418,7 +504,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self.lbl_rhi_status.setFont(QFont("Microsoft YaHei UI", 9))
         rhi_head.addWidget(self.lbl_rhi_status)
 
-        self.btn_launch_rhi = QPushButton("🚀 启动 RHI 模组底座助手")
+        self.btn_launch_rhi = QPushButton("启动 RHI 模组底座助手")
         self.btn_launch_rhi.setFixedHeight(28)
         self.btn_launch_rhi.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_launch_rhi.clicked.connect(self._launch_rhi_action)
@@ -427,7 +513,7 @@ class DLSS5MainWindow(DMBaseWindow):
         card_rhi_layout.addLayout(rhi_head)
 
         lbl_rhi_desc = QLabel(
-            "💡 提示：本一键注入包内置 ReShade 6.8 完整 Add-on 底座，通常点击【一键注入 DLSS 5】即可；"
+            "提示：本一键注入包内置 ReShade 6.8 完整 Add-on 底座，通常点击【一键注入 DLSS 5】即可；"
             "若游戏需要其他渲染 API (如 Vulkan) 或想手动管理着色器，可通过 RHI 程序为游戏安装 ReShade 底座。"
         )
         lbl_rhi_desc.setFont(QFont("Microsoft YaHei UI", 9))
@@ -438,7 +524,7 @@ class DLSS5MainWindow(DMBaseWindow):
         # -------------------------------------------------------------
         # Proxy Slot & Anti-Cheat Bypass Selector Row
         # -------------------------------------------------------------
-        lbl_proxy_title = QLabel("🛡️ 渲染底座代理槽位与防拦截模式 (自适应 / 终末地 ACE 防封):")
+        lbl_proxy_title = QLabel("渲染底座代理槽位与防拦截模式 (自适应 / 终末地 ACE 防封):")
         lbl_proxy_title.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
         card_rhi_layout.addWidget(lbl_proxy_title)
 
@@ -467,7 +553,7 @@ class DLSS5MainWindow(DMBaseWindow):
         card_plugin_layout.setContentsMargins(18, 16, 18, 16)
         card_plugin_layout.setSpacing(12)
 
-        lbl_p_title = QLabel("🧩 DLSS 5 插件包与神经网络重构模型")
+        lbl_p_title = QLabel("DLSS 5 插件包与神经网络重构模型")
         lbl_p_title.setFont(QFont("Microsoft YaHei UI", 11, QFont.Weight.Bold))
         card_plugin_layout.addWidget(lbl_p_title)
 
@@ -483,7 +569,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self.edit_src_dir.setReadOnly(True)
         src_row.addWidget(self.edit_src_dir, 1)
 
-        self.btn_browse_src = QPushButton("📁 浏览更换...")
+        self.btn_browse_src = QPushButton("浏览更换...")
         self.btn_browse_src.setFixedHeight(30)
         self.btn_browse_src.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_browse_src.clicked.connect(self._browse_source_dir_action)
@@ -498,7 +584,7 @@ class DLSS5MainWindow(DMBaseWindow):
         card_plugin_layout.addWidget(self.lbl_src_details)
 
         lbl_portable_hint = QLabel(
-            "✨ 资产自包含保障：插件包与神经网络模型已完整封装于整合包内部 (apps/app6_dlss5/assets)，"
+            "资产自包含保障：插件包与神经网络模型已完整封装于整合包内部 (apps/app6_dlss5/assets)，"
             "复制整合包至任意其他电脑即可全机免配置即开即用！"
         )
         lbl_portable_hint.setFont(QFont("Microsoft YaHei UI", 8))
@@ -509,7 +595,7 @@ class DLSS5MainWindow(DMBaseWindow):
         # -------------------------------------------------------------
         # 2.2 DLSS 5 注入底座模式选择 (模式 A / 模式 B)
         # -------------------------------------------------------------
-        lbl_mode_block_title = QLabel("🛠️ DLSS 5 扩展插件底座模式 (模式 A / 模式 B):")
+        lbl_mode_block_title = QLabel("DLSS 5 扩展插件底座模式 (模式 A / 模式 B):")
         lbl_mode_block_title.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
         card_plugin_layout.addWidget(lbl_mode_block_title)
 
@@ -517,15 +603,15 @@ class DLSS5MainWindow(DMBaseWindow):
         self.combo_dlss5_mode.setFixedHeight(36)
         self.combo_dlss5_mode.setFont(QFont("Microsoft YaHei UI", 9))
         self.combo_dlss5_mode.addItem(
-            "🚀 模式 A — renodx-dlss.addon64 [SF PLUS 4.2.0 原生底座 · 独立控制面板 · 极速稳定]",
+            "模式 A — renodx-dlss.addon64 [SF PLUS 4.2.0 原生底座 · 独立控制面板 · 极速稳定]",
             "MODE_A"
         )
         self.combo_dlss5_mode.addItem(
-            "⚡ 模式 B (默认推荐) — DLSS5 NR v15.3.0 [Lecram 新版 · 64 位宿主 · 预设库/对比/多 pass]",
+            "模式 B (默认推荐) — DLSS5 NR v15.3.0 [Lecram 新版 · 64 位宿主 · 预设库/对比/多 pass]",
             "MODE_B"
         )
         self.combo_dlss5_mode.addItem(
-            "🧪 模式 C (全 API 通用) — gitc-uplift.addon64 [GITC Uplift 2.1.0 · DX9/10/11/12/Vulkan/OpenGL · 自带显存检查与中文界面]",
+            "模式 C (全 API 通用) — gitc-uplift.addon64 [GITC Uplift 2.1.0 · DX9/10/11/12/Vulkan/OpenGL · 自带显存检查与中文界面]",
             "MODE_C"
         )
         self.combo_dlss5_mode.setCurrentIndex(1)  # 默认模式 B（DLSS5 NR v15.3.0）
@@ -537,7 +623,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self.combo_mode_b_variant.setFixedHeight(32)
         self.combo_mode_b_variant.setFont(QFont("Microsoft YaHei UI", 9))
         self.combo_mode_b_variant.addItem(
-            "🆕 模式 B · DLSS5 NR v15.3.0（内置最新）— 18.9 MB · 64 位宿主", "v15.1"
+            "模式 B · DLSS5 NR v15.3.0（内置最新）— 18.9 MB · 64 位宿主", "v15.1"
         )
         self.combo_mode_b_variant.setToolTip(
             "DLSS5 NR v15.3.0 为当前随包版本：64 位宿主 + 预设库/对比/多 pass；\n"
@@ -573,7 +659,7 @@ class DLSS5MainWindow(DMBaseWindow):
         # Row 1: Mirror selector + speed test
         mirror_row = QHBoxLayout()
         mirror_row.setSpacing(8)
-        lbl_m_tag = QLabel("🌐 云端加速节点:")
+        lbl_m_tag = QLabel("云端加速节点:")
         lbl_m_tag.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
         mirror_row.addWidget(lbl_m_tag)
 
@@ -586,7 +672,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self.combo_mirror.currentIndexChanged.connect(self._on_mirror_selection_changed)
         mirror_row.addWidget(self.combo_mirror, 1)
 
-        self.btn_speed_test = QPushButton("⚡ 测速")
+        self.btn_speed_test = QPushButton("测速")
         self.btn_speed_test.setFixedHeight(30)
         self.btn_speed_test.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_speed_test.setToolTip("并发测试所有 GitHub 镜像加速节点延迟并优选最快节点")
@@ -594,16 +680,16 @@ class DLSS5MainWindow(DMBaseWindow):
         mirror_row.addWidget(self.btn_speed_test)
         ou_layout.addLayout(mirror_row)
 
-        self.lbl_mirror_status = QLabel("💡 支持 GitHub API + 网页镜像自动回退，断网或限流时自动切换通道")
+        self.lbl_mirror_status = QLabel("支持 GitHub API + 网页镜像自动回退，断网或限流时自动切换通道")
         self.lbl_mirror_status.setFont(QFont("Microsoft YaHei UI", 8))
-        self.lbl_mirror_status.setStyleSheet("color: #64748b;")
+        self.lbl_mirror_status.setStyleSheet("color: #9CA3AF;")
         self.lbl_mirror_status.setWordWrap(True)
         ou_layout.addWidget(self.lbl_mirror_status)
 
         # Row 2: Active Mode Addon Online Upgrade & Version Switcher
         addon_hdr = QHBoxLayout()
         addon_hdr.setSpacing(8)
-        self.lbl_addon_upd_title = QLabel("☁️ 当前底座插件在线升级与版本切换:")
+        self.lbl_addon_upd_title = QLabel("当前底座插件在线升级与版本切换:")
         self.lbl_addon_upd_title.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
         addon_hdr.addWidget(self.lbl_addon_upd_title)
         addon_hdr.addStretch(1)
@@ -627,7 +713,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self.btn_check_addon_upd.clicked.connect(lambda: self._check_dlss5_channel_online(self._current_dlss5_mode(), silent=False))
         addon_ctrl.addWidget(self.btn_check_addon_upd)
 
-        self.btn_apply_addon_upd = QPushButton("☁️ 下载/切换")
+        self.btn_apply_addon_upd = QPushButton("下载/切换")
         self.btn_apply_addon_upd.setFixedHeight(32)
         self.btn_apply_addon_upd.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_apply_addon_upd.clicked.connect(self._apply_or_download_active_addon)
@@ -640,7 +726,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self.btn_import_local_addon.clicked.connect(self._import_local_dlss5_action)
         addon_ctrl.addWidget(self.btn_import_local_addon)
 
-        self.btn_reset_builtin_cache = QPushButton("↩️ 重置内置")
+        self.btn_reset_builtin_cache = QPushButton("↩重置内置")
         self.btn_reset_builtin_cache.setFixedHeight(32)
         self.btn_reset_builtin_cache.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_reset_builtin_cache.setToolTip("清理在线下载/导入缓存，恢复使用整合包内置版本")
@@ -651,7 +737,7 @@ class DLSS5MainWindow(DMBaseWindow):
         # Row 3: Architecture-aware NR Runtime Online Upgrade (auto-tracks RTX 50 vs RTX 20/30/40)
         nr_hdr = QHBoxLayout()
         nr_hdr.setSpacing(8)
-        self.lbl_nr_upd_title = QLabel("🧠 神经重构运行库在线升级 (自动区分 50 系 / 20·30·40 系):")
+        self.lbl_nr_upd_title = QLabel("神经重构运行库在线升级 (自动区分 50 系 / 20·30·40 系):")
         self.lbl_nr_upd_title.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
         nr_hdr.addWidget(self.lbl_nr_upd_title)
         nr_hdr.addStretch(1)
@@ -675,7 +761,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self.btn_check_nr50_upd.clicked.connect(lambda: self._check_dlss5_channel_online(self._current_nr_channel(), silent=False))
         nr_ctrl.addWidget(self.btn_check_nr50_upd)
 
-        self.btn_apply_nr50_upd = QPushButton("☁️ 下载/切换")
+        self.btn_apply_nr50_upd = QPushButton("下载/切换")
         self.btn_apply_nr50_upd.setFixedHeight(30)
         self.btn_apply_nr50_upd.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_apply_nr50_upd.clicked.connect(self._apply_or_download_nr50)
@@ -702,7 +788,7 @@ class DLSS5MainWindow(DMBaseWindow):
 
         lfg_top = QHBoxLayout()
         lfg_top.setSpacing(8)
-        self.chk_lecram_builtin_fg = QCheckBox("⚡ 启用 Lecram 插件内置多帧生成 (NRFrameGen · 与外部 MFG 插件二选一)")
+        self.chk_lecram_builtin_fg = QCheckBox("启用 Lecram 插件内置多帧生成 (NRFrameGen · 与外部 MFG 插件二选一)")
         self.chk_lecram_builtin_fg.setChecked(True)
         self.chk_lecram_builtin_fg.setToolTip(
             "启用后自动部署完整 dlss5-nr-host 宿主并开启 NRFrameGen=1；\n"
@@ -719,7 +805,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self.lbl_lecram_fg_rt_status.setWordWrap(True)
         lfg_rt_row.addWidget(self.lbl_lecram_fg_rt_status, 1)
 
-        self.btn_prepare_lecram_fg_rt = QPushButton("⬇️ 一键补齐 Streamline 2.14.16 + DLSS-G")
+        self.btn_prepare_lecram_fg_rt = QPushButton("一键补齐 Streamline 2.14.16 + DLSS-G")
         self.btn_prepare_lecram_fg_rt.setFixedHeight(28)
         self.btn_prepare_lecram_fg_rt.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_prepare_lecram_fg_rt.setToolTip(
@@ -733,7 +819,7 @@ class DLSS5MainWindow(DMBaseWindow):
         card_plugin_layout.addWidget(self.lecram_fg_frame)
 
         # Architecture model selection radios
-        lbl_model_tag = QLabel("⚡ 神经重构模型版本 (nvngx_dlssnr.dll):")
+        lbl_model_tag = QLabel("神经重构模型版本 (nvngx_dlssnr.dll):")
         lbl_model_tag.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
         card_plugin_layout.addWidget(lbl_model_tag)
 
@@ -746,18 +832,18 @@ class DLSS5MainWindow(DMBaseWindow):
         is_50 = self.gpu_info.get("arch") == "rtx50"
         rec_model_name = "RTX 50 系列专用模型" if is_50 else "RTX 20/30/40 系列专用模型 (310.9.16 新版)"
 
-        self.rb_auto = QRadioButton("🔘 智能推荐（自动匹配）")
+        self.rb_auto = QRadioButton("智能推荐（自动匹配）")
         self.rb_auto.setToolTip(f"检测到物理硬件: {gpu_name}\n自动选择: {rec_model_name}")
         self.rb_auto.setChecked(True)
         self.radio_group_arch.addButton(self.rb_auto, 0)
         arch_row.addWidget(self.rb_auto)
 
-        self.rb_40 = QRadioButton("🔘 RTX 20/30/40 系列模型")
+        self.rb_40 = QRadioButton("RTX 20/30/40 系列模型")
         self.rb_40.setToolTip("文件: nvngx_dlssnr_310.9.16__rtx20-30-40 系列显卡专用（263.37 MB）")
         self.radio_group_arch.addButton(self.rb_40, 1)
         arch_row.addWidget(self.rb_40)
 
-        self.rb_50 = QRadioButton("🔘 RTX 50 系列模型")
+        self.rb_50 = QRadioButton("RTX 50 系列模型")
         self.rb_50.setToolTip("文件: nvngx_dlssnr-1017 新 NR 50 显卡专用（254.08 MB）")
         self.radio_group_arch.addButton(self.rb_50, 2)
         arch_row.addWidget(self.rb_50)
@@ -767,7 +853,7 @@ class DLSS5MainWindow(DMBaseWindow):
         # ---- NR VRAM budget guard (防 4K + 多帧生成打爆显存导致 TDR 闪退) ----
         vram_row = QHBoxLayout()
         vram_row.setSpacing(10)
-        self.chk_nr_vram_guard = QCheckBox("🛡️ 启用 NR 显存预算守卫（显存不足时自动降档，防 TDR 闪退）")
+        self.chk_nr_vram_guard = QCheckBox("启用 NR 显存预算守卫（显存不足时自动降档，防 TDR 闪退）")
         self.chk_nr_vram_guard.setToolTip(
             "NR 神经重构会额外占用显存（模型 + 中间缓冲）。\n"
             "开启后 RenoDX 在分配前检查剩余显存，不足时自动降低 NR 负载，\n"
@@ -791,7 +877,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self.content_layout.addWidget(self.card_plugin)
 
         # -------------------------------------------------------------
-        # Card 4: ⚙️ DLSS 5 挂钩阶段模式配置 (防启动闪退 / 多帧插帧协同)
+        # Card 4: ⚙DLSS 5 挂钩阶段模式配置 (防启动闪退 / 多帧插帧协同)
         # -------------------------------------------------------------
         self.card_hook = DMCardFrame()
         card_hook_layout = self.card_hook.card_layout
@@ -799,12 +885,12 @@ class DLSS5MainWindow(DMBaseWindow):
         card_hook_layout.setSpacing(12)
 
         hook_header = QHBoxLayout()
-        lbl_h_title = QLabel("⚙️ DLSS 5 挂钩阶段模式配置 (防启动闪退 / 多帧插帧协同)")
+        lbl_h_title = QLabel("DLSS 5 挂钩阶段模式配置 (防启动闪退 / 多帧插帧协同)")
         lbl_h_title.setFont(QFont("Microsoft YaHei UI", 11, QFont.Weight.Bold))
         hook_header.addWidget(lbl_h_title)
         hook_header.addStretch(1)
 
-        self.btn_apply_hook = QPushButton("⚡ 立即应用/修改挂钩模式 (无需启动游戏)")
+        self.btn_apply_hook = QPushButton("立即应用/修改挂钩模式 (无需启动游戏)")
         self.btn_apply_hook.setFixedHeight(30)
         self.btn_apply_hook.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
         self.btn_apply_hook.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -851,7 +937,7 @@ class DLSS5MainWindow(DMBaseWindow):
         card_hook_layout.addLayout(hook_row)
 
         lbl_hook_explain = QLabel(
-            "💡 【模式特性说明与防闪退保障】\n"
+            "【模式特性说明与防闪退保障】\n"
             "• 之后 (Upscaled · 推荐)：DLSS 5 在 DLSS 超分之后、帧生成之前介入。具备完整深度与运动矢量缓冲，"
             "显存占用极小 (~600MB)，彻底根治 2077、巫师 3 开启 4X 插帧或高分辨率时的 0xc0000005 启动秒退！\n"
             "• 呈现 (Present)：在最终画面呈现交换链介入。对 4K 全分辨率二次重构，显存占用较高 (~2.5GB)，且严禁与 4X 插帧同时开启。\n"
@@ -860,7 +946,7 @@ class DLSS5MainWindow(DMBaseWindow):
         )
         lbl_hook_explain.setFont(QFont("Microsoft YaHei UI", 8))
         lbl_hook_explain.setWordWrap(True)
-        lbl_hook_explain.setStyleSheet("color: #0369a1; background: rgba(3, 105, 161, 0.08); border-radius: 6px; padding: 8px;")
+        lbl_hook_explain.setStyleSheet("color: #7DD3FC; background: rgba(56, 189, 248, 0.10); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 6px; padding: 8px;")
         card_hook_layout.addWidget(lbl_hook_explain)
 
         self.content_layout.addWidget(self.card_hook)
@@ -873,7 +959,7 @@ class DLSS5MainWindow(DMBaseWindow):
         card_patches_layout.setContentsMargins(18, 16, 18, 16)
         card_patches_layout.setSpacing(10)
 
-        p_title = QLabel("🧰 扩展兼容补丁与引擎助手 (REFramework / GTA5 红字 / 反作弊签名 / 地平线 6)")
+        p_title = QLabel("扩展兼容补丁与引擎助手 (REFramework / GTA5 红字 / 反作弊签名 / 地平线 6)")
         p_title.setFont(QFont("Microsoft YaHei UI", 11, QFont.Weight.Bold))
         card_patches_layout.addWidget(p_title)
 
@@ -886,13 +972,13 @@ class DLSS5MainWindow(DMBaseWindow):
         refw_l.setSpacing(8)
 
         refw_hdr = QHBoxLayout()
-        lbl_refw_t = QLabel("🧩 一键安装 REFramework（仅卡普空 RE 引擎游戏必装 · 20+ 款游戏）")
+        lbl_refw_t = QLabel("一键安装 REFramework（仅卡普空 RE 引擎游戏必装 · 20+ 款游戏）")
         lbl_refw_t.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
         refw_hdr.addWidget(lbl_refw_t)
         refw_hdr.addStretch(1)
         self.lbl_refw_status = QLabel("未安装")
         self.lbl_refw_status.setFont(QFont("Microsoft YaHei UI", 8, QFont.Weight.Bold))
-        self.lbl_refw_status.setStyleSheet("color: #64748b;")
+        self.lbl_refw_status.setStyleSheet("color: #9CA3AF;")
         refw_hdr.addWidget(self.lbl_refw_status)
         refw_l.addLayout(refw_hdr)
 
@@ -911,13 +997,15 @@ class DLSS5MainWindow(DMBaseWindow):
             self.combo_refw_game.addItem(g["name"], g["id"])
         refw_ctrl.addWidget(self.combo_refw_game, 1)
 
-        self.btn_refw_install = QPushButton("⬇️ 安装 REFramework")
+        self.btn_refw_install = QPushButton("安装 REFramework")
+        self.btn_refw_install.setIcon(fluent_icon("download", "#EAEAEA" if self.is_dark_mode else "#1F1F1F", size=14))
         self.btn_refw_install.setFixedHeight(32)
         self.btn_refw_install.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_refw_install.clicked.connect(self._install_reframework_action)
         refw_ctrl.addWidget(self.btn_refw_install)
 
-        self.btn_refw_uninstall = QPushButton("🗑️ 卸载")
+        self.btn_refw_uninstall = QPushButton("卸载")
+        self.btn_refw_uninstall.setIcon(fluent_icon("trash", "#F87171", size=13))
         self.btn_refw_uninstall.setFixedHeight(32)
         self.btn_refw_uninstall.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_refw_uninstall.clicked.connect(self._uninstall_reframework_action)
@@ -929,7 +1017,7 @@ class DLSS5MainWindow(DMBaseWindow):
         patch_rows_spec = [
             (
                 "gta5",
-                "🔧 GTA5 增强版注入后 ReShade 红字补丁",
+                "GTA5 增强版注入后 ReShade 红字补丁",
                 "解决游戏目录权限受限改不了 ini、插件报红字、配置存不下来的问题",
                 "btn_patch_gta5",
                 "lbl_patch_gta5",
@@ -937,7 +1025,7 @@ class DLSS5MainWindow(DMBaseWindow):
             ),
             (
                 "ace",
-                "🛡️ 反作弊代理 DLL 数字签名补丁（蓝色星原等 ACE 游戏）",
+                "反作弊代理 DLL 数字签名补丁（蓝色星原等 ACE 游戏）",
                 "为当前游戏目录代理 DLL 补全本机受信任自签数字签名，绕过 ACE 模块校验（卸载可还原未签名原文件）",
                 "btn_patch_ace",
                 "lbl_patch_ace",
@@ -945,7 +1033,7 @@ class DLSS5MainWindow(DMBaseWindow):
             ),
             (
                 "fh6",
-                "🏎️ 极限竞速：地平线 6 RNE 离线兼容补丁 (非 Steam 正版)",
+                "极限竞速：地平线 6 RNE 离线兼容补丁 (非 Steam 正版)",
                 "仅用于 steamclient64.rne 离线版；Steam 正版无需安装（正版安装会导致启动闪退）",
                 "btn_patch_fh6",
                 "lbl_patch_fh6",
@@ -955,7 +1043,11 @@ class DLSS5MainWindow(DMBaseWindow):
 
         for _pid, p_name, p_desc, btn_attr, lbl_attr, handler in patch_rows_spec:
             p_row = QFrame()
-            p_row.setStyleSheet("QFrame { border: 1px solid rgba(148, 163, 184, 0.22); border-radius: 8px; }")
+            p_row.setObjectName("DLSS5PatchRow")
+            p_row.setStyleSheet(
+                "QFrame#DLSS5PatchRow { background-color: rgba(255, 255, 255, 0.04); "
+                "border: 1px solid rgba(255, 255, 255, 0.09); border-radius: 6px; }"
+            )
             pr_h = QHBoxLayout(p_row)
             pr_h.setContentsMargins(12, 8, 12, 8)
             pr_h.setSpacing(10)
@@ -966,7 +1058,7 @@ class DLSS5MainWindow(DMBaseWindow):
             l1.setFont(QFont("Microsoft YaHei UI", 9, QFont.Weight.Bold))
             l2 = QLabel(p_desc)
             l2.setFont(QFont("Microsoft YaHei UI", 8))
-            l2.setStyleSheet("color: #64748b;")
+            l2.setStyleSheet("color: #9CA3AF;")
             l2.setWordWrap(True)
             pr_txt.addWidget(l1)
             pr_txt.addWidget(l2)
@@ -974,7 +1066,7 @@ class DLSS5MainWindow(DMBaseWindow):
 
             lbl_st = QLabel("未安装")
             lbl_st.setFont(QFont("Microsoft YaHei UI", 8, QFont.Weight.Bold))
-            lbl_st.setStyleSheet("color: #64748b;")
+            lbl_st.setStyleSheet("color: #9CA3AF;")
             setattr(self, lbl_attr, lbl_st)
             pr_h.addWidget(lbl_st)
 
@@ -999,29 +1091,29 @@ class DLSS5MainWindow(DMBaseWindow):
         card_status_layout.setSpacing(10)
 
         status_header = QHBoxLayout()
-        lbl_stat_title = QLabel("📊 当前游戏 DLSS 5 注入状态")
+        lbl_stat_title = QLabel("当前游戏 DLSS 5 注入状态")
         lbl_stat_title.setFont(QFont("Microsoft YaHei UI", 11, QFont.Weight.Bold))
         status_header.addWidget(lbl_stat_title)
         status_header.addStretch(1)
 
-        self.lbl_main_status_badge = QLabel("⚪ 未注入")
+        self.lbl_main_status_badge = QLabel("未注入")
         self.lbl_main_status_badge.setFont(QFont("Microsoft YaHei UI", 10, QFont.Weight.Bold))
         status_header.addWidget(self.lbl_main_status_badge)
 
         card_status_layout.addLayout(status_header)
 
         # Status details items
-        self.lbl_stat_reshade = QLabel("• ReShade 渲染底座: ⚪ 未就绪")
-        self.lbl_stat_addon = QLabel("• DLSS 5 扩展插件: ⚪ 未就绪")
-        self.lbl_stat_runtime = QLabel("• 神经重构模型: ⚪ 未就绪")
-        self.lbl_stat_hook = QLabel("• 运行挂钩阶段: ⚪ 未就绪")
+        self.lbl_stat_reshade = QLabel("• ReShade 渲染底座: 未就绪")
+        self.lbl_stat_addon = QLabel("• DLSS 5 扩展插件: 未就绪")
+        self.lbl_stat_runtime = QLabel("• 神经重构模型: 未就绪")
+        self.lbl_stat_hook = QLabel("• 运行挂钩阶段: 未就绪")
         for lbl in [self.lbl_stat_reshade, self.lbl_stat_addon, self.lbl_stat_runtime, self.lbl_stat_hook]:
             lbl.setFont(QFont("Microsoft YaHei UI", 9))
             card_status_layout.addWidget(lbl)
 
         # Guidance text
         lbl_guide = QLabel(
-            "📌 【默认设置与还原保障】\n"
+            "【默认设置与还原保障】\n"
             "1. 默认调优预设：注入已自动配置实机调优参数（风格[模型 C] · 版本[新版] · 分辨率[匹配游戏] · 挂钩[之后/Upscaled · 超分之后 · 防闪退防卡死] · 显存缓冲[最小/Minimal · 极致节省显存] · 预设[My look]）；\n"
             "2. 启动游戏：请在游戏图形设置中开启【DirectX 12】与【DLSS 超分辨率】；\n"
             "3. 游戏内呼出：按键盘【Home】键呼出中文面板，按【F6】键可实时开关 DLSS 5 神经重构；\n"
@@ -1030,7 +1122,7 @@ class DLSS5MainWindow(DMBaseWindow):
         lbl_guide.setFont(QFont("Microsoft YaHei UI", 9))
         lbl_guide.setWordWrap(True)
         lbl_guide.setMinimumWidth(0)
-        lbl_guide.setStyleSheet("color: #0284c7; background: rgba(2, 132, 199, 0.08); border-radius: 6px; padding: 8px;")
+        lbl_guide.setStyleSheet("color: #7DD3FC; background: rgba(56, 189, 248, 0.10); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 6px; padding: 8px;")
         card_status_layout.addWidget(lbl_guide)
 
         self.content_layout.addWidget(self.card_status)
@@ -1038,29 +1130,31 @@ class DLSS5MainWindow(DMBaseWindow):
         # -------------------------------------------------------------
         # Action Buttons in Footer Bar
         # -------------------------------------------------------------
-        self.btn_inject = QPushButton("🚀 一键注入 DLSS 5 插件")
+        self.btn_inject = QPushButton("一键注入 DLSS 5 插件")
+        self.btn_inject.setIcon(fluent_icon("sparkles", "#FFFFFF", size=15))
         self.btn_inject.setFixedHeight(34)
         self.btn_inject.setFont(QFont("Microsoft YaHei UI", 10, QFont.Weight.Bold))
         self.btn_inject.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_inject.setStyleSheet("""
             QPushButton {
-                background-color: #10b981;
+                background-color: #0078D4;
                 color: #ffffff;
                 border: none;
-                border-radius: 8px;
-                padding: 0 24px;
+                border-radius: 6px;
+                padding: 0 22px;
             }
             QPushButton:hover {
-                background-color: #059669;
+                background-color: #198CE6;
             }
             QPushButton:pressed {
-                background-color: #047857;
+                background-color: #005A9E;
             }
         """)
         self.btn_inject.clicked.connect(self._inject_action)
         self.footer_bar.add_action_widget(self.btn_inject)
 
-        self.btn_restore = QPushButton("🧹 一键卸载与彻底还原")
+        self.btn_restore = QPushButton("一键卸载与彻底还原")
+        self.btn_restore.setIcon(fluent_icon("trash", "#dc2626", size=14))
         self.btn_restore.setFixedHeight(34)
         self.btn_restore.setFont(QFont("Microsoft YaHei UI", 10))
         self.btn_restore.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1069,7 +1163,7 @@ class DLSS5MainWindow(DMBaseWindow):
                 background-color: rgba(239, 68, 68, 0.12);
                 color: #dc2626;
                 border: 1px solid rgba(239, 68, 68, 0.3);
-                border-radius: 8px;
+                border-radius: 6px;
                 padding: 0 18px;
             }
             QPushButton:hover {
@@ -1081,6 +1175,9 @@ class DLSS5MainWindow(DMBaseWindow):
         """)
         self.btn_restore.clicked.connect(self._restore_action)
         self.footer_bar.add_action_widget(self.btn_restore)
+
+        # Default to Page 0: DLSS Swapper Flat Poster Wall
+        self.switch_main_view(0)
 
         # Apply styles
         self._apply_theme_styles(get_global_theme() == "dark")
@@ -1154,9 +1251,129 @@ class DLSS5MainWindow(DMBaseWindow):
                 self.selected_game = None
 
             self.combo_games.blockSignals(False)
+            if hasattr(self, "game_library_widget"):
+                sel_exe = self.selected_game.exe_path if self.selected_game else None
+                self.game_library_widget.set_games(self.games_list, sel_exe)
             self._update_selected_game_display()
         except Exception as e:
             self.set_status(f"加载游戏列表遇到问题: {e}")
+
+    def switch_main_view(self, index: int):
+        """Switch between Page 0 (DLSS Swapper Flat Poster Library) and Page 1 (Advanced Panel)."""
+        if not hasattr(self, "main_stack"):
+            return
+        prev_idx = self.main_stack.currentIndex()
+        self.main_stack.setCurrentIndex(index)
+        if prev_idx != index:
+            try:
+                from common.fluent_icons import animate_page_transition
+                animate_page_transition(self.main_stack.currentWidget(), duration_ms=165)
+            except Exception:
+                pass
+        is_lib = (index == 0)
+        if hasattr(self, "btn_inject"):
+            self.btn_inject.setVisible(not is_lib)
+        if hasattr(self, "btn_restore"):
+            self.btn_restore.setVisible(not is_lib)
+        if is_lib:
+            self.set_status("就绪 · 点击任意游戏封面配置并一键注入多帧生成与 DLSS 5")
+            if hasattr(self, "game_library_widget"):
+                self.game_library_widget.refresh_statuses()
+        self._style_nav_rail(self.is_dark_mode)
+
+    def _style_nav_rail(self, is_dark: bool):
+        pal = fluent_palette(is_dark)
+        has_wp = bool(getattr(self, "wallpaper_pixmap", None) and not self.wallpaper_pixmap.isNull()
+                      and getattr(self, "wallpaper_config", {}).get("enabled", False))
+        card_op = max(0.55, float(getattr(self, "wallpaper_config", {}).get("card_opacity", 0.86)))
+        if hasattr(self, "nav_rail"):
+            self.nav_rail.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
+            if hasattr(self, "main_stack"):
+                self.nav_rail.set_active(self.main_stack.currentIndex())
+        if hasattr(self, "library_page"):
+            from common.fluent_icons import fluent_page_surface_bg
+            page_bg = fluent_page_surface_bg(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
+            self.library_page.setStyleSheet(f"""
+                QFrame#DLSS5LibraryPage {{
+                    background-color: {page_bg};
+                    border: none;
+                    border-radius: 0px;
+                }}
+            """)
+
+    def _toggle_game_wall_action(self):
+        if not hasattr(self, "main_stack"):
+            return
+        next_idx = 1 if self.main_stack.currentIndex() == 0 else 0
+        self.switch_main_view(next_idx)
+
+    def _open_library_modal_action(self):
+        """Open spacious DLSS Swapper modal picker dialog."""
+        sel_exe = self.selected_game.exe_path if self.selected_game else None
+        dlg = DLSSSwapperGamePickerDialog(
+            games=self.games_list,
+            selected_exe=sel_exe,
+            mode="dlss5",
+            is_dark=self.is_dark_mode,
+            parent=self,
+        )
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.picked_game:
+            self._on_library_game_selected(dlg.picked_game)
+        self._load_cached_games()
+
+    def _on_library_game_clicked(self, game: GameInfo):
+        """Clicking a poster card in flat Game Library selects it and opens the Image-2 injection modal."""
+        self._on_library_game_selected(game)
+        self.open_game_detail_dialog(game)
+
+    def open_game_detail_dialog(self, game: Optional[GameInfo] = None):
+        """Open Image 2 style Game Detail & Dual Injection (MFG + DLSS 5) dialog."""
+        target = game or self.selected_game
+        if not target:
+            return
+        self._on_library_game_selected(target)
+
+        def _open_rhi(_g):
+            self._launch_rhi_action()
+
+        dlg = GameDetailInjectDialog(
+            game=target,
+            is_dark=self.is_dark_mode,
+            focus_section="dlss5",
+            dlss5_source_dir=self.active_source_dir,
+            on_open_rhi=_open_rhi,
+            parent=self,
+        )
+        dlg.game_changed.connect(self._on_detail_dialog_game_changed)
+        dlg.exec()
+
+    def _on_detail_dialog_game_changed(self, game: GameInfo):
+        """Sync poster badges, Spotlight, and status card after modal injection/restore."""
+        GameCacheManager.reconcile_patch_state(self.games_list)
+        if hasattr(self, "game_library_widget"):
+            self.game_library_widget.refresh_statuses()
+        self._update_selected_game_display()
+        self._update_status_card()
+
+    def _on_library_game_selected(self, game: GameInfo):
+        if not game:
+            return
+        for i in range(self.combo_games.count()):
+            item = self.combo_games.itemData(i)
+            if item and getattr(item, "exe_path", "").lower() == game.exe_path.lower():
+                if self.combo_games.currentIndex() != i:
+                    self.combo_games.setCurrentIndex(i)
+                else:
+                    self._on_game_selected_changed(i)
+                return
+
+    def _on_library_metadata_changed(self):
+        cached_games, _ = GameCacheManager.get_cached_games()
+        if cached_games is not None and len(cached_games) != len(self.games_list):
+            self._load_cached_games()
+            return
+        if hasattr(self, "selected_game_poster"):
+            self.selected_game_poster.set_game(self.selected_game)
 
     def _rescan_games_action(self):
         """Triggers game scan using App 2 GameScanner and updates GameCacheManager."""
@@ -1192,23 +1409,20 @@ class DLSS5MainWindow(DMBaseWindow):
             if path and os.path.exists(path):
                 self._add_game_by_path(path)
 
-    def _add_custom_game_action(self):
-        """Manually picks a game exe file."""
-        file_path, _ = QFileDialog.getOpenFileName(
-            self,
-            "选择游戏主程序 (DirectX 12 / DLSS 游戏)",
-            "D:\\game",
-            "游戏主程序 (*.exe)"
-        )
-        if not file_path:
-            return
-        self._add_game_by_path(file_path)
+    def _add_custom_game_action(self, initial_path: Optional[str] = None):
+        """Open unified WinUI 3 AddGameDialog (drag folder / pick root folder auto-find exe / process / exe)."""
+        from common.add_game_dialog import AddGameDialog
+        dlg = AddGameDialog(is_dark=self.is_dark_mode, initial_path=initial_path, parent=self)
+        if dlg.exec() == QDialog.DialogCode.Accepted and dlg.selected_exe_path:
+            self._add_game_by_path(dlg.selected_exe_path, custom_name=dlg.selected_game_name or None)
 
-    def _add_game_by_path(self, file_path: str):
-        """把指定 exe 识别为游戏并加入游戏库（手动选择与进程选择共用）。"""
+    def _add_game_by_path(self, file_path: str, custom_name: Optional[str] = None):
+        """把指定 exe 识别为游戏并加入游戏库（手动选择、文件夹自动识别与进程选择共用）。"""
         try:
             info = self.scanner.get_game_info_from_exe(file_path)
             if info:
+                if custom_name:
+                    info.name = custom_name
                 GameCacheManager.add_custom_game(info)
                 self._load_cached_games()
                 # Find and select the added game
@@ -1236,6 +1450,11 @@ class DLSS5MainWindow(DMBaseWindow):
             self._update_status_card()
 
     def _update_selected_game_display(self):
+        if hasattr(self, "selected_game_poster"):
+            self.selected_game_poster.set_game(self.selected_game)
+        if hasattr(self, "game_library_widget"):
+            self.game_library_widget.set_selected_game(self.selected_game.exe_path if self.selected_game else None)
+
         if not self.selected_game:
             self.lbl_game_path.setText("游戏主程序: (未选择)")
             self.lbl_target_dir.setText("注入目标目录: (未选择)")
@@ -1348,7 +1567,7 @@ class DLSS5MainWindow(DMBaseWindow):
 
         if proxy_key == "auto":
             hint_msg = (
-                "当前模式：🚀 智能推荐。系统将根据目标游戏引擎（Unity / Unreal / 自研）与反作弊系统自适应匹配最佳底座代理。\n"
+                "当前模式：智能推荐。系统将根据目标游戏引擎（Unity / Unreal / 自研）与反作弊系统自适应匹配最佳底座代理。\n"
                 "• 普通单机/DX12大作 -> 自动采用 dxgi.dll；\n"
                 "• Unity/ACE二游 (如终末地) -> 自动推荐 d3d12.dll，彻底免去外部注入并杜绝 1051 拦截；\n"
                 "• 已装 OptiScaler 跨架构多帧生成 -> 自动链式调用 ReShade64.dll，零系统图形 DLL 落地。"
@@ -1367,7 +1586,7 @@ class DLSS5MainWindow(DMBaseWindow):
             """)
         elif proxy_key == "d3d11.dll":
             self.lbl_proxy_hint.setText(
-                "🛡️ d3d11.dll：强制通过 DirectX 11 接口挂载 ReShade。适用于《明日方舟：终末地》等 Unity/ACE 反作弊二游，"
+                "d3d11.dll：强制通过 DirectX 11 接口挂载 ReShade。适用于《明日方舟：终末地》等 Unity/ACE 反作弊二游，"
                 "可完美绕过 ACE 对 dxgi.dll 的非法拦截，并彻底消除 d3d12.dll 导致的 D3D11On12 崩溃！"
             )
             self.lbl_proxy_hint.setStyleSheet("""
@@ -1381,10 +1600,10 @@ class DLSS5MainWindow(DMBaseWindow):
             """)
         elif proxy_key == "d3d12.dll":
             self.lbl_proxy_hint.setText(
-                "⚡ d3d12.dll [终末地 ACE 防拦截首选 · 进程隔离双擎加固]：\n"
+                "d3d12.dll [终末地 ACE 防拦截首选 · 进程隔离双擎加固]：\n"
                 "• 独创【进程隔离双擎机制】：自动搭载顶层 ProcessFilter 防护，彻底忽略 PlatformProcess.exe 与 Qt 辅助进程，彻底杜绝辅助进程报错与游戏卡死闪退！\n"
                 "• 游戏主程序 (Endfield.exe) 内部原生载入 ReShade64，免外部内存注入，彻底规避错误代码 5！\n"
-                "• 点击【🚀 一键注入 DLSS 5】后，直接打开鹰角启动器点【开始游戏】，进入画面按 Home / F12 即可畅享 DLSS 5！"
+                "• 点击【一键注入 DLSS 5】后，直接打开鹰角启动器点【开始游戏】，进入画面按 Home / F12 即可畅享 DLSS 5！"
             )
             self.lbl_proxy_hint.setStyleSheet("""
                 QLabel {
@@ -1397,9 +1616,9 @@ class DLSS5MainWindow(DMBaseWindow):
             """)
         elif proxy_key == "ReShade64.dll":
             self.lbl_proxy_hint.setText(
-                "🛡️ ReShade64.dll [零系统图形DLL落地 · 延时动态注入模式]：\n"
+                "ReShade64.dll [零系统图形DLL落地 · 延时动态注入模式]：\n"
                 "• 磁盘不落地敏感图形 DLL，由工具箱在窗口建立后延时动态注入。\n"
-                "• ⚠️ 注意：因腾讯 ACE 内核驱动会拦截外部内存操作导致“分配内存失败 (错误代码: 5)”，《终末地》请直接改用上方【⚡ d3d12.dll】原生槽位！"
+                "• 注意：因腾讯 ACE 内核驱动会拦截外部内存操作导致“分配内存失败 (错误代码: 5)”，《终末地》请直接改用上方【d3d12.dll】原生槽位！"
             )
             self.lbl_proxy_hint.setStyleSheet("""
                 QLabel {
@@ -1412,7 +1631,7 @@ class DLSS5MainWindow(DMBaseWindow):
             """)
         else:  # dxgi.dll
             self.lbl_proxy_hint.setText(
-                "🟢 dxgi.dll：官方标准通用劫持挂载。适用于绝大多数单机 DirectX 11 / DirectX 12 3A 大作，兼容性最佳。"
+                "dxgi.dll：官方标准通用劫持挂载。适用于绝大多数单机 DirectX 11 / DirectX 12 3A 大作，兼容性最佳。"
             )
             self.lbl_proxy_hint.setStyleSheet("""
                 QLabel {
@@ -1435,7 +1654,7 @@ class DLSS5MainWindow(DMBaseWindow):
         if not hasattr(self, "btn_inject"):
             return
         if self.monitor_worker and self.monitor_worker.isRunning():
-            self.btn_inject.setText("🛑 正在监听启动 (点击取消)")
+            self.btn_inject.setText("正在监听启动 (点击取消)")
             self.btn_inject.setStyleSheet("""
                 QPushButton {
                     background-color: #d97706;
@@ -1462,9 +1681,9 @@ class DLSS5MainWindow(DMBaseWindow):
                     is_delay_mode = True
 
             if is_delay_mode:
-                self.btn_inject.setText("🚀 一键注入并开启启动监听")
+                self.btn_inject.setText("一键注入并开启启动监听")
             else:
-                self.btn_inject.setText("🚀 一键注入 DLSS 5 插件")
+                self.btn_inject.setText("一键注入 DLSS 5 插件")
             self.btn_inject.setStyleSheet("""
                 QPushButton {
                     background-color: #10b981;
@@ -1504,14 +1723,14 @@ class DLSS5MainWindow(DMBaseWindow):
         cur_mode = self.combo_dlss5_mode.currentData() if hasattr(self, "combo_dlss5_mode") else "MODE_B"
         assets = scan_plugin_source_assets(self.active_source_dir, mode=cur_mode)
         is_local = "app6_dlss5" in str(assets["source_dir"]) or "整合包" in str(assets["source_dir"])
-        tag = "  [📦 整合包内置便携资产 · 全机免配置]" if is_local else ""
+        tag = "  [整合包内置便携资产 · 全机免配置]" if is_local else ""
         self.edit_src_dir.setText(f"{assets['source_dir']}{tag}")
 
         details = []
         if assets["dxgi_path"]:
             details.append(f"• 渲染底座: dxgi.dll ({assets['dxgi_size_mb']} MB · ReShade 6.8 64-bit)")
         else:
-            details.append("• 渲染底座: <span style='color: #ef4444;'>❌ 缺失 dxgi.dll</span>")
+            details.append("• 渲染底座: <span style='color: #ef4444;'>缺失 dxgi.dll</span>")
 
         # Mode A addon status
         if assets.get("mode_a_path"):
@@ -1520,17 +1739,17 @@ class DLSS5MainWindow(DMBaseWindow):
             a_name = Path(assets["mode_a_path"]).name
             details.append(f"• 模式 A 底座: {a_name} ({assets['mode_a_size_mb']} MB · {ver_a}{act_tag})")
         else:
-            details.append("• 模式 A 底座: <span style='color: #ef4444;'>❌ 缺失 renodx-dlss.addon64</span>")
+            details.append("• 模式 A 底座: <span style='color: #ef4444;'>缺失 renodx-dlss.addon64</span>")
 
         if assets.get("mode_a_panel_path"):
             details.append(f"• 模式 A 控制面板: ShortFusePlus-Panel.addon64 ({assets['mode_a_panel_size_mb']} MB)")
         elif cur_mode == "MODE_A" and assets.get("mode_a_version") in ("SF PLUS 4.2.0 (内置)", ""):
-            details.append("• 模式 A 控制面板: <span style='color: #ef4444;'>❌ 缺失 ShortFusePlus-Panel.addon64</span>")
+            details.append("• 模式 A 控制面板: <span style='color: #ef4444;'>缺失 ShortFusePlus-Panel.addon64</span>")
 
         if assets.get("nr_proxy_path"):
             details.append(f"• SF PLUS 面板代理: nvngx_dlssnr.dll ({assets['nr_proxy_size_mb']} MB · 加载 nvngx_dlssnr_real.dll)")
         elif cur_mode == "MODE_A":
-            details.append("• SF PLUS 面板代理: <span style='color: #64748b;'>ℹ️ 标准 ShortFuse 单底座模式（直接部署真实运行库）</span>")
+            details.append("• SF PLUS 面板代理: <span style='color: #9CA3AF;'>ℹ标准 ShortFuse 单底座模式（直接部署真实运行库）</span>")
 
         # Mode C addon status (GITC Uplift)
         if assets.get("mode_c_exists"):
@@ -1542,7 +1761,7 @@ class DLSS5MainWindow(DMBaseWindow):
                 f"GITC Uplift {ver_c} [全 API 通用]{act_tag})"
             )
         else:
-            details.append("• 模式 C 底座: <span style='color: #ef4444;'>❌ 缺失 gitc-uplift.addon64</span>")
+            details.append("• 模式 C 底座: <span style='color: #ef4444;'>缺失 gitc-uplift.addon64</span>")
 
         # Mode B addon status
         if assets.get("mode_b_path"):
@@ -1551,19 +1770,19 @@ class DLSS5MainWindow(DMBaseWindow):
             ver_b = assets.get("mode_b_version", "v15.3.0")
             details.append(f"• 模式 B 底座: {v_name} ({assets['mode_b_size_mb']} MB · Lecram {ver_b} [默认推荐]{act_tag})")
         else:
-            details.append("• 模式 B 底座: <span style='color: #ef4444;'>❌ 缺失 Lecram 底座</span>")
+            details.append("• 模式 B 底座: <span style='color: #ef4444;'>缺失 Lecram 底座</span>")
 
         if assets["nr_50_path"]:
             ver_50 = assets.get("nr_50_version", "310.9.16")
             details.append(f"• RTX 50 真实模型: nvngx_dlssnr_real.dll ({assets['nr_50_size_mb']} MB · {ver_50})")
         else:
-            details.append("• RTX 50 模型: <span style='color: #ef4444;'>❌ 未检测到</span>")
+            details.append("• RTX 50 模型: <span style='color: #ef4444;'>未检测到</span>")
 
         if assets["nr_20_30_40_path"]:
             ver_40 = assets.get("nr_20_30_40_version", "310.9.16")
             details.append(f"• RTX 20/30/40 真实模型: nvngx_dlssnr_real.dll ({assets['nr_20_30_40_size_mb']} MB · {ver_40})")
         else:
-            details.append("• RTX 20/30/40 模型: <span style='color: #ef4444;'>❌ 未检测到</span>")
+            details.append("• RTX 20/30/40 模型: <span style='color: #ef4444;'>未检测到</span>")
 
         self.lbl_src_details.setText("<br>".join(details))
         self.lbl_src_details.setTextFormat(Qt.TextFormat.RichText)
@@ -1583,11 +1802,11 @@ class DLSS5MainWindow(DMBaseWindow):
         """Checks RHI installation/cache status using App 2 RHIInstaller."""
         found, path = self.rhi.is_installed_or_cached()
         if found:
-            self.lbl_rhi_status.setText(f"🟢 已检测到 RHI ({Path(path).name})")
+            self.lbl_rhi_status.setText(f"已检测到 RHI ({Path(path).name})")
             self.lbl_rhi_status.setStyleSheet("color: #10b981; font-weight: bold;")
         else:
-            self.lbl_rhi_status.setText("⚪ 未检测到 RHI")
-            self.lbl_rhi_status.setStyleSheet("color: #64748b;")
+            self.lbl_rhi_status.setText("未检测到 RHI")
+            self.lbl_rhi_status.setStyleSheet("color: #9CA3AF;")
 
     def _launch_rhi_action(self):
         """Launches RHI or the ModernRHIGuideDialog from App 2."""
@@ -1620,21 +1839,25 @@ class DLSS5MainWindow(DMBaseWindow):
     def _update_status_card(self):
         """Checks DLSS 5 status in current game's target directory."""
         if not self.selected_game:
-            self.lbl_main_status_badge.setText("⚪ 未选择游戏")
-            self.lbl_main_status_badge.setStyleSheet("color: #64748b;")
-            self.lbl_stat_reshade.setText("• ReShade 渲染底座: ⚪ 未就绪")
-            self.lbl_stat_addon.setText("• DLSS 5 扩展插件: ⚪ 未就绪")
-            self.lbl_stat_runtime.setText("• 神经重构模型: ⚪ 未就绪")
-            self.lbl_stat_hook.setText("• 运行挂钩阶段: ⚪ 未就绪")
+            self.lbl_main_status_badge.setText("未选择游戏")
+            self.lbl_main_status_badge.setStyleSheet("color: #9CA3AF;")
+            self.lbl_stat_reshade.setText("• ReShade 渲染底座: 未就绪")
+            self.lbl_stat_addon.setText("• DLSS 5 扩展插件: 未就绪")
+            self.lbl_stat_runtime.setText("• 神经重构模型: 未就绪")
+            self.lbl_stat_hook.setText("• 运行挂钩阶段: 未就绪")
             if hasattr(self, "btn_apply_hook"):
                 self.btn_apply_hook.setEnabled(False)
             self._sync_mode_selector("MODE_B")
             return
 
         stat = check_game_dlss5_status(self.selected_game.target_dir)
+        if hasattr(self, "selected_game_poster"):
+            self.selected_game_poster.set_game(self.selected_game)
+        if hasattr(self, "game_library_widget"):
+            self.game_library_widget.refresh_game_badge(self.selected_game)
 
         # 3.3 Main status badge & sync mode selector
-        badge_text = stat.get("mode_status_display", "⚪ 未安装 DLSS 5 插件")
+        badge_text = stat.get("mode_status_display", "未安装 DLSS 5 插件")
         self.lbl_main_status_badge.setText(badge_text)
 
         detected_mode = stat.get("detected_mode")
@@ -1659,16 +1882,16 @@ class DLSS5MainWindow(DMBaseWindow):
                 self.lbl_main_status_badge.setStyleSheet("color: #10b981; font-weight: bold;")
             self._sync_mode_selector("MODE_A")
         else:
-            self.lbl_main_status_badge.setStyleSheet("color: #64748b;")
+            self.lbl_main_status_badge.setStyleSheet("color: #9CA3AF;")
             self._sync_mode_selector("MODE_B")
 
         if stat["has_reshade"]:
             active_p = stat.get("active_proxy") or "dxgi.dll"
-            self.lbl_stat_reshade.setText(f"• ReShade 渲染底座: 🟢 已就绪 ({active_p})")
+            self.lbl_stat_reshade.setText(f"• ReShade 渲染底座: 已就绪 ({active_p})")
             self.lbl_stat_reshade.setStyleSheet("color: #10b981;")
         else:
-            self.lbl_stat_reshade.setText("• ReShade 渲染底座: ⚪ 未检测到")
-            self.lbl_stat_reshade.setStyleSheet("color: #64748b;")
+            self.lbl_stat_reshade.setText("• ReShade 渲染底座: 未检测到")
+            self.lbl_stat_reshade.setStyleSheet("color: #9CA3AF;")
 
         cur_proxy_sel = self.combo_proxy_slot.currentData() if hasattr(self, "combo_proxy_slot") else "auto"
         if cur_proxy_sel == "auto":
@@ -1677,35 +1900,35 @@ class DLSS5MainWindow(DMBaseWindow):
         if stat["has_addon"]:
             names = ", ".join(stat["addon_names"])
             if detected_mode == "MODE_C":
-                self.lbl_stat_addon.setText(f"• DLSS 5 扩展插件: 🟣 已就绪 ({names} · 模式 C · GITC Uplift)")
+                self.lbl_stat_addon.setText(f"• DLSS 5 扩展插件: 已就绪 ({names} · 模式 C · GITC Uplift)")
                 self.lbl_stat_addon.setStyleSheet("color: #7c3aed;")
             elif detected_mode == "MODE_B":
-                self.lbl_stat_addon.setText(f"• DLSS 5 扩展插件: 🔵 已就绪 ({names} · 模式 B)")
+                self.lbl_stat_addon.setText(f"• DLSS 5 扩展插件: 已就绪 ({names} · 模式 B)")
                 self.lbl_stat_addon.setStyleSheet("color: #0284c7;")
             else:
-                self.lbl_stat_addon.setText(f"• DLSS 5 扩展插件: 🟢 已就绪 ({names} · 模式 A)")
+                self.lbl_stat_addon.setText(f"• DLSS 5 扩展插件: 已就绪 ({names} · 模式 A)")
                 self.lbl_stat_addon.setStyleSheet("color: #10b981;")
         else:
-            self.lbl_stat_addon.setText("• DLSS 5 扩展插件: ⚪ 未检测到")
-            self.lbl_stat_addon.setStyleSheet("color: #64748b;")
+            self.lbl_stat_addon.setText("• DLSS 5 扩展插件: 未检测到")
+            self.lbl_stat_addon.setStyleSheet("color: #9CA3AF;")
 
         if stat["has_runtime"]:
             arch_str = f" · {stat['detected_arch']}" if stat["detected_arch"] != "unknown" else ""
-            self.lbl_stat_runtime.setText(f"• 神经重构模型: 🟢 已就绪 ({stat['runtime_size_mb']} MB{arch_str})")
+            self.lbl_stat_runtime.setText(f"• 神经重构模型: 已就绪 ({stat['runtime_size_mb']} MB{arch_str})")
             self.lbl_stat_runtime.setStyleSheet("color: #10b981;")
         else:
-            self.lbl_stat_runtime.setText("• 神经重构模型: ⚪ 未检测到")
-            self.lbl_stat_runtime.setStyleSheet("color: #64748b;")
+            self.lbl_stat_runtime.setText("• 神经重构模型: 未检测到")
+            self.lbl_stat_runtime.setStyleSheet("color: #9CA3AF;")
 
         # Hook Point Status & Sync
         if stat["is_injected"]:
-            self.lbl_stat_hook.setText(f"• 运行挂钩阶段: 🟢 {stat.get('hook_point_label', '之后 (Upscaled)')}")
+            self.lbl_stat_hook.setText(f"• 运行挂钩阶段: {stat.get('hook_point_label', '之后 (Upscaled)')}")
             self.lbl_stat_hook.setStyleSheet("color: #10b981;")
             if hasattr(self, "btn_apply_hook"):
                 self.btn_apply_hook.setEnabled(True)
         else:
-            self.lbl_stat_hook.setText("• 运行挂钩阶段: ⚪ 未就绪 (注入时将应用所选配置)")
-            self.lbl_stat_hook.setStyleSheet("color: #64748b;")
+            self.lbl_stat_hook.setText("• 运行挂钩阶段: 未就绪 (注入时将应用所选配置)")
+            self.lbl_stat_hook.setStyleSheet("color: #9CA3AF;")
             if hasattr(self, "btn_apply_hook"):
                 self.btn_apply_hook.setEnabled(False)
 
@@ -1731,6 +1954,10 @@ class DLSS5MainWindow(DMBaseWindow):
             return
 
         stat = check_game_dlss5_status(self.selected_game.target_dir)
+        if hasattr(self, "selected_game_poster"):
+            self.selected_game_poster.set_game(self.selected_game)
+        if hasattr(self, "game_library_widget"):
+            self.game_library_widget.refresh_game_badge(self.selected_game)
         if not stat["is_injected"] and not (Path(self.selected_game.target_dir) / "ReShade.ini").exists():
             ModernDialog.warning(self, "游戏尚未注入", "当前游戏尚未注入 DLSS 5，请先点击下方的【一键注入 DLSS 5 插件】！")
             return
@@ -1848,6 +2075,10 @@ class DLSS5MainWindow(DMBaseWindow):
 
         # Check if we should activate delayed injection monitor
         stat = check_game_dlss5_status(self.selected_game.target_dir)
+        if hasattr(self, "selected_game_poster"):
+            self.selected_game_poster.set_game(self.selected_game)
+        if hasattr(self, "game_library_widget"):
+            self.game_library_widget.refresh_game_badge(self.selected_game)
         actual_proxy = stat.get("active_proxy") or chosen_proxy
         is_delayed_proxy = (actual_proxy.lower() == "reshade64.dll")
 
@@ -1863,8 +2094,8 @@ class DLSS5MainWindow(DMBaseWindow):
             ModernDialog.info(
                 self,
                 "启动监听已激活",
-                f"✅ DLSS 5 底座与模型已成功部署至游戏目录！\n\n"
-                f"🛡️ 【免落地延时挂载已就绪】\n"
+                f"DLSS 5 底座与模型已成功部署至游戏目录！\n\n"
+                f"【免落地延时挂载已就绪】\n"
                 f"• 游戏目录未放置任何敏感系统代理 DLL，已 100% 避开启动器与 ACE 反作弊的前置扫描；\n"
                 f"• 请直接打开【鹰角启动器】点击【开始游戏】！\n\n"
                 f"本工具将在检测到游戏窗口初始化完成后，自动将 ReShade64.dll 延时注入进主进程，期间请保持本工具在后台运行。"
@@ -1880,7 +2111,7 @@ class DLSS5MainWindow(DMBaseWindow):
         self._update_inject_button_text()
         self._update_status_card()
         if ok:
-            self.set_status("🎉 延时注入完成！游戏内按 Home / F12 即可畅享神经重构！")
+            self.set_status("延时注入完成！游戏内按 Home / F12 即可畅享神经重构！")
             ModernDialog.success(self, "DLSS 5 延时注入成功", msg)
         else:
             self.set_status("启动监听结束")
@@ -1899,6 +2130,10 @@ class DLSS5MainWindow(DMBaseWindow):
             return
 
         stat = check_game_dlss5_status(self.selected_game.target_dir)
+        if hasattr(self, "selected_game_poster"):
+            self.selected_game_poster.set_game(self.selected_game)
+        if hasattr(self, "game_library_widget"):
+            self.game_library_widget.refresh_game_badge(self.selected_game)
         if not stat["is_injected"]:
             confirmed = ModernDialog.confirm(
                 self,
@@ -1969,7 +2204,7 @@ class DLSS5MainWindow(DMBaseWindow):
         if hasattr(self, "btn_speed_test"):
             self.btn_speed_test.setEnabled(False)
         if hasattr(self, "lbl_mirror_status"):
-            self.lbl_mirror_status.setText("⏳ 正在并发测试各镜像节点延迟并自动优选...")
+            self.lbl_mirror_status.setText("正在并发测试各镜像节点延迟并自动优选...")
         self.speed_test_worker = MirrorSpeedTestWorker(MIRROR_SOURCES, test_url)
         self.speed_test_worker.node_tested.connect(self._on_speed_test_node_tested)
         self.speed_test_worker.finished.connect(self._on_speed_test_finished)
@@ -1999,7 +2234,7 @@ class DLSS5MainWindow(DMBaseWindow):
             idx_auto = self.combo_mirror.findData("auto")
             if idx_auto >= 0:
                 self.combo_mirror.setItemText(
-                    idx_auto, f"⚡ 智能测速优选 (已选: {self._get_mirror_short_name(best_id)} · {best_lat}ms)"
+                    idx_auto, f"智能测速优选 (已选: {self._get_mirror_short_name(best_id)} · {best_lat}ms)"
                 )
         self._on_mirror_selection_changed()
 
@@ -2011,18 +2246,18 @@ class DLSS5MainWindow(DMBaseWindow):
             best_lat = self.mirror_speed_results.get(self.best_mirror_id, {}).get("latency", 0)
             if best_lat:
                 self.lbl_mirror_status.setText(
-                    f"✅ 已优选最快节点: [{self._get_mirror_short_name(self.best_mirror_id)}] (延迟 {best_lat}ms)"
+                    f"已优选最快节点: [{self._get_mirror_short_name(self.best_mirror_id)}] (延迟 {best_lat}ms)"
                 )
                 self.lbl_mirror_status.setStyleSheet("color: #059669;")
         elif cur_id in self.mirror_speed_results:
             info = self.mirror_speed_results[cur_id]
             if info.get("ok"):
                 self.lbl_mirror_status.setText(
-                    f"🟢 手动节点 [{self._get_mirror_short_name(cur_id)}] 正常 (延迟 {info['latency']}ms)"
+                    f"手动节点 [{self._get_mirror_short_name(cur_id)}] 正常 (延迟 {info['latency']}ms)"
                 )
                 self.lbl_mirror_status.setStyleSheet("color: #059669;")
             else:
-                self.lbl_mirror_status.setText("⚠️ 当前手动节点不可用，下载时将自动故障转移至可用镜像")
+                self.lbl_mirror_status.setText("当前手动节点不可用，下载时将自动故障转移至可用镜像")
                 self.lbl_mirror_status.setStyleSheet("color: #d97706;")
 
     def _populate_channel_combo(self, channel: str, combo: QComboBox):
@@ -2046,8 +2281,8 @@ class DLSS5MainWindow(DMBaseWindow):
                 continue
             sz_mb = rel.get("size", 0) / (1024 * 1024)
             sz_str = f" ({sz_mb:.1f} MB)" if sz_mb > 0 else ""
-            new_mark = " 🆕" if rel.get("is_newer") else ""
-            warn_mark = f" ⚠️ {rel['warning']}" if rel.get("warning") else ""
+            new_mark = " " if rel.get("is_newer") else ""
+            warn_mark = f" {rel['warning']}" if rel.get("warning") else ""
             combo.addItem(f"[云端·可下载] {tag}{sz_str}{new_mark}{warn_mark}", {"kind": "remote", "tag": tag, "release": rel})
 
         target_idx = 0
@@ -2080,9 +2315,9 @@ class DLSS5MainWindow(DMBaseWindow):
         nr_ch = self._current_nr_channel()
         if hasattr(self, "lbl_nr_upd_title"):
             if nr_ch == "NR_RTX50":
-                self.lbl_nr_upd_title.setText("🧠 RTX 50 神经重构运行库 (nvngx_dlssnr.dll · 自动匹配当前硬件):")
+                self.lbl_nr_upd_title.setText("RTX 50 神经重构运行库 (nvngx_dlssnr.dll · 自动匹配当前硬件):")
             else:
-                self.lbl_nr_upd_title.setText("🧠 RTX 20/30/40 神经重构运行库 (nvngx_dlssnr.dll · 自动匹配当前硬件):")
+                self.lbl_nr_upd_title.setText("RTX 20/30/40 神经重构运行库 (nvngx_dlssnr.dll · 自动匹配当前硬件):")
         self._populate_channel_combo(nr_ch, self.combo_nr50_version)
         self._update_channel_status_badge(nr_ch, self.lbl_nr50_upd_status)
 
@@ -2096,14 +2331,14 @@ class DLSS5MainWindow(DMBaseWindow):
             return
         if not remote_items:
             label.setText(f"当前: {active_ver or '内置'}")
-            label.setStyleSheet("color: #64748b;")
+            label.setStyleSheet("color: #9CA3AF;")
             return
         newer_list = [r for r in remote_items if r.get("is_newer") and not r.get("is_cached")]
         if newer_list:
-            label.setText(f"🆕 发现新版本: {newer_list[0].get('tag_name')}")
+            label.setText(f"发现新版本: {newer_list[0].get('tag_name')}")
             label.setStyleSheet("color: #d97706;")
         else:
-            label.setText(f"✅ 已是最新 ({active_ver or '内置'})")
+            label.setText(f"已是最新 ({active_ver or '内置'})")
             label.setStyleSheet("color: #059669;")
 
     def _check_all_dlss5_updates_silent(self):
@@ -2144,12 +2379,12 @@ class DLSS5MainWindow(DMBaseWindow):
                 self._refresh_nr50_version_combo()
         else:
             if channel == self._current_dlss5_mode() and hasattr(self, "lbl_addon_upd_status"):
-                self.lbl_addon_upd_status.setText("⚠️ 检查失败" if err else "离线 (使用本地)")
-                self.lbl_addon_upd_status.setStyleSheet("color: #64748b;")
+                self.lbl_addon_upd_status.setText("检查失败" if err else "离线 (使用本地)")
+                self.lbl_addon_upd_status.setStyleSheet("color: #9CA3AF;")
                 self.lbl_addon_upd_status.setToolTip("检查一下网络，或切换加速节点后重试")
             elif channel == self._current_nr_channel() and hasattr(self, "lbl_nr50_upd_status"):
-                self.lbl_nr50_upd_status.setText("⚠️ 检查失败" if err else "离线 (使用本地)")
-                self.lbl_nr50_upd_status.setStyleSheet("color: #64748b;")
+                self.lbl_nr50_upd_status.setText("检查失败" if err else "离线 (使用本地)")
+                self.lbl_nr50_upd_status.setStyleSheet("color: #9CA3AF;")
                 self.lbl_nr50_upd_status.setToolTip("检查一下网络，或切换加速节点后重试")
 
     def _apply_or_download_active_addon(self):
@@ -2180,7 +2415,7 @@ class DLSS5MainWindow(DMBaseWindow):
         tag = rel.get("tag_name", "")
         mirror_prefix = self.get_effective_mirror_prefix()
         btn.setEnabled(False)
-        lbl.setText(f"⬇️ 下载 {tag}...")
+        lbl.setText(f"下载 {tag}...")
         lbl.setStyleSheet("color: #0284c7;")
 
         def _dl_worker():
@@ -2196,9 +2431,9 @@ class DLSS5MainWindow(DMBaseWindow):
     def _on_dlss5_download_progress(self, channel: str, dl: int, total: int):
         pct_text = f"{int(min(100, dl * 100 / total))}%" if total > 0 else f"{dl / (1024 * 1024):.1f} MB"
         if channel == self._current_dlss5_mode() and hasattr(self, "lbl_addon_upd_status"):
-            self.lbl_addon_upd_status.setText(f"⬇️ 下载中 {pct_text}")
+            self.lbl_addon_upd_status.setText(f"下载中 {pct_text}")
         elif channel == self._current_nr_channel() and hasattr(self, "lbl_nr50_upd_status"):
-            self.lbl_nr50_upd_status.setText(f"⬇️ 下载中 {pct_text}")
+            self.lbl_nr50_upd_status.setText(f"下载中 {pct_text}")
         self.set_status(f"正在下载 {channel} 模型/底座: {pct_text}")
 
     def _on_dlss5_download_done(self, channel: str, ok: bool, msg: str):
@@ -2261,20 +2496,20 @@ class DLSS5MainWindow(DMBaseWindow):
             return
         st = check_lecram_fg_runtime_status()
         if st.get("ready"):
-            self.lbl_lecram_fg_rt_status.setText("🟢 内置帧生成运行库已就绪 (Streamline + DLSS-G + DLSS)")
+            self.lbl_lecram_fg_rt_status.setText("内置帧生成运行库已就绪 (Streamline + DLSS-G + DLSS)")
             self.lbl_lecram_fg_rt_status.setStyleSheet("color: #059669;")
         else:
             miss = ", ".join(st.get("missing_streamline", [])[:3])
             if not st.get("has_dlss"):
                 miss = (miss + ", nvngx_dlss.dll").strip(", ")
-            self.lbl_lecram_fg_rt_status.setText(f"⚠️ 缺少内置帧生成依赖 ({miss})，点击右侧一键补齐")
+            self.lbl_lecram_fg_rt_status.setText(f"缺少内置帧生成依赖 ({miss})，点击右侧一键补齐")
             self.lbl_lecram_fg_rt_status.setStyleSheet("color: #d97706;")
 
     def _prepare_lecram_fg_runtime_action(self):
         if hasattr(self, "btn_prepare_lecram_fg_rt"):
             self.btn_prepare_lecram_fg_rt.setEnabled(False)
         if hasattr(self, "lbl_lecram_fg_rt_status"):
-            self.lbl_lecram_fg_rt_status.setText("⬇️ 正在下载并部署 Streamline 2.14.16 + DLSS-G 310.9.16...")
+            self.lbl_lecram_fg_rt_status.setText("正在下载并部署 Streamline 2.14.16 + DLSS-G 310.9.16...")
             self.lbl_lecram_fg_rt_status.setStyleSheet("color: #0284c7;")
         mirror_prefix = self.get_effective_mirror_prefix()
 
@@ -2289,7 +2524,7 @@ class DLSS5MainWindow(DMBaseWindow):
     def _on_lecram_rt_progress(self, label: str, dl: int, total: int):
         pct = f"{int(min(100, dl * 100 / total))}%" if total > 0 else f"{dl / (1024 * 1024):.1f} MB"
         if hasattr(self, "lbl_lecram_fg_rt_status"):
-            self.lbl_lecram_fg_rt_status.setText(f"⬇️ 正在下载 {label}: {pct}")
+            self.lbl_lecram_fg_rt_status.setText(f"正在下载 {label}: {pct}")
         self.set_status(f"正在补齐 Lecram 内置多帧生成运行库 ({label}): {pct}")
 
     def _on_lecram_rt_done(self, ok: bool, msg: str):
@@ -2318,35 +2553,35 @@ class DLSS5MainWindow(DMBaseWindow):
                 if idx >= 0:
                     self.combo_refw_game.setCurrentIndex(idx)
             if st_ref.get("installed"):
-                self.lbl_refw_status.setText(f"🟢 已安装 ({st_ref.get('game_name') or 'dinput8.dll'})")
+                self.lbl_refw_status.setText(f"已安装 ({st_ref.get('game_name') or 'dinput8.dll'})")
                 self.lbl_refw_status.setStyleSheet("color: #059669;")
                 self.btn_refw_uninstall.setEnabled(True)
             else:
                 self.lbl_refw_status.setText("未安装")
-                self.lbl_refw_status.setStyleSheet("color: #64748b;")
+                self.lbl_refw_status.setStyleSheet("color: #9CA3AF;")
                 self.btn_refw_uninstall.setEnabled(False)
             if det.get("is_re_engine") and det.get("supported"):
-                self.lbl_refw_hint.setText(f"⚡ 检测到卡普空 RE 引擎游戏！建议先安装 REFramework ({det.get('game_name') or '请确认型号'})，启动正常后再注入 DLSS 5。")
+                self.lbl_refw_hint.setText(f"检测到卡普空 RE 引擎游戏！建议先安装 REFramework ({det.get('game_name') or '请确认型号'})，启动正常后再注入 DLSS 5。")
             else:
                 self.lbl_refw_hint.setText("仅卡普空 RE 引擎游戏必装（若未自动识别游戏，可在下方下拉框手动选择对应游戏）。")
 
             # 2. GTA5 Red-Text Patch
             has_gta5 = get_file_patch_status(td, "gta5-reshade-redtext")
-            self.lbl_patch_gta5.setText("🟢 已安装" if has_gta5 else "未安装")
-            self.lbl_patch_gta5.setStyleSheet("color: #059669;" if has_gta5 else "color: #64748b;")
+            self.lbl_patch_gta5.setText("已安装" if has_gta5 else "未安装")
+            self.lbl_patch_gta5.setStyleSheet("color: #059669;" if has_gta5 else "color: #9CA3AF;")
             self.btn_patch_gta5.setText("卸载还原" if has_gta5 else "一键安装")
 
             # 3. ACE Proxy Signing Patch
             st_ace = get_ace_sign_status(td)
             has_ace = bool(st_ace.get("signed"))
-            self.lbl_patch_ace.setText("🟢 已签名" if has_ace else "未签名")
-            self.lbl_patch_ace.setStyleSheet("color: #059669;" if has_ace else "color: #64748b;")
+            self.lbl_patch_ace.setText("已签名" if has_ace else "未签名")
+            self.lbl_patch_ace.setStyleSheet("color: #059669;" if has_ace else "color: #9CA3AF;")
             self.btn_patch_ace.setText("还原未签名" if has_ace else "立即签名")
 
             # 4. FH6 Crash Patch
             has_fh6 = get_file_patch_status(td, "fh6-reshade-crash")
-            self.lbl_patch_fh6.setText("🟢 已安装" if has_fh6 else "未安装")
-            self.lbl_patch_fh6.setStyleSheet("color: #059669;" if has_fh6 else "color: #64748b;")
+            self.lbl_patch_fh6.setText("已安装" if has_fh6 else "未安装")
+            self.lbl_patch_fh6.setStyleSheet("color: #059669;" if has_fh6 else "color: #9CA3AF;")
             self.btn_patch_fh6.setText("卸载还原" if has_fh6 else "一键安装")
         else:
             self.lbl_refw_status.setText("未选择游戏")
@@ -2357,7 +2592,7 @@ class DLSS5MainWindow(DMBaseWindow):
                 (self.lbl_patch_fh6, self.btn_patch_fh6, "一键安装"),
             ):
                 lbl.setText("未选择游戏")
-                lbl.setStyleSheet("color: #64748b;")
+                lbl.setStyleSheet("color: #9CA3AF;")
                 btn.setText(txt)
 
     def _install_reframework_action(self):
@@ -2369,7 +2604,7 @@ class DLSS5MainWindow(DMBaseWindow):
             ModernDialog.warning(self, "请选择卡普空游戏", "请先在 REFramework 下拉框中选择对应的卡普空游戏型号！")
             return
         self.btn_refw_install.setEnabled(False)
-        self.lbl_refw_status.setText("⬇️ 准备中...")
+        self.lbl_refw_status.setText("准备中...")
         self.lbl_refw_status.setStyleSheet("color: #0284c7;")
         mirror_prefix = self.get_effective_mirror_prefix()
         target_dir = self.selected_game.target_dir
@@ -2388,7 +2623,7 @@ class DLSS5MainWindow(DMBaseWindow):
     def _on_refw_progress(self, dl: int, total: int):
         pct = f"{int(min(100, dl * 100 / total))}%" if total > 0 else f"{dl / (1024 * 1024):.1f} MB"
         if hasattr(self, "lbl_refw_status"):
-            self.lbl_refw_status.setText(f"⬇️ 下载中 {pct}")
+            self.lbl_refw_status.setText(f"下载中 {pct}")
         self.set_status(f"正在下载 REFramework: {pct}")
 
     def _on_refw_done(self, ok: bool, msg: str):
@@ -2476,76 +2711,87 @@ class DLSS5MainWindow(DMBaseWindow):
 
         if hasattr(self, "card_game"):
             self.card_game.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
+        from common.fluent_icons import fluent_page_surface_bg, fluent_card_surface_bg
+        card_eff_op = max(0.92, card_op)
+        if hasattr(self, "card_game"):
+            self.card_game.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_eff_op)
         if hasattr(self, "card_rhi"):
-            self.card_rhi.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
+            self.card_rhi.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_eff_op)
         if hasattr(self, "card_plugin"):
-            self.card_plugin.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
+            self.card_plugin.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_eff_op)
         if hasattr(self, "card_hook"):
-            self.card_hook.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
+            self.card_hook.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_eff_op)
         if hasattr(self, "card_patches"):
-            self.card_patches.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
+            self.card_patches.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_eff_op)
         if hasattr(self, "card_status"):
-            self.card_status.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
+            self.card_status.apply_theme(is_dark, wallpaper_active=has_wp, card_opacity=card_eff_op)
+        if hasattr(self, "game_library_widget"):
+            self.game_library_widget.apply_theme(is_dark)
+        if hasattr(self, "selected_game_poster"):
+            self.selected_game_poster.set_theme(is_dark)
+        self._style_nav_rail(is_dark)
 
+        from common.fluent_icons import fluent_controls_qss
+        page_bg = fluent_page_surface_bg(is_dark, wallpaper_active=has_wp, card_opacity=card_op)
         if hasattr(self, "scroll") and self.scroll:
             scrollbar_qss = SCROLLBAR_DARK_QSS if is_dark else SCROLLBAR_LIGHT_QSS
-            if has_wp:
-                self.scroll.setStyleSheet(scrollbar_qss + "\nQScrollArea, QScrollArea > QWidget { background: transparent; border: none; }")
-                self.scroll.viewport().setStyleSheet("background: transparent;")
-                if self.scroll.widget():
-                    self.scroll.widget().setStyleSheet("background: transparent;")
-            else:
-                self.scroll.setStyleSheet(scrollbar_qss)
+            self.scroll.setStyleSheet(scrollbar_qss + "\nQScrollArea { background: transparent; border: none; }")
+            self.scroll.viewport().setObjectName("DLSS5ScrollViewport")
+            self.scroll.viewport().setStyleSheet(f"QWidget#DLSS5ScrollViewport {{ background-color: {page_bg}; }}")
+            if self.scroll.widget():
+                self.scroll.widget().setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+                self.scroll.widget().setStyleSheet(f"QWidget#DLSS5ScrollContainer {{ background-color: {page_bg}; }}")
 
-        bg = "transparent" if has_wp else ("#18181b" if is_dark else "#f4f6f9")
-        card_bg = (f"rgba(26, 28, 36, {card_op:.2f})" if is_dark else f"rgba(255, 255, 255, {card_op:.2f})") if has_wp else ("#27272a" if is_dark else "#ffffff")
-        text_color = "#F9FAFB" if is_dark else "#111827"
-        border_color = "rgba(255, 255, 255, 0.12)" if is_dark else "rgba(0, 0, 0, 0.08)"
-        sub_text_color = "#CBD5E1" if is_dark else "#374151"
+        bg = "transparent" if has_wp else ("#202020" if is_dark else "#F3F3F3")
+        input_bg = "#323232" if is_dark else "#FFFFFF"
+        text_color = "#FFFFFF" if is_dark else "#1A1A1A"
+        border_color = "#424242" if is_dark else "#D8D8D8"
+        sub_text_color = "#C6C6C6" if is_dark else "#555555"
 
         if hasattr(self, "game_info_frame"):
             self.game_info_frame.setStyleSheet(f"""
-                QFrame {{
-                    background: {'rgba(255, 255, 255, 0.08)' if is_dark else 'rgba(0, 0, 0, 0.04)'};
+                QFrame#DLSS5GameInfoFrame {{
+                    background: {'#303030' if is_dark else '#F6F6F6'};
                     border: 1px solid {border_color};
-                    border-radius: 8px;
+                    border-radius: 6px;
                 }}
             """)
 
         if hasattr(self, "online_update_frame"):
             self.online_update_frame.setStyleSheet(f"""
                 QFrame#DLSS5OnlineUpdateFrame {{
-                    background: {'rgba(255, 255, 255, 0.05)' if is_dark else 'rgba(0, 0, 0, 0.03)'};
+                    background: {'#303030' if is_dark else '#F6F6F6'};
                     border: 1px solid {border_color};
-                    border-radius: 8px;
+                    border-radius: 6px;
                 }}
             """)
 
         if hasattr(self, "refw_box"):
             self.refw_box.setStyleSheet(f"""
                 QFrame#DLSS5RefwBox {{
-                    background: {'rgba(255, 255, 255, 0.05)' if is_dark else 'rgba(0, 0, 0, 0.03)'};
+                    background: {'#303030' if is_dark else '#F6F6F6'};
                     border: 1px solid {border_color};
-                    border-radius: 8px;
+                    border-radius: 6px;
                 }}
             """)
 
         if hasattr(self, "lecram_fg_frame"):
             self.lecram_fg_frame.setStyleSheet(f"""
                 QFrame#DLSS5LecramFgFrame {{
-                    background: {'rgba(2, 132, 199, 0.12)' if is_dark else 'rgba(2, 132, 199, 0.06)'};
-                    border: 1px solid rgba(2, 132, 199, 0.30);
-                    border-radius: 8px;
+                    background: {'rgba(96, 205, 255, 0.10)' if is_dark else 'rgba(0, 103, 192, 0.06)'};
+                    border: 1px solid {'rgba(96, 205, 255, 0.28)' if is_dark else 'rgba(0, 103, 192, 0.22)'};
+                    border-radius: 6px;
                 }}
             """)
 
-        self.central_widget.setStyleSheet(f"""
+        self.central_widget.setStyleSheet(
+            fluent_controls_qss(is_dark) + f"""
             QWidget#RootContainer {{
                 background-color: {bg};
             }}
-            QScrollArea, QScrollArea > QWidget, QScrollArea QWidget, QWidget#DLSS5ScrollContainer {{
+            QScrollArea {{
                 background: transparent;
-                background-color: transparent;
+                border: none;
             }}
             #dlss5_head_title {{
                 color: {text_color};
@@ -2553,46 +2799,29 @@ class DLSS5MainWindow(DMBaseWindow):
             #dlss5_sub_title {{
                 color: {sub_text_color};
             }}
-            QComboBox {{
-                background-color: {card_bg};
-                color: {text_color};
-                border: 1px solid {border_color};
-                border-radius: 6px;
-                padding: 4px 10px;
-            }}
-            QComboBox QAbstractItemView {{
-                background-color: {card_bg};
-                color: {text_color};
-                selection-background-color: {'#3f3f46' if is_dark else '#e2e8f0'};
-            }}
-            QLineEdit {{
-                background-color: {card_bg};
-                color: {text_color};
-                border: 1px solid {border_color};
-                border-radius: 6px;
-                padding: 4px 8px;
-            }}
             QPushButton {{
-                background-color: {card_bg};
+                background-color: {input_bg};
                 color: {text_color};
                 border: 1px solid {border_color};
                 border-radius: 6px;
-                padding: 4px 12px;
+                padding: 5px 12px;
             }}
             QPushButton:hover {{
-                background-color: {'#3f3f46' if is_dark else '#f1f5f9'};
-            }}
-            QRadioButton, QCheckBox {{
-                color: {text_color};
-                spacing: 6px;
+                background-color: {'#3B3B3B' if is_dark else '#EAEAEA'};
+                border-color: {'#60CDFF' if is_dark else '#0067C0'};
             }}
             QLabel {{
                 color: {text_color};
+                background: transparent;
+                border: none;
             }}
-        """)
+        """
+        )
 
 
 def main():
+    from common.fluent_icons import enable_windows_dpi_awareness
+    enable_windows_dpi_awareness()
     app = QApplication(sys.argv)
     from common.ui_theme import install_combo_arrows
     install_combo_arrows(app)

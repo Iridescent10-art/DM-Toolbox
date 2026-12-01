@@ -28,9 +28,9 @@ from common.ui_theme import BaseWindow, LIGHT_STYLE_SHEET, DARK_STYLE_SHEET, Mod
 from common.config_manager import init_app_config, get_app_cache_dir
 
 REG_PATH = r"SOFTWARE\Microsoft\Direct3D"
-MODE_DISABLED = "⚪ 未开启 (Disabled)"
-MODE_8BIT = "💎 强制 Auto HDR (8-bit)"
-MODE_10BIT = "✨ 强制 Auto HDR (10-bit)"
+MODE_DISABLED = "未开启 (Disabled)"
+MODE_8BIT = "强制 Auto HDR (8-bit)"
+MODE_10BIT = "强制 Auto HDR (10-bit)"
 
 VAL_8BIT = "BufferUpgradeOverride=1"
 VAL_10BIT = "BufferUpgradeOverride=1;BufferUpgradeEnable10Bit=1"
@@ -219,16 +219,19 @@ class AutoHDRWindow(BaseWindow):
         c_row1 = QHBoxLayout()
         c_row1.setSpacing(14)
 
-        self.btn_add = QPushButton("➕ 添加游戏 / 程序")
+        from common.fluent_icons import fluent_icon
+        self.btn_add = QPushButton("添加游戏 / 程序")
+        self.btn_add.setIcon(fluent_icon("add", "#FFFFFF", size=14))
         self.btn_add.setProperty("class", "PrimaryBtn")
-        self.btn_add.setMinimumHeight(38)
+        self.btn_add.setMinimumHeight(36)
         self.btn_add.setCursor(Qt.PointingHandCursor)
         self.btn_add.clicked.connect(self.on_add_game)
         c_row1.addWidget(self.btn_add)
 
-        self.btn_refresh = QPushButton("🔄 刷新注册表")
+        self.btn_refresh = QPushButton("刷新注册表")
+        self.btn_refresh.setIcon(fluent_icon("refresh", is_dark=self.is_dark_mode, size=14))
         self.btn_refresh.setProperty("class", "OutlineBtn")
-        self.btn_refresh.setMinimumHeight(38)
+        self.btn_refresh.setMinimumHeight(36)
         self.btn_refresh.setCursor(Qt.PointingHandCursor)
         self.btn_refresh.clicked.connect(self.load_data)
         c_row1.addWidget(self.btn_refresh)
@@ -237,20 +240,21 @@ class AutoHDRWindow(BaseWindow):
 
         # 搜索框
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("🔍 快速搜索已配置的游戏名称或路径...")
+        self.search_input.setPlaceholderText("搜索已配置的游戏名称或路径...")
         self.search_input.setFixedWidth(280)
-        self.search_input.setMinimumHeight(36)
+        self.search_input.setMinimumHeight(34)
+        self.search_input.addAction(fluent_icon("search", is_dark=self.is_dark_mode, size=14), QLineEdit.ActionPosition.LeadingPosition)
         self.search_input.setStyleSheet("""
             QLineEdit {
                 background-color: #FFFFFF;
                 border: 1px solid #D4D4D4;
-                border-radius: 8px;
-                padding: 6px 12px;
+                border-radius: 6px;
+                padding: 5px 10px;
                 font-size: 13px;
                 color: #2A2B2C;
             }
             QLineEdit:focus {
-                border-color: #2F8F5B;
+                border-color: #0078D4;
             }
         """)
         self.search_input.textChanged.connect(self.filter_data)
@@ -266,16 +270,18 @@ class AutoHDRWindow(BaseWindow):
         self.lbl_batch = lbl_batch
         c_row2.addWidget(lbl_batch)
 
-        self.btn_enable_all = QPushButton("⚡ 一键全部开启 (10-bit)")
+        self.btn_enable_all = QPushButton("一键全部开启 (10-bit)")
+        self.btn_enable_all.setIcon(fluent_icon("bolt", "#FFFFFF", size=14))
         self.btn_enable_all.setProperty("class", "PrimaryBtn")
         self.btn_enable_all.setMinimumHeight(34)
-        self.btn_enable_all.setMinimumWidth(190)
+        self.btn_enable_all.setMinimumWidth(185)
         self.btn_enable_all.setCursor(Qt.PointingHandCursor)
         self.btn_enable_all.setToolTip("把列表中所有游戏统一设为【强制 Auto HDR (10-bit)】")
         self.btn_enable_all.clicked.connect(self.on_enable_all)
         c_row2.addWidget(self.btn_enable_all)
 
-        self.btn_disable_all = QPushButton("🛑 一键全部关闭")
+        self.btn_disable_all = QPushButton("一键全部关闭")
+        self.btn_disable_all.setIcon(fluent_icon("close", "#F87171" if self.is_dark_mode else "#C42B1C", size=14))
         self.btn_disable_all.setProperty("class", "DangerBtn")
         self.btn_disable_all.setMinimumHeight(34)
         self.btn_disable_all.setMinimumWidth(150)
@@ -642,7 +648,9 @@ class AutoHDRWindow(BaseWindow):
             self.table.setCellWidget(row_idx, 2, combo_container)
 
             # 4. 删除按钮 (宽度充足，绝不截断)
-            del_btn = QPushButton("🗑️ 移除")
+            from common.fluent_icons import fluent_icon
+            del_btn = QPushButton("移除")
+            del_btn.setIcon(fluent_icon("trash", "#F87171" if self.is_dark_mode else "#C42B1C", size=13))
             del_btn.setCursor(Qt.PointingHandCursor)
             del_btn.setMinimumHeight(32)
             if self.is_dark_mode:
@@ -726,7 +734,7 @@ class AutoHDRWindow(BaseWindow):
             f"成功 {success}/{total} · 模式: {mode_str}",
             auto_close_delay_ms=800
         )
-        self.set_status(f"✨ 已批量将 {success}/{total} 个游戏设为: {mode_str}")
+        self.set_status(f"已批量将 {success}/{total} 个游戏设为: {mode_str}")
 
     def on_enable_all(self):
         self._batch_apply(MODE_10BIT, "一键全部开启 (10-bit)")
@@ -749,7 +757,7 @@ class AutoHDRWindow(BaseWindow):
         AutoHDRManager.save_app(key_name, path, mode_str)
 
         progress_dlg.finish(True, "模式设置已成功生效！", f"已将 [{exe_name}] 更新为: {mode_str}", auto_close_delay_ms=800)
-        self.set_status(f"✨ 已成功将 [{exe_name}] 的运行模式更新为: {mode_str}")
+        self.set_status(f"已成功将 [{exe_name}] 的运行模式更新为: {mode_str}")
 
     def on_delete(self, key_name: str, path: str):
         exe_name = os.path.basename(path) if path else key_name
@@ -774,7 +782,7 @@ class AutoHDRWindow(BaseWindow):
             if AutoHDRManager.delete_app(key_name):
                 self.load_data()
                 progress_dlg.finish(True, "移除完成！", f"已移除: {exe_name}", auto_close_delay_ms=800)
-                self.set_status(f"🗑️ 已成功移除配置: {exe_name}")
+                self.set_status(f"已成功移除配置: {exe_name}")
             else:
                 progress_dlg.finish(False, "移除失败", "未能成功移除注册表项", auto_close_delay_ms=1500)
                 QMessageBox.warning(self, "错误", "未能成功移除注册表项。")
@@ -812,7 +820,7 @@ class AutoHDRWindow(BaseWindow):
         self.load_data()
 
         progress_dlg.finish(True, "添加并配置成功！", f"已启用 10-bit Auto HDR: {exe_name}", auto_close_delay_ms=800)
-        self.set_status(f"🎉 成功添加新游戏: {exe_name} (默认启用 10-bit Auto HDR)！")
+        self.set_status(f"成功添加新游戏: {exe_name} (默认启用 10-bit Auto HDR)")
 
     # Drag and Drop support
     def dragEnterEvent(self, event):
@@ -832,6 +840,8 @@ class AutoHDRWindow(BaseWindow):
 
 
 def main():
+    from common.fluent_icons import enable_windows_dpi_awareness
+    enable_windows_dpi_awareness()
     app = QApplication(sys.argv)
     from common.ui_theme import install_combo_arrows
     install_combo_arrows(app)

@@ -1312,7 +1312,11 @@ class ComponentUpdater:
 
                 else:
 
-                    res = subprocess.run(["tar.exe", "-xf", str(temp_archive), "-C", str(target_dir)], capture_output=True)
+                    res = subprocess.run(
+                        ["tar.exe", "-xf", str(temp_archive), "-C", str(target_dir)],
+                        capture_output=True,
+                        creationflags=0x08000000 if os.name == "nt" else 0,
+                    )
 
                     if res.returncode != 0:
 

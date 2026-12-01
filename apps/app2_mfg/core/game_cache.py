@@ -115,7 +115,133 @@ class GameCacheManager:
         #    upgrade it to point to the real 64-bit binary subfolder (e.g. bin/x64).
         cls.reconcile_game_binaries(games)
 
+        # 5. Apply persistent user metadata (favourite, hidden, custom cover, notes)
+        cls.apply_metadata(games, cache)
+
         return games, last_exe
+
+    @staticmethod
+    def apply_metadata(games: List[GameInfo], cache: Optional[Dict[str, Any]] = None) -> None:
+        """Overlay persisted DLSS-Swapper-style user metadata (favourite/hidden/custom cover/notes) onto games."""
+        if cache is None:
+            cache = GameCacheManager.load_cache()
+        meta_map = cache.get("game_metadata") or {}
+        if not isinstance(meta_map, dict):
+            return
+        for g in games:
+            key = (g.exe_path or "").lower()
+            meta = meta_map.get(key)
+            if not isinstance(meta, dict):
+                continue
+            if "is_favourite" in meta:
+                g.is_favourite = bool(meta["is_favourite"])
+            if "is_hidden" in meta:
+                g.is_hidden = bool(meta["is_hidden"])
+            if "custom_cover_image" in meta:
+                cpath = meta.get("custom_cover_image")
+                g.custom_cover_image = cpath if (cpath and os.path.isfile(cpath)) else None
+            if "notes" in meta:
+                g.notes = str(meta.get("notes") or "")
+            if not g.platform_id and meta.get("platform_id"):
+                g.platform_id = str(meta["platform_id"])
+
+    @classmethod
+    def _write_cache_dict(cls, cache: Dict[str, Any]) -> bool:
+        target_f = get_cache_file()
+        try:
+            target_f.parent.mkdir(parents=True, exist_ok=True)
+            with open(target_f, "w", encoding="utf-8") as f:
+                json.dump(cache, f, indent=2, ensure_ascii=False)
+            return True
+        except Exception:
+            return False
+
+    @classmethod
+    def update_game_metadata(cls, exe_path: str, **updates: Any) -> bool:
+        """Persist user metadata fields (is_favourite, is_hidden, custom_cover_image, notes, platform_id)."""
+        if not exe_path:
+            return False
+        norm = exe_path.lower()
+        cache = cls.load_cache()
+        meta_map = cache.setdefault("game_metadata", {})
+        if not isinstance(meta_map, dict):
+            meta_map = {}
+            cache["game_metadata"] = meta_map
+        entry = meta_map.setdefault(norm, {})
+        if not isinstance(entry, dict):
+            entry = {}
+            meta_map[norm] = entry
+
+        allowed = {"is_favourite", "is_hidden", "custom_cover_image", "notes", "platform_id"}
+        for k, v in updates.items():
+            if k in allowed:
+                entry[k] = v
+
+        # Mirror onto cached game dicts as well
+        for bucket in ("custom_added_games", "scanned_games_cache"):
+            for item in cache.get(bucket, []):
+                if str(item.get("exe_path", "")).lower() == norm:
+                    for k, v in updates.items():
+                        if k in allowed:
+                            item[k] = v
+        return cls._write_cache_dict(cache)
+
+    @classmethod
+    def set_game_favourite(cls, exe_path: str, is_favourite: bool) -> bool:
+        return cls.update_game_metadata(exe_path, is_favourite=bool(is_favourite))
+
+    @classmethod
+    def set_game_hidden(cls, exe_path: str, is_hidden: bool) -> bool:
+        return cls.update_game_metadata(exe_path, is_hidden=bool(is_hidden))
+
+    @classmethod
+    def set_custom_cover(cls, exe_path: str, cover_path: Optional[str]) -> bool:
+        return cls.update_game_metadata(exe_path, custom_cover_image=cover_path or None)
+
+    @classmethod
+    def remove_custom_game(cls, exe_path: str) -> bool:
+        """Remove a manually added game from custom_added_games."""
+        if not exe_path:
+            return False
+        norm = exe_path.lower()
+        cache = cls.load_cache()
+        custom_list = cache.get("custom_added_games", [])
+        new_list = [item for item in custom_list if str(item.get("exe_path", "")).lower() != norm]
+        if len(new_list) == len(custom_list):
+            return False
+        cache["custom_added_games"] = new_list
+        if str(cache.get("last_selected_exe", "")).lower() == norm:
+            cache["last_selected_exe"] = ""
+        return cls._write_cache_dict(cache)
+
+    @classmethod
+    def get_ui_preferences(cls) -> Dict[str, Any]:
+        """Return shared DLSS-Swapper-style library UI preferences."""
+        cache = cls.load_cache()
+        prefs = cache.get("library_ui_prefs")
+        defaults = {
+            "view_mode": "grid",       # "grid" | "list"
+            "group_by_library": True,  # Group by Favorites + Platform/Library
+            "card_width": 152,         # 2:3 card width in px (110..220)
+            "show_hidden": False,
+        }
+        if isinstance(prefs, dict):
+            defaults.update({k: v for k, v in prefs.items() if k in defaults})
+        return defaults
+
+    @classmethod
+    def save_ui_preferences(cls, **prefs: Any) -> bool:
+        """Persist shared library UI preferences across app2_mfg and app6_dlss5."""
+        cache = cls.load_cache()
+        cur = cache.get("library_ui_prefs")
+        if not isinstance(cur, dict):
+            cur = {}
+        allowed = {"view_mode", "group_by_library", "card_width", "show_hidden"}
+        for k, v in prefs.items():
+            if k in allowed:
+                cur[k] = v
+        cache["library_ui_prefs"] = cur
+        return cls._write_cache_dict(cache)
 
     @classmethod
     def reconcile_game_binaries(cls, games: List[GameInfo]) -> bool:

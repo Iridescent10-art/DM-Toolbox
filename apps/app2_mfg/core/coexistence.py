@@ -989,12 +989,33 @@ def restore_mode_b_from_dlss5(
     return True, "已自动将多帧生成模式 B 恢复至独立运行状态（OptiScaler 重新挂载至 dxgi.dll，超分与渲染钩子已重置为独立运行）"
 
 
+def is_mode_d_present(target_dir: os.PathLike | str) -> bool:
+    """Return True if Mode D (MFGAdaUnlock-RenoDX / renodx-mfgunlock.addon64) is active."""
+    td = Path(target_dir)
+    if not td.is_dir():
+        return False
+    if (td / "renodx-mfgunlock.addon64").is_file():
+        return True
+    mf = td / ".mfg_patch_manifest.json"
+    if mf.is_file():
+        try:
+            import json
+            data = json.loads(mf.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and str(data.get("active_backend", "")).lower() in ("mavismmg", "reshade_addon"):
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def adapt_mode_a_for_dlss5(
     target_dir: os.PathLike | str,
     exe_path: Optional[os.PathLike | str] = None,
 ) -> Tuple[bool, str]:
     """Adapt Mode A (dashdogy) for DLSS 5 coexistence by moving it to secondary slot."""
     td = Path(target_dir)
+    if is_mode_d_present(td):
+        return False, "检测到当前游戏使用模式 D (MFGAdaUnlock-RenoDX)，已跳过模式 A 代理迁移"
     slot = ensure_dashdogy_proxy(td, exe_path)
     if not slot:
         return False, "未能为 MFG-Unlocker 迁移至次级代理槽位"
@@ -1280,6 +1301,10 @@ def restore_mfg_after_dlss5_removal(
                 backend = data.get("backend")
         except Exception:
             pass
+
+    if is_mode_d_present(td):
+        coex_marker.unlink(missing_ok=True)
+        return True, "已保留多帧生成模式 D (MFGAdaUnlock-RenoDX) 与 ReShade 底座独立运行状态"
 
     if backend == "A" or (td / "RTXMFG-Universal.json").exists() or (td / "RTXMFG-UI.ini").exists():
         return restore_mode_a_from_dlss5(td, exe_path)

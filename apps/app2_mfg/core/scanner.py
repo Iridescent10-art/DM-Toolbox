@@ -208,7 +208,10 @@ class GameScanner:
                         acf_path = os.path.join(steamapps, item)
                         info = self._parse_acf(acf_path, lib)
                         if info:
-                            game_obj = self.analyze_game_directory(info["name"], "Steam", info["path"])
+                            game_obj = self.analyze_game_directory(
+                                info["name"], "Steam", info["path"],
+                                platform_id=info.get("appid")
+                            )
                             if game_obj:
                                 discovered.append(game_obj)
             except Exception:
@@ -249,14 +252,20 @@ class GameScanner:
         try:
             with open(acf_path, "r", encoding="utf-8", errors="ignore") as f:
                 content = f.read()
+            appid_m = re.search(r'"appid"\s+"(\d+)"', content)
             name_m = re.search(r'"name"\s+"([^"]+)"', content)
             dir_m = re.search(r'"installdir"\s+"([^"]+)"', content)
             if name_m and dir_m:
                 name = name_m.group(1)
                 installdir = dir_m.group(1)
+                appid = appid_m.group(1) if appid_m else None
+                if not appid:
+                    fn_m = re.search(r'appmanifest_(\d+)\.acf$', os.path.basename(acf_path))
+                    if fn_m:
+                        appid = fn_m.group(1)
                 full_path = os.path.join(lib_base, "steamapps", "common", installdir)
                 if os.path.exists(full_path):
-                    return {"name": name, "path": full_path}
+                    return {"name": name, "path": full_path, "appid": appid or ""}
         except Exception:
             pass
         return None
@@ -277,8 +286,9 @@ class GameScanner:
                             data = json.load(f)
                         display_name = data.get("DisplayName")
                         install_loc = data.get("InstallLocation")
+                        epic_id = data.get("CatalogItemId") or data.get("AppName")
                         if display_name and install_loc and os.path.exists(install_loc):
-                            g = self.analyze_game_directory(display_name, "Epic", install_loc)
+                            g = self.analyze_game_directory(display_name, "Epic", install_loc, platform_id=epic_id)
                             if g:
                                 discovered.append(g)
                     except Exception:
@@ -305,7 +315,7 @@ class GameScanner:
                                 name, _ = winreg.QueryValueEx(gk, "gameName")
                                 path_val, _ = winreg.QueryValueEx(gk, "path")
                                 if name and path_val and os.path.exists(path_val):
-                                    g = self.analyze_game_directory(name, "GOG", path_val)
+                                    g = self.analyze_game_directory(name, "GOG", path_val, platform_id=str(game_id))
                                     if g:
                                         discovered.append(g)
                         except Exception:
@@ -334,7 +344,7 @@ class GameScanner:
                                 path_val, _ = winreg.QueryValueEx(gk, "InstallDir")
                                 if path_val and os.path.exists(path_val):
                                     name = os.path.basename(os.path.normpath(path_val))
-                                    g = self.analyze_game_directory(name, "Ubisoft", path_val)
+                                    g = self.analyze_game_directory(name, "Ubisoft", path_val, platform_id=str(gid))
                                     if g:
                                         discovered.append(g)
                         except Exception:
@@ -641,7 +651,8 @@ class GameScanner:
                 return interposer, dlssg
         return None, None
 
-    def analyze_game_directory(self, game_name: str, source: str, install_dir: str) -> Optional[GameInfo]:
+    def analyze_game_directory(self, game_name: str, source: str, install_dir: str,
+                               platform_id: Optional[str] = None) -> Optional[GameInfo]:
         """
         Deep binary discovery inside game directory:
         1. Fast executable discovery in root and standard binary subpaths (Binaries/Win64, bin/x64, Bin64, etc.)
@@ -741,12 +752,8 @@ class GameScanner:
                 with open(manifest_path, "r", encoding="utf-8") as f:
                     mdata = json.load(f)
                     b_val = mdata.get("active_backend")
-                    if b_val in ("mavismmg",):
-                        is_patched = False
-                        patched_backend = None
-                    else:
-                        is_patched = True
-                        patched_backend = b_val
+                    is_patched = True
+                    patched_backend = b_val
                     installed_version = mdata.get("installed_version")
             except Exception:
                 is_patched = True
@@ -767,7 +774,8 @@ class GameScanner:
             is_patched=is_patched,
             patched_backend=patched_backend,
             installed_version=installed_version,
-            is_running=running
+            is_running=running,
+            platform_id=platform_id or None
         )
 
     def _find_deep_shipping_exe(self, install_dir: str) -> Tuple[Optional[str], Optional[str]]:
@@ -999,17 +1007,25 @@ class GameScanner:
                 with open(manifest_path, "r", encoding="utf-8") as f:
                     mdata = json.load(f)
                     b_val = mdata.get("active_backend")
-                    if b_val in ("mavismmg",):
-                        is_patched = False
-                        patched_backend = None
-                    else:
-                        is_patched = True
-                        patched_backend = b_val
+                    is_patched = True
+                    patched_backend = b_val
                     installed_version = mdata.get("installed_version")
             except Exception:
                 is_patched = True
 
         running = is_process_running(os.path.basename(real_exe))
+
+        detected_pid = None
+        for d in (target_dir, install_dir):
+            appid_txt = os.path.join(d, "steam_appid.txt")
+            if os.path.isfile(appid_txt):
+                try:
+                    raw = Path(appid_txt).read_text(encoding="utf-8", errors="ignore").strip()
+                    if raw.isdigit():
+                        detected_pid = raw
+                        break
+                except Exception:
+                    pass
 
         return GameInfo(
             name=game_name,
@@ -1025,7 +1041,8 @@ class GameScanner:
             is_patched=is_patched,
             patched_backend=patched_backend,
             installed_version=installed_version,
-            is_running=running
+            is_running=running,
+            platform_id=detected_pid
         )
 
     def scan_games(self) -> List[GameInfo]:

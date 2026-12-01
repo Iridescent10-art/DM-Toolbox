@@ -778,7 +778,9 @@ class DMWallpaperDialog(QDialog):
         title_bar = QHBoxLayout()
         title_bar.setSpacing(8)
 
-        lbl_icon = QLabel("🖼️")
+        from common.fluent_icons import fluent_icon, fluent_pixmap
+        lbl_icon = QLabel()
+        lbl_icon.setPixmap(fluent_pixmap("wallpaper", "#60CDFF" if self.is_dark else "#0067C0", size=20))
         lbl_icon.setStyleSheet("font-size: 18px;")
         title_bar.addWidget(lbl_icon)
 
@@ -787,30 +789,32 @@ class DMWallpaperDialog(QDialog):
         title_bar.addWidget(self.lbl_title)
         title_bar.addStretch()
 
-        btn_close = QPushButton("✕")
-        btn_close.setFixedSize(28, 28)
+        btn_close = QPushButton(self.container)
+        btn_close.setIcon(fluent_icon("close", "#B3B3B3" if self.is_dark else "#555555", size=14))
+        btn_close.setFixedSize(30, 30)
         btn_close.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_close.setStyleSheet("""
-            QPushButton { border: none; font-size: 14px; color: #888; border-radius: 14px; }
-            QPushButton:hover { background-color: #E81123; color: white; }
+            QPushButton { border: none; background: transparent; border-radius: 6px; }
+            QPushButton:hover { background-color: #C42B1C; }
         """)
         btn_close.clicked.connect(self.reject)
         title_bar.addWidget(btn_close)
         main_layout.addLayout(title_bar)
 
-        # 2. Thumbnail Preview Card
-        self.preview_card = QFrame()
-        self.preview_card.setFixedHeight(130)
-        self.preview_card.setStyleSheet("border-radius: 12px; border: 1px solid #3A3A3A;")
+        # 2. Thumbnail Preview Card (scoped objectName so child QLabels NEVER inherit borders!)
+        self.preview_card = QFrame(self.container)
+        self.preview_card.setObjectName("WallpaperPreviewCard")
+        self.preview_card.setFixedHeight(124)
         preview_layout = QVBoxLayout(self.preview_card)
-        preview_layout.setContentsMargins(12, 10, 12, 10)
+        preview_layout.setContentsMargins(14, 12, 14, 12)
+        preview_layout.setSpacing(4)
 
-        self.lbl_preview_info = QLabel("当前未启用自定义壁纸")
-        self.lbl_preview_info.setStyleSheet("font-size: 13px; font-weight: 600; background: transparent;")
+        self.lbl_preview_info = QLabel("当前未启用自定义壁纸", self.preview_card)
+        self.lbl_preview_info.setStyleSheet("font-size: 13px; font-weight: 700; background: transparent; border: none;")
         preview_layout.addWidget(self.lbl_preview_info)
 
-        self.lbl_preview_path = QLabel("使用系统默认主题背景")
-        self.lbl_preview_path.setStyleSheet("font-size: 11px; color: #888; background: transparent;")
+        self.lbl_preview_path = QLabel("使用系统默认主题背景", self.preview_card)
+        self.lbl_preview_path.setStyleSheet(f"font-size: 12px; color: {'#B8B8B8' if self.is_dark else '#555555'}; background: transparent; border: none;")
         self.lbl_preview_path.setWordWrap(True)
         preview_layout.addWidget(self.lbl_preview_path)
         preview_layout.addStretch()
@@ -819,37 +823,20 @@ class DMWallpaperDialog(QDialog):
         btn_box = QHBoxLayout()
         btn_box.setSpacing(10)
 
-        self.btn_select = QPushButton("📁 选择本地壁纸...")
+        from common.fluent_icons import fluent_button_qss
+        self.btn_select = QPushButton("选择本地壁纸...", self.preview_card)
+        self.btn_select.setIcon(fluent_icon("folder", "#FFFFFF", size=14))
+        self.btn_select.setFixedHeight(32)
         self.btn_select.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_select.setStyleSheet("""
-            QPushButton {
-                background-color: #69DB9B;
-                color: #0E2E1D;
-                font-weight: 700;
-                font-size: 13px;
-                border: none;
-                border-radius: 8px;
-                padding: 7px 16px;
-            }
-            QPushButton:hover { background-color: #83E7B0; }
-        """)
+        self.btn_select.setStyleSheet(fluent_button_qss("primary", self.is_dark))
         self.btn_select.clicked.connect(self._select_wallpaper_file)
         btn_box.addWidget(self.btn_select)
 
-        self.btn_clear = QPushButton("🗑️ 清除壁纸")
+        self.btn_clear = QPushButton("清除壁纸", self.preview_card)
+        self.btn_clear.setIcon(fluent_icon("trash", "#F87171", size=14))
+        self.btn_clear.setFixedHeight(32)
         self.btn_clear.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_clear.setStyleSheet("""
-            QPushButton {
-                background-color: rgba(239, 68, 68, 0.15);
-                color: #EF4444;
-                font-weight: 600;
-                font-size: 12px;
-                border: 1px solid rgba(239, 68, 68, 0.3);
-                border-radius: 8px;
-                padding: 6px 14px;
-            }
-            QPushButton:hover { background-color: rgba(239, 68, 68, 0.25); }
-        """)
+        self.btn_clear.setStyleSheet(fluent_button_qss("danger", self.is_dark))
         self.btn_clear.clicked.connect(self._clear_wallpaper)
         btn_box.addWidget(self.btn_clear)
         btn_box.addStretch()
@@ -913,9 +900,9 @@ class DMWallpaperDialog(QDialog):
         scope_layout.addWidget(lbl_scope)
 
         self.btn_group_scope = QButtonGroup(self)
-        self.radio_unified = QRadioButton("🔘 全局统一壁纸（主程序与 6 个子软件同步生效）")
-        self.radio_main_only = QRadioButton("🔘 仅主程序生效")
-        self.radio_per_app = QRadioButton("🔘 允许各子软件单独设置壁纸")
+        self.radio_unified = QRadioButton("全局统一壁纸（主程序与 6 个子软件同步生效）")
+        self.radio_main_only = QRadioButton("仅主程序生效")
+        self.radio_per_app = QRadioButton("允许各子软件单独设置壁纸")
 
         self.btn_group_scope.addButton(self.radio_unified, 1)
         self.btn_group_scope.addButton(self.radio_main_only, 2)
@@ -928,42 +915,32 @@ class DMWallpaperDialog(QDialog):
         main_layout.addWidget(scope_group_box)
         main_layout.addStretch()
 
-        # 5. Bottom Buttons
+        # 5. Bottom Buttons (WinUI 3)
         bottom_bar = QHBoxLayout()
-        self.btn_restore = QPushButton("🔄 一键恢复默认")
+        self.btn_restore = QPushButton("一键恢复默认", self.container)
+        self.btn_restore.setIcon(fluent_icon("rotate_ccw", "#B8B8B8" if self.is_dark else "#555555", size=14))
+        self.btn_restore.setFixedHeight(34)
         self.btn_restore.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_restore.setStyleSheet("""
-            QPushButton {
-                background-color: transparent;
-                color: #888;
-                font-size: 12px;
-                border: 1px solid #555;
-                border-radius: 6px;
-                padding: 6px 12px;
-            }
-            QPushButton:hover { color: #DDD; border-color: #888; }
-        """)
+        self.btn_restore.setStyleSheet(fluent_button_qss("secondary", self.is_dark))
         self.btn_restore.clicked.connect(self._restore_defaults)
         bottom_bar.addWidget(self.btn_restore)
         bottom_bar.addStretch()
 
-        self.btn_ok = QPushButton("完成")
-        self.btn_ok.setFixedSize(90, 32)
+        self.btn_ok = QPushButton("完成", self.container)
+        self.btn_ok.setFixedSize(96, 34)
         self.btn_ok.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_ok.setStyleSheet("""
-            QPushButton {
-                background-color: #2F8F5B;
-                color: white;
-                font-weight: 700;
-                font-size: 13px;
-                border: none;
-                border-radius: 8px;
-            }
-            QPushButton:hover { background-color: #3E9E69; }
-        """)
+        self.btn_ok.setStyleSheet(fluent_button_qss("primary", self.is_dark))
         self.btn_ok.clicked.connect(self._apply_and_close)
         bottom_bar.addWidget(self.btn_ok)
         main_layout.addLayout(bottom_bar)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        try:
+            from common.fluent_icons import animate_dialog_entrance
+            animate_dialog_entrance(self, duration_ms=155)
+        except Exception:
+            pass
 
     def _create_slider_row(self, parent_layout, label_text: str, min_v: int, max_v: int, suffix: str):
         row = QVBoxLayout()
@@ -971,12 +948,12 @@ class DMWallpaperDialog(QDialog):
         top = QHBoxLayout()
         top.setContentsMargins(0, 0, 0, 0)
 
-        lbl = QLabel(label_text)
-        lbl.setStyleSheet("font-size: 12px; font-weight: 600;")
+        lbl = QLabel(label_text, self.container)
+        lbl.setStyleSheet("font-size: 12px; font-weight: 600; background: transparent; border: none;")
         top.addWidget(lbl)
         top.addStretch()
 
-        spin = QSpinBox()
+        spin = QSpinBox(self.container)
         spin.setRange(min_v, max_v)
         spin.setSuffix(suffix)
         spin.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
@@ -984,31 +961,9 @@ class DMWallpaperDialog(QDialog):
         top.addWidget(spin)
         row.addLayout(top)
 
-        slider = QSlider(Qt.Orientation.Horizontal)
+        slider = QSlider(Qt.Orientation.Horizontal, self.container)
         slider.setRange(min_v, max_v)
         slider.setCursor(Qt.CursorShape.PointingHandCursor)
-        slider.setStyleSheet("""
-            QSlider::groove:horizontal {
-                height: 6px;
-                background: #3A3A3A;
-                border-radius: 3px;
-            }
-            QSlider::sub-page:horizontal {
-                background: #2F8F5B;
-                border-radius: 3px;
-            }
-            QSlider::handle:horizontal {
-                background: #69DB9B;
-                border: 2px solid #FFFFFF;
-                width: 16px;
-                margin-top: -5px;
-                margin-bottom: -5px;
-                border-radius: 8px;
-            }
-            QSlider::handle:horizontal:hover {
-                background: #83E7B0;
-            }
-        """)
 
         # Bi-directional sync without feedback loop (instant zero-lag response)
         def on_slider_val(v):
@@ -1036,12 +991,12 @@ class DMWallpaperDialog(QDialog):
         cached_path = resolve_cached_image_path(cfg.get("cached_image_path", ""))
 
         if enabled and cached_path and cached_path.exists():
-            self.lbl_preview_info.setText("✅ 已启用自定义壁纸")
+            self.lbl_preview_info.setText("已启用自定义壁纸")
             src_name = Path(cfg.get("source_path", "本地壁纸")).name or "已缓存壁纸"
             self.lbl_preview_path.setText(f"来源: {src_name} ({cached_path.name})")
             self.btn_clear.setEnabled(True)
         else:
-            self.lbl_preview_info.setText("⚪ 当前未启用壁纸")
+            self.lbl_preview_info.setText("当前未启用壁纸")
             self.lbl_preview_path.setText("点击下方按钮导入 PNG / JPG / WEBP / BMP / JXR 壁纸")
             self.btn_clear.setEnabled(False)
 
@@ -1072,84 +1027,62 @@ class DMWallpaperDialog(QDialog):
             self.radio_per_app.setChecked(True)
 
     def _apply_dialog_theme(self):
-        bg = "#222428" if self.is_dark else "#F8FAFC"
-        border = "#3A3D45" if self.is_dark else "#E2E8F0"
-        card_bg = "#2D3036" if self.is_dark else "#FFFFFF"
-        text_c = "#E8E8E8" if self.is_dark else "#1E293B"
-        spin_c = "#69DB9B" if self.is_dark else "#2F8F5B"
+        from common.fluent_icons import fluent_controls_qss, fluent_palette
+        pal = fluent_palette(self.is_dark)
+        bg = pal["bg0"]
+        border = "#3A3A3A" if self.is_dark else "#E3E3E3"
+        card_bg = "#2B2B2B" if self.is_dark else "#FFFFFF"
+        text_c = pal["text"]
+        spin_c = pal["accent"]
 
-        self.container.setStyleSheet(f"""
+        self.container.setStyleSheet(
+            fluent_controls_qss(self.is_dark) + f"""
             QFrame#DialogContainer {{
                 background-color: {bg};
-                border: 1px solid {border};
-                border-radius: 14px;
+                border: 1px solid {pal['border_strong']};
+                border-radius: 10px;
             }}
             QLabel {{
                 color: {text_c};
+                background: transparent;
+                border: none;
             }}
-            QFrame#ScopeBox {{
-                background-color: {card_bg};
-                border: 1px solid {border};
-                border-radius: 10px;
-            }}
-            QFrame#ProgressCard {{
+            QFrame#WallpaperPreviewCard, QFrame#ScopeBox, QFrame#ProgressCard {{
                 background-color: {card_bg};
                 border: 1px solid {border};
                 border-radius: 8px;
             }}
             QProgressBar {{
-                background-color: {"#1A1C1E" if self.is_dark else "#E2E8F0"};
+                background-color: {"#383838" if self.is_dark else "#E3E3E3"};
                 border: none;
                 border-radius: 3px;
                 height: 6px;
             }}
             QProgressBar::chunk {{
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #2F8F5B, stop:1 #69DB9B);
+                background-color: {spin_c};
                 border-radius: 3px;
             }}
             QSpinBox {{
-                background-color: {card_bg};
+                background-color: {pal['bg2']};
                 color: {spin_c};
-                font-size: 13px;
+                font-size: 12px;
                 font-weight: 700;
-                border: 1px solid {border};
-                border-radius: 6px;
-                padding: 2px 20px 2px 8px;
-                min-width: 80px;
-                max-width: 90px;
+                border: 1px solid {pal['border_strong']};
+                border-radius: 5px;
+                padding: 2px 18px 2px 8px;
+                min-width: 78px;
+                max-width: 88px;
             }}
-            QSpinBox::up-button {{
-                subcontrol-origin: border;
-                subcontrol-position: top right;
-                width: 18px;
+            QSpinBox::up-button, QSpinBox::down-button {{
+                width: 16px;
                 background: transparent;
                 border-left: 1px solid {border};
-                border-top-right-radius: 6px;
-            }}
-            QSpinBox::down-button {{
-                subcontrol-origin: border;
-                subcontrol-position: bottom right;
-                width: 18px;
-                background: transparent;
-                border-left: 1px solid {border};
-                border-bottom-right-radius: 6px;
-            }}
-            QSpinBox::up-button:hover, QSpinBox::down-button:hover {{
-                background-color: rgba(105, 219, 155, 0.2);
             }}
             QSpinBox:hover, QSpinBox:focus {{
-                border: 1px solid {spin_c};
+                border-color: {spin_c};
             }}
-            QRadioButton {{
-                color: {text_c};
-                font-size: 12px;
-            }}
-        """)
-        self.preview_card.setStyleSheet(f"""
-            background-color: {card_bg};
-            border: 1px solid {border};
-            border-radius: 12px;
-        """)
+        """
+        )
 
     def _select_wallpaper_file(self):
         filter_str = "壁纸图像 (*.png *.jpg *.jpeg *.webp *.bmp *.jxr);;所有文件 (*.*)"
@@ -1192,18 +1125,18 @@ class DMWallpaperDialog(QDialog):
         self.draft_config["cached_image_path"] = res["cached_image_path"]
         self.draft_config["blur_radius"] = self.slider_blur.value()
 
-        self.lbl_preview_info.setText("✅ 已选择新壁纸（待应用）")
+        self.lbl_preview_info.setText("已选择新壁纸（待应用）")
         src_name = Path(res.get("source_path", "本地壁纸")).name or "本地壁纸"
         cached_name = Path(res.get("cached_image_path", "")).name
         self.lbl_preview_path.setText(f"来源: {src_name} ({cached_name})")
         self.btn_clear.setEnabled(True)
 
         self.progress_bar.setValue(100)
-        self.lbl_progress_status.setText("✅ 壁纸解析完成！可调整参数，点击右下角「完成」应用生效")
+        self.lbl_progress_status.setText("壁纸解析完成，可调整参数后点击右下角「完成」应用生效")
 
     def _clear_wallpaper(self):
         self.draft_config["enabled"] = False
-        self.lbl_preview_info.setText("⚪ 已标记清除壁纸（点击右下角「完成」应用生效）")
+        self.lbl_preview_info.setText("已标记清除壁纸（点击右下角「完成」应用生效）")
         self.lbl_preview_path.setText("保存后将恢复为纯色主题背景")
         self.btn_clear.setEnabled(False)
         self.progress_card.setVisible(True)
@@ -1268,7 +1201,7 @@ class DMWallpaperDialog(QDialog):
         GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.emit(self.subapp_id)
 
         self.progress_bar.setValue(100)
-        self.lbl_progress_status.setText("✅ 应用成功！")
+        self.lbl_progress_status.setText("应用成功")
         QApplication.processEvents()
 
         QTimer.singleShot(200, self.accept)

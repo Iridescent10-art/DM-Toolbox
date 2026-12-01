@@ -261,8 +261,8 @@ class AppCard(QFrame):
         top_row.addLayout(title_box)
         top_row.addStretch()
 
-        # Running status indicator badge
-        self.badge_status = QLabel("⚪ 未启动")
+        # Running status indicator badge (clean WinUI pill, zero emoji)
+        self.badge_status = QLabel("未启动")
         top_row.addWidget(self.badge_status, 0, Qt.AlignTop)
 
         layout.addLayout(top_row)
@@ -279,9 +279,10 @@ class AppCard(QFrame):
         bottom_row = QHBoxLayout()
         bottom_row.setSpacing(8)
 
-        self.btn_action = QPushButton("🚀 打开软件")
+        self.btn_action = QPushButton("打开软件")
         self.btn_action.setProperty("class", "PrimaryBtn")
-        self.btn_action.setMinimumHeight(35)
+        self.btn_action.setMinimumHeight(34)
+        self.btn_action.setIconSize(QSize(14, 14))
         self.btn_action.setCursor(Qt.PointingHandCursor)
         self.btn_action.clicked.connect(self.on_action_clicked)
         bottom_row.addWidget(self.btn_action)
@@ -349,65 +350,72 @@ class AppCard(QFrame):
         self._render_status(is_dark)
 
     def _render_status(self, is_dark: bool):
+        from common.fluent_icons import fluent_icon, fluent_palette
+        pal = fluent_palette(is_dark)
         if self.is_running:
-            self.badge_status.setText(f"🟢 运行中 ({self.current_pid})")
+            self.badge_status.setText(f"运行中 ({self.current_pid})")
             if is_dark:
                 self.badge_status.setStyleSheet("""
-                    color: #4ADE80;
+                    color: #6CCB5F;
                     font-size: 11px;
-                    font-weight: 700;
-                    background-color: #064E3B;
-                    padding: 3px 9px;
-                    border-radius: 8px;
+                    font-weight: 600;
+                    background-color: rgba(108, 203, 95, 0.14);
+                    border: 1px solid rgba(108, 203, 95, 0.35);
+                    padding: 2px 9px;
+                    border-radius: 5px;
                 """)
             else:
                 self.badge_status.setStyleSheet("""
-                    color: #16A34A;
+                    color: #0F7B0F;
                     font-size: 11px;
-                    font-weight: 700;
-                    background-color: #DCFCE7;
-                    padding: 3px 9px;
-                    border-radius: 8px;
+                    font-weight: 600;
+                    background-color: rgba(15, 123, 15, 0.10);
+                    border: 1px solid rgba(15, 123, 15, 0.28);
+                    padding: 2px 9px;
+                    border-radius: 5px;
                 """)
-            self.btn_action.setText("🚀 置顶 / 重新打开")
-            self.btn_action.setStyleSheet("""
-                background-color: #8FE3B0;
-                color: #10231A;
-                border: none;
-                border-radius: 9px;
-                padding: 7px 14px;
-                font-size: 13px;
-                font-weight: 700;
+            self.btn_action.setText("置顶 / 重新打开")
+            self.btn_action.setIcon(fluent_icon("external_link", "#FFFFFF", size=14))
+            self.btn_action.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {pal['accent_solid']};
+                    color: #FFFFFF;
+                    border: none;
+                    border-radius: 6px;
+                    padding: 6px 14px;
+                    font-size: 12px;
+                    font-weight: 600;
+                }}
+                QPushButton:hover {{ background-color: {pal['accent_hover']}; }}
             """)
         else:
-            self.badge_status.setText("⚪ 未启动")
-            if is_dark:
-                self.badge_status.setStyleSheet("""
-                    color: #94A3B8;
-                    font-size: 11px;
+            self.badge_status.setText("未启动")
+            self.badge_status.setStyleSheet(f"""
+                color: {pal['text_muted']};
+                font-size: 11px;
+                font-weight: 500;
+                background-color: {pal['bg2']};
+                border: 1px solid {pal['border']};
+                padding: 2px 9px;
+                border-radius: 5px;
+            """)
+            self.btn_action.setText("打开软件")
+            self.btn_action.setIcon(fluent_icon("play", pal["text"], size=13))
+            self.btn_action.setStyleSheet(f"""
+                QPushButton {{
+                    background-color: {pal['bg2']};
+                    color: {pal['text']};
+                    border: 1px solid {pal['border_strong']};
+                    border-radius: 6px;
+                    padding: 6px 14px;
+                    font-size: 12px;
                     font-weight: 600;
-                    background-color: #3A3A3A;
-                    padding: 3px 9px;
-                    border-radius: 8px;
-                """)
-            else:
-                self.badge_status.setStyleSheet("""
-                    color: #64748B;
-                    font-size: 11px;
-                    font-weight: 600;
-                    background-color: #EFEFEF;
-                    padding: 3px 9px;
-                    border-radius: 8px;
-                """)
-            self.btn_action.setText("🚀 打开软件")
-            self.btn_action.setStyleSheet("""
-                background-color: #8FE3B0;
-                color: #10231A;
-                border: none;
-                border-radius: 9px;
-                padding: 7px 14px;
-                font-size: 13px;
-                font-weight: 700;
+                }}
+                QPushButton:hover {{
+                    background-color: {pal['accent_solid']};
+                    color: #FFFFFF;
+                    border-color: {pal['accent_solid']};
+                }}
             """)
 
     def update_status(self, is_running: bool, pid: int = 0):
@@ -505,24 +513,26 @@ class ToolboxLauncher(BaseWindow):
         right_actions.setSpacing(10)
 
         # Cache size badge
-        self.lbl_cache_size = QLabel("💾 缓存占用: 计算中...")
+        self.lbl_cache_size = QLabel("缓存占用: 计算中...")
         right_actions.addWidget(self.lbl_cache_size)
 
         # Check for Updates Button
-        self.btn_check_update = QPushButton("🔄 检查更新")
+        self.btn_check_update = QPushButton("检查更新")
         self.btn_check_update.setProperty("class", "SecondaryBtn")
-        self.btn_check_update.setMinimumHeight(35)
+        self.btn_check_update.setMinimumHeight(34)
+        self.btn_check_update.setIconSize(QSize(14, 14))
         self.btn_check_update.setCursor(Qt.PointingHandCursor)
         self.btn_check_update.setToolTip("检查 GitHub 官方发布的最新版本，可自由选择在线下载升级。")
         self.btn_check_update.clicked.connect(self.on_check_update_clicked)
         right_actions.addWidget(self.btn_check_update)
 
-        # One-click Reset & Clean Button (Compact text, full tooltip)
-        self.btn_reset = QPushButton("🧹 还原与清理")
+        # One-click Reset & Clean Button
+        self.btn_reset = QPushButton("还原与清理")
         self.btn_reset.setProperty("class", "DangerBtn")
-        self.btn_reset.setMinimumHeight(35)
+        self.btn_reset.setMinimumHeight(34)
+        self.btn_reset.setIconSize(QSize(14, 14))
         self.btn_reset.setCursor(Qt.PointingHandCursor)
-        self.btn_reset.setToolTip("关闭所有正在运行的子软件，彻底清空 AppData 缓存，并将 5 个软件恢复为初始默认配置。")
+        self.btn_reset.setToolTip("关闭所有正在运行的子软件，彻底清空 AppData 缓存，并将软件恢复为初始默认配置。")
         self.btn_reset.clicked.connect(self.on_reset_and_clean_clicked)
         right_actions.addWidget(self.btn_reset)
 
@@ -556,14 +566,15 @@ class ToolboxLauncher(BaseWindow):
         tip_layout.setSpacing(12)
 
         self.tip_lbl = QLabel(
-            "📌 <b>存储规范提示</b>：全软件配置文件保存在 <code>%APPDATA%/ToolboxMaster/config/</code>（按软件独立生成子文件夹），"
-            "所有临时文件与下载缓存保存在 <code>%APPDATA%/ToolboxMaster/cache/</code>。程序本体与数据彻底解耦，绿色便携无残留。"
+            "<b>存储规范</b>：全软件配置文件保存在 <code>%APPDATA%/ToolboxMaster/config/</code>（按软件独立生成子文件夹），"
+            "临时文件与下载缓存保存在 <code>%APPDATA%/ToolboxMaster/cache/</code>。程序本体与数据解耦，绿色便携无残留。"
         )
         self.tip_lbl.setWordWrap(True)
         tip_layout.addWidget(self.tip_lbl, 1)
 
-        self.btn_open_c_dir = QPushButton("📂 打开 AppData 数据中心")
+        self.btn_open_c_dir = QPushButton("打开数据中心")
         self.btn_open_c_dir.setProperty("class", "SecondaryBtn")
+        self.btn_open_c_dir.setIconSize(QSize(14, 14))
         self.btn_open_c_dir.setCursor(Qt.PointingHandCursor)
         self.btn_open_c_dir.clicked.connect(self.open_toolbox_data_dir)
         tip_layout.addWidget(self.btn_open_c_dir)
@@ -617,9 +628,19 @@ class ToolboxLauncher(BaseWindow):
                 """)
 
         if hasattr(self, "t_lbl"):
-            self.t_lbl.setStyleSheet(f"font-size: 19px; font-weight: 800; color: {'#FFFFFF' if is_dark else '#111827'};")
+            self.t_lbl.setStyleSheet(f"font-size: 19px; font-weight: 700; color: {'#FFFFFF' if is_dark else '#1A1A1A'};")
         if hasattr(self, "sub_lbl"):
-            self.sub_lbl.setStyleSheet(f"font-size: 12px; font-weight: 500; color: {'#CBD5E1' if is_dark else '#374151'};")
+            self.sub_lbl.setStyleSheet(f"font-size: 12px; font-weight: 500; color: {'#B3B3B3' if is_dark else '#5C5C5C'};")
+        try:
+            from common.fluent_icons import fluent_icon
+            if hasattr(self, "btn_check_update"):
+                self.btn_check_update.setIcon(fluent_icon("refresh", is_dark=is_dark, size=14))
+            if hasattr(self, "btn_reset"):
+                self.btn_reset.setIcon(fluent_icon("trash", "#F87171" if is_dark else "#C42B1C", size=14))
+            if hasattr(self, "btn_open_c_dir"):
+                self.btn_open_c_dir.setIcon(fluent_icon("folder", is_dark=is_dark, size=14))
+        except Exception:
+            pass
         if hasattr(self, "lbl_cache_size"):
             if is_dark:
                 self.lbl_cache_size.setStyleSheet("""
@@ -679,9 +700,9 @@ class ToolboxLauncher(BaseWindow):
     def update_cache_display(self):
         try:
             mb = get_total_cache_size_mb()
-            self.lbl_cache_size.setText(f"💾 缓存占用: {mb:.2f} MB")
+            self.lbl_cache_size.setText(f"缓存占用: {mb:.2f} MB")
         except Exception:
-            self.lbl_cache_size.setText("💾 缓存占用: 0.00 MB")
+            self.lbl_cache_size.setText("缓存占用: 0.00 MB")
 
     def poll_processes_and_stats(self):
         """Monitors all registered child processes and updates card states."""
@@ -871,7 +892,7 @@ class ToolboxLauncher(BaseWindow):
                 "• 彻底清空 %APPDATA%/ToolboxMaster/ 下的所有临时缓存、日志和下载",
                 "• 将四个子软件的当前配置文件重置为 defaults/ 初始出厂配置"
             ],
-            warning_note="⚠️ 注意：重置后所有自定义配置将丢失，此操作不可撤销！",
+            warning_note="注意：重置后所有自定义配置将丢失，此操作不可撤销。",
             confirm_text="立即清理并还原",
             cancel_text="取消",
             icon_type="danger",
@@ -973,7 +994,7 @@ class ToolboxLauncher(BaseWindow):
     def on_update_found_silently(self, latest_tag: str, releases: list):
         """Called when background worker discovers a newer release on GitHub."""
         self.preloaded_releases = releases
-        self.btn_check_update.setText(f"✨ 发现新版本 {latest_tag}")
+        self.btn_check_update.setText(f"发现新版本 {latest_tag}")
         self.btn_check_update.setToolTip(f"发现新版本 {latest_tag} 可供更新，点击立即查看更新日志并在线安装！")
         self.btn_check_update.setStyleSheet("""
             background-color: #8FE3B0;
@@ -1030,6 +1051,8 @@ class ToolboxLauncher(BaseWindow):
 
 
 def main():
+    from common.fluent_icons import enable_windows_dpi_awareness
+    enable_windows_dpi_awareness()
     app = QApplication(sys.argv)
     from common.ui_theme import install_combo_arrows
     install_combo_arrows(app)

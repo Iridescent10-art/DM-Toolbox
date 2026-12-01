@@ -2779,40 +2779,42 @@ class MainWindow(QMainWindow):
         # 1. 深度应用至全局 QApplication 实例，确保所有子窗口、二级下拉菜单、右键菜单、弹出对话框完全统一
         app = QApplication.instance()
         if app:
-            from common.ui_theme import combo_arrow_qss
-            app.setStyleSheet(sheet + combo_arrow_qss(self.is_dark_mode))
+            from common.fluent_icons import fluent_controls_qss
+            app.setStyleSheet(sheet + fluent_controls_qss(self.is_dark_mode))
         self.setStyleSheet(sheet)
 
         has_wp = bool(getattr(self, "wallpaper_pixmap", None) and not self.wallpaper_pixmap.isNull() and getattr(self, "wallpaper_config", {}).get("enabled", False))
         card_op = max(0.50, float(getattr(self, "wallpaper_config", {}).get("card_opacity", 0.86)))
         if hasattr(self, "central_widget") and self.central_widget:
             if has_wp:
+                from common.fluent_icons import fluent_card_surface_bg, fluent_page_surface_bg
                 self.central_widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-                sb_bg = f"rgba(26, 28, 36, {card_op:.2f})" if self.is_dark_mode else f"rgba(255, 255, 255, {card_op:.2f})"
-                sb_border = "rgba(255, 255, 255, 0.12)" if self.is_dark_mode else "rgba(0, 0, 0, 0.08)"
-                card_bg = f"rgba(26, 28, 36, {card_op:.2f})" if self.is_dark_mode else f"rgba(255, 255, 255, {card_op:.2f})"
-                card_border = "rgba(255, 255, 255, 0.12)" if self.is_dark_mode else "rgba(0, 0, 0, 0.08)"
+                sb_bg = fluent_page_surface_bg(self.is_dark_mode, wallpaper_active=True, card_opacity=card_op)
+                sb_border = "rgba(255, 255, 255, 0.08)" if self.is_dark_mode else "rgba(0, 0, 0, 0.08)"
+                card_bg = fluent_card_surface_bg(self.is_dark_mode, wallpaper_active=True, card_opacity=card_op)
+                card_border = "#3A3A3A" if self.is_dark_mode else "#E3E3E3"
                 self.central_widget.setStyleSheet(f"""
                     QWidget#CentralWidget {{ background-color: transparent; border: none; }}
-                    QFrame#Sidebar {{
+                    QStackedWidget {{
                         background-color: {sb_bg};
-                        border-top-left-radius: 8px;
-                        border-bottom-left-radius: 14px;
-                        border-right: 1px solid {sb_border};
+                        border: none;
                     }}
-                    QStackedWidget, QScrollArea, QScrollArea > QWidget, QScrollArea QWidget, QWidget#HomeView {{
+                    QScrollArea {{
                         background: transparent;
-                        background-color: transparent;
+                        border: none;
+                    }}
+                    QWidget#HomeView {{
+                        background: transparent;
                     }}
                     QFrame#HeroCard {{
-                        background: {card_bg};
+                        background-color: {card_bg};
                         border: 1px solid {card_border};
-                        border-radius: 18px;
+                        border-radius: 8px;
                     }}
                     QFrame.GridCard, QFrame[class="GridCard"], QFrame.Card, QFrame#Card, QFrame[class="Card"] {{
                         background-color: {card_bg};
                         border: 1px solid {card_border};
-                        border-radius: 18px;
+                        border-radius: 8px;
                     }}
                 """)
             else:
@@ -2821,19 +2823,30 @@ class MainWindow(QMainWindow):
 
         if hasattr(self, "btn_wallpaper"):
             text_color = "#E8E8E8" if self.is_dark_mode else "#1A1A1A"
+            try:
+                from common.fluent_icons import fluent_icon
+                self.btn_wallpaper.setText("")
+                self.btn_wallpaper.setIcon(fluent_icon("wallpaper", text_color, size=16))
+                self.btn_wallpaper.setIconSize(QSize(16, 16))
+            except Exception:
+                pass
             self.btn_wallpaper.setStyleSheet(f"""
                 QPushButton#WallpaperBtn {{
                     background-color: transparent;
                     color: {text_color};
                     border: none;
-                    border-radius: 10px;
-                    font-size: 15px;
-                    padding: 4px 6px;
+                    border-radius: 6px;
+                    padding: 4px;
                 }}
                 QPushButton#WallpaperBtn:hover {{
-                    background-color: {'#3A3A3A' if self.is_dark_mode else '#E5E5E5'};
+                    background-color: {'#2D2D2D' if self.is_dark_mode else '#E5E5E5'};
                 }}
             """)
+        if hasattr(self, "nav_rail"):
+            has_wp = bool(getattr(self, "wallpaper_pixmap", None) and not self.wallpaper_pixmap.isNull()
+                          and getattr(self, "wallpaper_config", {}).get("enabled", False))
+            card_op = max(0.55, float(getattr(self, "wallpaper_config", {}).get("card_opacity", 0.86)))
+            self.nav_rail.apply_theme(self.is_dark_mode, wallpaper_active=has_wp, card_opacity=card_op)
 
         if hasattr(self, "btn_theme"):
             self.btn_theme.setText("")
@@ -3119,81 +3132,25 @@ class MainWindow(QMainWindow):
             self.btn_max.set_maximized_state(self.isMaximized())
 
     def create_sidebar(self):
-        sidebar = QFrame()
-        sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(215)
-
-        layout = QVBoxLayout(sidebar)
-        layout.setContentsMargins(14, 20, 14, 20)
-        layout.setSpacing(6)
-
-        # 顶部品牌 Logo 与标题 (软件内部更换为设计好的全新图标)
-        logo_layout = QHBoxLayout()
-        logo_layout.setContentsMargins(4, 0, 4, 16)
-        logo_layout.setSpacing(10)
-
-        icon_label = QLabel()
-        png_path = os.path.join(ASSETS_DIR, "app_icon.png")
-        if os.path.exists(png_path):
-            pix = QPixmap(png_path).scaled(38, 38, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-            icon_label.setPixmap(pix)
-        logo_layout.addWidget(icon_label)
-
-        title_vbox = QVBoxLayout()
-        title_vbox.setSpacing(2)
-        brand_title = QLabel("DM Hardware")
-        brand_title.setObjectName("BrandTitle")
-        brand_sub = QLabel("全硬件配置大师")
-        brand_sub.setObjectName("BrandSubtitle")
-        title_vbox.addWidget(brand_title)
-        title_vbox.addWidget(brand_sub)
-        logo_layout.addLayout(title_vbox)
-        layout.addLayout(logo_layout)
-
-        # 分割线
-        sep = QFrame()
-        sep.setFrameShape(QFrame.HLine)
-        sep.setObjectName("SidebarSep")
-        layout.addWidget(sep)
-
-        # 导航项列表
+        from common.fluent_icons import FluentNavRail
+        self.nav_rail = FluentNavRail(is_dark=self.is_dark_mode, expanded=False, parent=self)
         self.nav_buttons = []
         nav_items = [
-            (" 首页概览", 0),
-            (" 处理器 CPU", 1),
-            (" 显卡与显存", 2),
-            (" 主板与内存", 3),
-            (" 硬盘存储", 4),
-            (" 小黑盒加速器", 5),
-            (" 系统与备份", 6),
+            ("home", "首页概览", 0, False),
+            ("cpu", "处理器 CPU", 1, False),
+            ("monitor", "显卡与显存", 2, False),
+            ("layers", "主板与内存", 3, False),
+            ("library", "硬盘存储", 4, False),
+            ("bolt", "小黑盒加速器", 5, False),
+            ("shield", "系统与备份", 6, True),
         ]
-
-        for text, index in nav_items:
-            btn = QPushButton(text)
-            btn.setProperty("class", "NavButton")
+        for ico_name, text, index, is_footer in nav_items:
+            btn = self.nav_rail.add_item(ico_name, text, index, footer=is_footer)
             btn.setCheckable(True)
-            btn.clicked.connect(lambda checked, idx=index: self.switch_page(idx))
             self.nav_buttons.append(btn)
-            layout.addWidget(btn)
-
-        self.nav_buttons[0].setChecked(True)
-        layout.addStretch()
-
-        # 底部状态微标
-        status_box = QFrame()
-        status_box.setObjectName("SidebarStatusBox")
-        s_layout = QVBoxLayout(status_box)
-        s_layout.setContentsMargins(6, 6, 6, 6)
-        s_layout.setSpacing(4)
-        ver_lbl = QLabel("当前版本: v2.5.0 Pro")
-        ver_lbl.setObjectName("SidebarVerLbl")
-        hook_lbl = QLabel("● 拦截器运行中")
-        hook_lbl.setObjectName("SidebarHookLbl")
-        s_layout.addWidget(ver_lbl)
-        s_layout.addWidget(hook_lbl)
-        layout.addWidget(status_box)
-
-        return sidebar
+        self.nav_rail.item_selected.connect(self.switch_page)
+        self.nav_rail.set_active(0)
+        return self.nav_rail
 
     def create_content_area(self):
         wrapper = QWidget()
@@ -3211,9 +3168,10 @@ class MainWindow(QMainWindow):
         topbar.addWidget(status_banner)
         topbar.addStretch()
 
-        # 自定义壁纸按钮
-        self.btn_wallpaper = QPushButton("🖼️")
+        # 自定义壁纸按钮 (单色 Fluent 矢量图标)
+        self.btn_wallpaper = QPushButton("")
         self.btn_wallpaper.setFixedSize(30, 30)
+        self.btn_wallpaper.setIconSize(QSize(16, 16))
         self.btn_wallpaper.setObjectName("WallpaperBtn")
         self.btn_wallpaper.setCursor(Qt.PointingHandCursor)
         self.btn_wallpaper.setToolTip("自定义壁纸与毛玻璃设置")
@@ -3341,12 +3299,12 @@ class MainWindow(QMainWindow):
             badge_class="CardBadgeBlue", badge_char="C",
             title="处理器 CPU 定制", subtitle="核心数/频率/型号全面深度修改",
             action_text="进入配置 →", action_class="CardActionBlue",
-            combo_items=list(self.config["presets"]["cpu"]) + ["✏️ 自定义 CPU 型号..."],
+            combo_items=list(self.config["presets"]["cpu"]) + ["自定义 CPU 型号..."],
             current_value=self.config["custom_target"].get("cpu_model", "AMD Ryzen 9 9950X3D2 16-Core Processor"),
             on_change=lambda text: self.sync_cpu(text, source=self.home_cpu_combo),
             on_click=lambda: self.switch_page(1),
             on_apply_single=lambda: self.on_apply_single_component("cpu"),
-            single_action_text="⚡ 单独生效 CPU"
+            single_action_text="单独生效 CPU"
         )
         col_left.addWidget(self.card_cpu)
 
@@ -3359,14 +3317,14 @@ class MainWindow(QMainWindow):
             badge_class="CardBadgeOrange", badge_char="M",
             title="主板与内存", subtitle="ROG/微星主板 & 海盗船/芝奇 DDR5 高频内存",
             action_text="进入配置 →", action_class="CardActionOrange",
-            combo_items=board_presets + ["✏️ 自定义主板型号..."],
+            combo_items=board_presets + ["自定义主板型号..."],
             current_value=curr_board,
             on_change=lambda text: self.on_board_combo_selected(text, source=self.home_board_combo),
             on_click=lambda: self.switch_page(3),
             on_apply_single=lambda: self.on_apply_single_component("board"),
-            single_action_text="⚡ 生效主板",
+            single_action_text="生效主板",
             secondary_apply=lambda: self.on_apply_single_component("memory"),
-            secondary_text="⚡ 生效内存"
+            secondary_text="生效内存"
         )
         col_left.addWidget(self.card_board)
         grid_layout.addLayout(col_left)
@@ -3380,12 +3338,12 @@ class MainWindow(QMainWindow):
             badge_class="CardBadgePurple", badge_char="G",
             title="显卡 GPU & 显存", subtitle="RTX 5090/5080/4090 与最大 48GB 显存",
             action_text="进入配置 →", action_class="CardActionPurple",
-            combo_items=list(self.config["presets"]["gpu"]) + ["✏️ 自定义 GPU 型号..."],
+            combo_items=list(self.config["presets"]["gpu"]) + ["自定义 GPU 型号..."],
             current_value=self.config["custom_target"].get("gpu_model", "NVIDIA GeForce RTX 5090"),
             on_change=lambda text: self.sync_gpu(text, source=self.home_gpu_combo),
             on_click=lambda: self.switch_page(2),
             on_apply_single=lambda: self.on_apply_single_component("gpu"),
-            single_action_text="⚡ 单独生效显卡"
+            single_action_text="单独生效显卡"
         )
         col_right.addWidget(self.card_gpu)
 
@@ -3394,12 +3352,12 @@ class MainWindow(QMainWindow):
             badge_class="CardBadgeTeal", badge_char="D",
             title="硬盘存储定制", subtitle="三星 990 PRO 2TB / 致态 TiPro7000 等高速 NVMe",
             action_text="进入配置 →", action_class="CardActionTeal",
-            combo_items=list(self.config["presets"]["disk"]) + ["✏️ 自定义硬盘型号..."],
+            combo_items=list(self.config["presets"]["disk"]) + ["自定义硬盘型号..."],
             current_value=self.config["custom_target"].get("disk_model", "Samsung SSD 990 PRO 4TB"),
             on_change=lambda text: self.sync_disk(text, source=self.home_disk_combo),
             on_click=lambda: self.switch_page(4),
             on_apply_single=lambda: self.on_apply_single_component("disk"),
-            single_action_text="⚡ 单独生效硬盘"
+            single_action_text="单独生效硬盘"
         )
         col_right.addWidget(self.card_disk)
         grid_layout.addLayout(col_right)
@@ -3407,7 +3365,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(grid_container)
         return view
 
-    def create_grid_card(self, badge_class, badge_char, title, subtitle, action_text, action_class, combo_items, current_value, on_change, on_click, on_apply_single=None, single_action_text="⚡ 单独生效", secondary_apply=None, secondary_text=None):
+    def create_grid_card(self, badge_class, badge_char, title, subtitle, action_text, action_class, combo_items, current_value, on_change, on_click, on_apply_single=None, single_action_text="单独生效", secondary_apply=None, secondary_text=None):
         card = QFrame()
         card.setProperty("class", "GridCard")
         layout = QVBoxLayout(card)
@@ -3444,7 +3402,7 @@ class MainWindow(QMainWindow):
             if combo.findText(current_value) < 0:
                 custom_idx = combo.count()
                 for i in range(combo.count()):
-                    if combo.itemText(i).startswith("✏️ 自定义"):
+                    if combo.itemText(i).startswith("自定义"):
                         custom_idx = i
                         break
                 combo.insertItem(custom_idx, current_value)
@@ -3468,7 +3426,7 @@ class MainWindow(QMainWindow):
             btn_box.addWidget(btn_single)
 
         if secondary_apply:
-            btn_sec = QPushButton(secondary_text or "⚡ 单独生效")
+            btn_sec = QPushButton(secondary_text or "单独生效")
             btn_sec.setProperty("class", "CardActionSecondary")
             btn_sec.clicked.connect(secondary_apply)
             btn_box.addWidget(btn_sec)
@@ -3500,7 +3458,7 @@ class MainWindow(QMainWindow):
         c_layout.addWidget(QLabel("选择目标 CPU 型号 (修改所有逻辑核心 CentralProcessor 及 ACPI 注册表):"))
         self.cpu_sub_combo = QComboBox()
         self.cpu_sub_combo.setEditable(False)
-        self.cpu_sub_combo.addItems(list(self.config["presets"]["cpu"]) + ["✏️ 自定义 CPU 型号..."])
+        self.cpu_sub_combo.addItems(list(self.config["presets"]["cpu"]) + ["自定义 CPU 型号..."])
         curr_cpu = self.config["custom_target"].get("cpu_model", "AMD Ryzen 9 9950X3D2 16-Core Processor")
         if self.cpu_sub_combo.findText(curr_cpu) < 0:
             self._insert_combo_item(self.cpu_sub_combo, curr_cpu, preset_key="cpu")
@@ -3556,7 +3514,7 @@ class MainWindow(QMainWindow):
         c_layout.addWidget(real_cpu_lbl)
 
         btn_cpu_row = QHBoxLayout()
-        btn_apply_cpu = QPushButton("⚡ 立即单独生效当前 CPU 处理器定制")
+        btn_apply_cpu = QPushButton("立即单独生效当前 CPU 处理器定制")
         btn_apply_cpu.setProperty("class", "DetailActionBtn")
         btn_apply_cpu.setFixedHeight(38)
         btn_apply_cpu.clicked.connect(lambda: self.on_apply_single_component("cpu"))
@@ -3587,7 +3545,7 @@ class MainWindow(QMainWindow):
         c_layout.addWidget(QLabel("目标 GPU 显卡型号 (修改 DirectX/DXGI/Enum 显卡参数与任务管理器显示):"))
         self.gpu_sub_combo = QComboBox()
         self.gpu_sub_combo.setEditable(False)
-        self.gpu_sub_combo.addItems(list(self.config["presets"]["gpu"]) + ["✏️ 自定义 GPU 型号..."])
+        self.gpu_sub_combo.addItems(list(self.config["presets"]["gpu"]) + ["自定义 GPU 型号..."])
         curr_gpu = self.config["custom_target"].get("gpu_model", "NVIDIA GeForce RTX 5090")
         if self.gpu_sub_combo.findText(curr_gpu) < 0:
             self._insert_combo_item(self.gpu_sub_combo, curr_gpu, preset_key="gpu")
@@ -3599,7 +3557,7 @@ class MainWindow(QMainWindow):
         c_layout.addWidget(QLabel("目标独立显存容量 (DirectX / DXGI / 任务管理器 DedicatedVideoMemory):"))
         self.vram_sub_combo = QComboBox()
         self.vram_sub_combo.setEditable(False)
-        self.vram_sub_combo.addItems(list(self.config["presets"]["vram"]) + ["✏️ 自定义显存容量..."])
+        self.vram_sub_combo.addItems(list(self.config["presets"]["vram"]) + ["自定义显存容量..."])
         curr_vram = f"{self.config['custom_target'].get('gpu_vram_gb', 32)} GB"
         for idx in range(self.vram_sub_combo.count()):
             if curr_vram in self.vram_sub_combo.itemText(idx):
@@ -3615,7 +3573,7 @@ class MainWindow(QMainWindow):
         c_layout.addWidget(real_gpu_lbl)
 
         btn_gpu_row = QHBoxLayout()
-        btn_apply_gpu = QPushButton("⚡ 立即单独生效当前 显卡与显存定制")
+        btn_apply_gpu = QPushButton("立即单独生效当前 显卡与显存定制")
         btn_apply_gpu.setProperty("class", "DetailActionBtn")
         btn_apply_gpu.setFixedHeight(38)
         btn_apply_gpu.clicked.connect(lambda: self.on_apply_single_component("gpu"))
@@ -3650,7 +3608,7 @@ class MainWindow(QMainWindow):
         curr_board = f"{self.config['custom_target'].get('motherboard_vendor', 'ASUSTeK COMPUTER INC.')} {self.config['custom_target'].get('motherboard_product', 'ROG CROSSHAIR X870E HERO')}".strip()
         self.board_sub_combo = QComboBox()
         self.board_sub_combo.setEditable(False)
-        self.board_sub_combo.addItems(board_presets + ["✏️ 自定义主板型号..."])
+        self.board_sub_combo.addItems(board_presets + ["自定义主板型号..."])
         if curr_board:
             if self.board_sub_combo.findText(curr_board) < 0:
                 self._insert_combo_item(self.board_sub_combo, curr_board)
@@ -3670,7 +3628,7 @@ class MainWindow(QMainWindow):
         c_layout.addWidget(self.board_product_input)
 
         btn_board_row = QHBoxLayout()
-        btn_apply_board = QPushButton("⚡ 立即单独生效当前 主板 BIOS 定制")
+        btn_apply_board = QPushButton("立即单独生效当前 主板 BIOS 定制")
         btn_apply_board.setProperty("class", "DetailActionBtn")
         btn_apply_board.setFixedHeight(38)
         btn_apply_board.clicked.connect(lambda: self.on_apply_single_component("board"))
@@ -3681,7 +3639,7 @@ class MainWindow(QMainWindow):
         c_layout.addWidget(QLabel("内存颗粒厂商 / 品牌:"))
         self.mem_vendor_input = QComboBox()
         self.mem_vendor_input.setEditable(False)
-        self.mem_vendor_input.addItems(list(self.config["presets"]["memory_vendor"]) + ["✏️ 自定义内存品牌..."])
+        self.mem_vendor_input.addItems(list(self.config["presets"]["memory_vendor"]) + ["自定义内存品牌..."])
         curr_mv = self.config["custom_target"].get("memory_vendor", "Corsair")
         if self.mem_vendor_input.findText(curr_mv) < 0:
             self._insert_combo_item(self.mem_vendor_input, curr_mv, preset_key="memory_vendor")
@@ -3701,7 +3659,7 @@ class MainWindow(QMainWindow):
         mem_h = QHBoxLayout()
         self.mem_size_input = QComboBox()
         self.mem_size_input.setEditable(False)
-        self.mem_size_input.addItems(list(self.config["presets"]["memory_size"]) + ["✏️ 自定义内存容量..."])
+        self.mem_size_input.addItems(list(self.config["presets"]["memory_size"]) + ["自定义内存容量..."])
         curr_mem_s = f"{self.config['custom_target'].get('memory_size_gb', 64)} GB"
         for i in range(self.mem_size_input.count()):
             if curr_mem_s in self.mem_size_input.itemText(i):
@@ -3712,7 +3670,7 @@ class MainWindow(QMainWindow):
 
         self.mem_clock_input = QComboBox()
         self.mem_clock_input.setEditable(False)
-        self.mem_clock_input.addItems(list(self.config["presets"]["memory_clock"]) + ["✏️ 自定义工作频率..."])
+        self.mem_clock_input.addItems(list(self.config["presets"]["memory_clock"]) + ["自定义工作频率..."])
         curr_mc = f"{self.config['custom_target'].get('memory_clock_mhz', 7200)} MHz"
         if self.mem_clock_input.findText(curr_mc) < 0:
             self._insert_combo_item(self.mem_clock_input, curr_mc, preset_key="memory_clock")
@@ -3746,7 +3704,7 @@ class MainWindow(QMainWindow):
         )
 
         btn_mem_row = QHBoxLayout()
-        btn_apply_mem = QPushButton("⚡ 立即单独生效当前 内存 DDR5 定制")
+        btn_apply_mem = QPushButton("立即单独生效当前 内存 DDR5 定制")
         btn_apply_mem.setProperty("class", "DetailActionBtn")
         btn_apply_mem.setFixedHeight(38)
         btn_apply_mem.clicked.connect(lambda: self.on_apply_single_component("memory"))
@@ -3777,7 +3735,7 @@ class MainWindow(QMainWindow):
         c_layout.addWidget(QLabel("选择目标硬盘型号 (SCSI FriendlyName & 硬件底层探测):"))
         self.disk_sub_combo = QComboBox()
         self.disk_sub_combo.setEditable(False)
-        self.disk_sub_combo.addItems(list(self.config["presets"]["disk"]) + ["✏️ 自定义硬盘型号..."])
+        self.disk_sub_combo.addItems(list(self.config["presets"]["disk"]) + ["自定义硬盘型号..."])
         curr_disk = self.config["custom_target"].get("disk_model", "Samsung SSD 990 PRO 4TB")
         if self.disk_sub_combo.findText(curr_disk) < 0:
             self._insert_combo_item(self.disk_sub_combo, curr_disk, preset_key="disk")
@@ -3820,7 +3778,7 @@ class MainWindow(QMainWindow):
         c_layout.addWidget(real_disk_lbl)
 
         btn_disk_row = QHBoxLayout()
-        btn_apply_disk = QPushButton("⚡ 立即单独生效当前 硬盘存储定制")
+        btn_apply_disk = QPushButton("立即单独生效当前 硬盘存储定制")
         btn_apply_disk.setProperty("class", "DetailActionBtn")
         btn_apply_disk.setFixedHeight(38)
         btn_apply_disk.clicked.connect(lambda: self.on_apply_single_component("disk"))
@@ -3877,12 +3835,12 @@ class MainWindow(QMainWindow):
         self.heybox_path_input.textChanged.connect(self.on_heybox_path_changed)
         path_input_row.addWidget(self.heybox_path_input, 1)
 
-        btn_browse = QPushButton("📂 浏览路径...")
+        btn_browse = QPushButton("浏览路径...")
         btn_browse.setProperty("class", "OutlineBtn")
         btn_browse.clicked.connect(self.browse_heybox_path)
         path_input_row.addWidget(btn_browse)
 
-        btn_redetect = QPushButton("🔍 重新探测")
+        btn_redetect = QPushButton("重新探测")
         btn_redetect.setProperty("class", "OutlineBtn")
         btn_redetect.clicked.connect(self.redetect_heybox_path)
         path_input_row.addWidget(btn_redetect)
@@ -3963,9 +3921,18 @@ class MainWindow(QMainWindow):
         return area
 
     def switch_page(self, idx):
+        prev_idx = self.stack.currentIndex()
         self.stack.setCurrentIndex(idx)
+        if hasattr(self, "nav_rail"):
+            self.nav_rail.set_active(idx)
         for i, btn in enumerate(self.nav_buttons):
             btn.setChecked(i == idx)
+        if prev_idx != idx:
+            try:
+                from common.fluent_icons import animate_page_transition
+                animate_page_transition(self.stack.currentWidget(), duration_ms=165)
+            except Exception:
+                pass
 
     def update_target_field(self, key, value):
         self.config["custom_target"][key] = value
@@ -3984,7 +3951,7 @@ class MainWindow(QMainWindow):
         if not found:
             custom_idx = combo.count()
             for i in range(combo.count()):
-                if combo.itemText(i).startswith("✏️ 自定义"):
+                if combo.itemText(i).startswith("自定义"):
                     custom_idx = i
                     break
             combo.insertItem(custom_idx, text)
@@ -4015,7 +3982,7 @@ class MainWindow(QMainWindow):
             return
         val = str(val).strip()
 
-        if val.startswith("✏️ 自定义"):
+        if val.startswith("自定义"):
             curr = self.config["custom_target"].get("cpu_model", "AMD Ryzen 9 9950X3D2 16-Core Processor")
             new_text, ok = QInputDialog.getText(self, "自定义 CPU 处理器型号", "请输入自定义的 CPU 完整型号名称:", text=curr)
             if ok and new_text.strip():
@@ -4058,7 +4025,7 @@ class MainWindow(QMainWindow):
             return
         val = str(val).strip()
 
-        if val.startswith("✏️ 自定义"):
+        if val.startswith("自定义"):
             curr = self.config["custom_target"].get("gpu_model", "NVIDIA GeForce RTX 5090")
             new_text, ok = QInputDialog.getText(self, "自定义 GPU 显卡型号", "请输入自定义的显卡完整型号名称:", text=curr)
             if ok and new_text.strip():
@@ -4101,7 +4068,7 @@ class MainWindow(QMainWindow):
             return
         val = str(val).strip()
 
-        if val.startswith("✏️ 自定义"):
+        if val.startswith("自定义"):
             curr = self.config["custom_target"].get("disk_model", "Samsung SSD 990 PRO 4TB")
             new_text, ok = QInputDialog.getText(self, "自定义固态硬盘型号", "请输入自定义硬盘完整型号名称:", text=curr)
             if ok and new_text.strip():
@@ -4148,7 +4115,7 @@ class MainWindow(QMainWindow):
         curr_product = self.config["custom_target"].get("motherboard_product", "ROG CROSSHAIR X870E HERO")
         curr_board = f"{curr_vendor} {curr_product}".strip()
 
-        if text.startswith("✏️ 自定义"):
+        if text.startswith("自定义"):
             new_text, ok = QInputDialog.getText(
                 self, "自定义主板厂商与型号",
                 "请输入自定义主板完整名称 (格式如: ASUSTeK COMPUTER INC. ROG MAXIMUS Z790 HERO):",
@@ -4240,7 +4207,7 @@ class MainWindow(QMainWindow):
         text = str(text).strip()
         curr_vram = self.config["custom_target"].get("gpu_vram_gb", 24)
 
-        if text.startswith("✏️ 自定义"):
+        if text.startswith("自定义"):
             new_text, ok = QInputDialog.getText(
                 self, "自定义独立显存容量",
                 "请输入目标显存大小 (单位: GB，如 32、48 或 64):",
@@ -4275,7 +4242,7 @@ class MainWindow(QMainWindow):
         text = str(text).strip()
         curr_vendor = self.config["custom_target"].get("memory_vendor", "Corsair")
 
-        if text.startswith("✏️ 自定义"):
+        if text.startswith("自定义"):
             new_text, ok = QInputDialog.getText(
                 self, "自定义内存品牌 / 颗粒厂商",
                 "请输入自定义内存品牌厂商 (如 Kingston、G.Skill、Corsair、Crucial):",
@@ -4319,7 +4286,7 @@ class MainWindow(QMainWindow):
         text = str(text).strip()
         curr_size = self.config["custom_target"].get("memory_size_gb", 64)
 
-        if text.startswith("✏️ 自定义"):
+        if text.startswith("自定义"):
             new_text, ok = QInputDialog.getText(
                 self, "自定义内存容量",
                 "请输入自定义内存容量 (单位: GB，支持小数，如 96 / 127.5 / 128):",
@@ -4357,7 +4324,7 @@ class MainWindow(QMainWindow):
         text = str(text).strip()
         curr_clock = self.config["custom_target"].get("memory_clock_mhz", 7200)
 
-        if text.startswith("✏️ 自定义"):
+        if text.startswith("自定义"):
             new_text, ok = QInputDialog.getText(
                 self, "自定义内存工作频率",
                 "请输入自定义内存工作频率 (单位: MHz，如 8000 或 8400):",
@@ -4450,21 +4417,21 @@ class MainWindow(QMainWindow):
         # CPU
         if hasattr(self, "home_cpu_combo"):
             c = self.home_cpu_combo.currentText().strip()
-            if c and not c.startswith("✏️"):
+            if c and not c.startswith(""):
                 self.config["custom_target"]["cpu_model"] = c
         elif hasattr(self, "cpu_sub_combo"):
             c = self.cpu_sub_combo.currentText().strip()
-            if c and not c.startswith("✏️"):
+            if c and not c.startswith(""):
                 self.config["custom_target"]["cpu_model"] = c
 
         # GPU
         if hasattr(self, "home_gpu_combo"):
             g = self.home_gpu_combo.currentText().strip()
-            if g and not g.startswith("✏️"):
+            if g and not g.startswith(""):
                 self.config["custom_target"]["gpu_model"] = g
         elif hasattr(self, "gpu_sub_combo"):
             g = self.gpu_sub_combo.currentText().strip()
-            if g and not g.startswith("✏️"):
+            if g and not g.startswith(""):
                 self.config["custom_target"]["gpu_model"] = g
 
         # VRAM
@@ -4493,7 +4460,7 @@ class MainWindow(QMainWindow):
                 self.config["custom_target"].pop("memory_part_number", None)
         if hasattr(self, "mem_vendor_input"):
             mv = self.mem_vendor_input.currentText().strip()
-            if mv and not mv.startswith("✏️"):
+            if mv and not mv.startswith(""):
                 self.config["custom_target"]["memory_vendor"] = mv
         if hasattr(self, "mem_size_input"):
             ms = self.mem_size_input.currentText().strip()
@@ -4530,11 +4497,11 @@ class MainWindow(QMainWindow):
 
         if hasattr(self, "home_disk_combo"):
             d = self.home_disk_combo.currentText().strip()
-            if d and not d.startswith("✏️"):
+            if d and not d.startswith(""):
                 self.config["custom_target"]["disk_model"] = d
         elif hasattr(self, "disk_sub_combo"):
             d = self.disk_sub_combo.currentText().strip()
-            if d and not d.startswith("✏️"):
+            if d and not d.startswith(""):
                 self.config["custom_target"]["disk_model"] = d
 
         # Client / Acceleration path
@@ -4794,6 +4761,8 @@ def main():
     # 优先请求管理员权限以保障底层注册表与驱动参数修改生效
     request_admin()
 
+    from common.fluent_icons import enable_windows_dpi_awareness
+    enable_windows_dpi_awareness()
     app = QApplication(sys.argv)
     from common.ui_theme import install_combo_arrows
     install_combo_arrows(app)

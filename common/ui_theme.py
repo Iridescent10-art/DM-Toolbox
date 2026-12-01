@@ -1174,7 +1174,7 @@ class ModernProgressDialog(QDialog):
         header = QHBoxLayout()
         header.setSpacing(12)
 
-        self.badge = QLabel("⚡")
+        self.badge = QLabel("")
         self.badge.setFixedSize(36, 36)
         header.addWidget(self.badge)
 
@@ -1443,7 +1443,7 @@ class ModernConfirmDialog(QDialog):
     - Strictly centers over parent window
     - Supports draggable window area
     - Light / Dark theme synchronized
-    - Badge icons for warning (⚠️), danger/clean (🧹), info (ℹ️), error (✕), success (✓), question (❓)
+    - Badge icons for warning (), danger/clean (), info (ℹ), error (✕), success (✓), question ()
     - Structured message presentation: supports subtitles, inset bullet lists, and warning notices
     - Fluent styled primary/danger confirm button and secondary cancel button
     - Keyboard Enter/Esc support
@@ -1502,11 +1502,11 @@ class ModernConfirmDialog(QDialog):
         header.setSpacing(12)
 
         icon_map = {
-            "warning": ("⚠️", "#F5F5F5", "#D97706", "#78350F", "#FBBF24"),
-            "danger": ("🧹", "#FEE2E2", "#DC2626", "#7F1D1D", "#F87171"),
+            "warning": ("", "#F5F5F5", "#D97706", "#78350F", "#FBBF24"),
+            "danger": ("", "#FEE2E2", "#DC2626", "#7F1D1D", "#F87171"),
             "error": ("✕", "#FEE2E2", "#DC2626", "#7F1D1D", "#F87171"),
-            "info": ("ℹ️", "#E8E8E8", "#2F8F5B", "#1E3A8A", "#7ED9A2"),
-            "question": ("❓", "#EDE9FE", "#7C3AED", "#4C1D95", "#A78BFA"),
+            "info": ("ℹ", "#E8E8E8", "#2F8F5B", "#1E3A8A", "#7ED9A2"),
+            "question": ("", "#EDE9FE", "#7C3AED", "#4C1D95", "#A78BFA"),
             "success": ("✓", "#DCFCE7", "#16A34A", "#064E3B", "#34D399"),
         }
         badge_text, l_bg, l_fg, d_bg, d_fg = icon_map.get(icon_type, icon_map["warning"])
@@ -1851,7 +1851,7 @@ class BaseWindow(QMainWindow):
     - Frameless with custom title bar matching Figure 1
     - Custom-painted CaptionButtons with 100% horizontal center-line alignment
     - Full border drag resizing (拖动放大缩小) on all 8 borders/corners
-    - Theme toggle pill button with text: "☾ 黑夜模式" / "☀ 白天模式"
+    - Theme toggle pill button with text: "黑夜模式" / "白天模式"
     - Automatic real-time cross-process theme synchronization
     - Sleek 6px transparent scrollbars matching Image 1 with 0px horizontal scrollbar
     """
@@ -1974,16 +1974,17 @@ class BaseWindow(QMainWindow):
 
         tb_layout.addStretch()
 
-        # 图2右上角自定义壁纸按钮 (位于主题切换按钮左侧)
-        self.btn_wallpaper = QPushButton("🖼️")
+        # 右上角自定义壁纸按钮 (单色 Fluent 矢量图标)
+        self.btn_wallpaper = QPushButton("")
         self.btn_wallpaper.setFixedSize(30, 30)
+        self.btn_wallpaper.setIconSize(QSize(16, 16))
         self.btn_wallpaper.setObjectName("WallpaperBtn")
         self.btn_wallpaper.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_wallpaper.setToolTip("自定义壁纸与毛玻璃保护设置")
         self.btn_wallpaper.clicked.connect(self.open_wallpaper_settings)
         tb_layout.addWidget(self.btn_wallpaper)
 
-        # 图2右上角主题切换胶囊
+        # 右上角主题切换按钮
         self.btn_theme = QPushButton("")
         self.btn_theme.setFixedSize(30, 30)
         self.btn_theme.setIcon(theme_toggle_icon(self.is_dark_mode))
@@ -1995,9 +1996,10 @@ class BaseWindow(QMainWindow):
         self.btn_theme.clicked.connect(self.toggle_theme)
         tb_layout.addWidget(self.btn_theme)
 
-        # 检查更新胶囊按钮
-        self.btn_update = QPushButton("🔄")
+        # 检查更新按钮 (单色 Fluent 矢量图标)
+        self.btn_update = QPushButton("")
         self.btn_update.setFixedSize(30, 30)
+        self.btn_update.setIconSize(QSize(15, 15))
         self.btn_update.setObjectName("UpdateBtn")
         self.btn_update.setProperty("class", "ThemeToggleBtn")
         self.btn_update.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -2103,22 +2105,33 @@ class BaseWindow(QMainWindow):
                 }}
             """)
 
-        # Style btn_wallpaper
+        # Style btn_wallpaper & btn_update with monochrome Fluent vector icons
+        text_color = "#E8E8E8" if self.is_dark_mode else "#1A1A1A"
+        try:
+            from common.fluent_icons import fluent_icon
+        except Exception:
+            fluent_icon = None
         if hasattr(self, "btn_wallpaper"):
-            text_color = "#E8E8E8" if self.is_dark_mode else "#1A1A1A"
+            if fluent_icon is not None:
+                self.btn_wallpaper.setText("")
+                self.btn_wallpaper.setIcon(fluent_icon("wallpaper", text_color, size=16))
+                self.btn_wallpaper.setIconSize(QSize(16, 16))
             self.btn_wallpaper.setStyleSheet(f"""
                 QPushButton#WallpaperBtn {{
                     background-color: transparent;
                     color: {text_color};
                     border: none;
-                    border-radius: 10px;
-                    font-size: 15px;
-                    padding: 4px 6px;
+                    border-radius: 6px;
+                    padding: 4px;
                 }}
                 QPushButton#WallpaperBtn:hover {{
-                    background-color: {'#3A3A3A' if self.is_dark_mode else '#E5E5E5'};
+                    background-color: {'#2D2D2D' if self.is_dark_mode else '#E5E5E5'};
                 }}
             """)
+        if hasattr(self, "btn_update") and fluent_icon is not None:
+            self.btn_update.setText("")
+            self.btn_update.setIcon(fluent_icon("refresh", text_color, size=15))
+            self.btn_update.setIconSize(QSize(15, 15))
         if hasattr(self, "btn_theme"):
             self.btn_theme.setText("")
             self.btn_theme.setIcon(theme_toggle_icon(self.is_dark_mode))

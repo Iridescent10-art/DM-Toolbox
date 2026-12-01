@@ -37,6 +37,13 @@ class GameInfo:
     patched_backend: Optional[str] = None
     installed_version: Optional[str] = None
     is_running: bool = False
+    # DLSS Swapper style library metadata
+    platform_id: Optional[str] = None
+    cover_image: Optional[str] = None
+    custom_cover_image: Optional[str] = None
+    is_favourite: bool = False
+    is_hidden: bool = False
+    notes: str = ""
 
     def to_dict(self) -> Dict[str, Any]:
         d = asdict(self)

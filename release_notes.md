@@ -1,3 +1,50 @@
+# DM-Toolbox (DM工具箱) v3.5.0 · DLSS Swapper 极简 WinUI 3 全界面重构 & 智能游戏库升级
+
+**参考 DLSS Swapper 原生 WinUI 3 / Fluent 2 设计语言，全面重构工具箱全部软件主界面、子页面与弹窗，引入平铺海报墙游戏库、双功能一站式注入面板、主文件夹自动识别主程序、全平台 Windows DPI 精确缩放同步与平滑过渡动画。**
+
+---
+
+### 本次更新内容
+
+1. **DLSS Swapper 风格游戏库与双功能一站式注入面板 (`common/game_library_widget.py` / `game_detail_dialog.py` / `game_cover_manager.py`)**
+   - 多帧生成（app2）与 DLSS 5（app6）默认升级为平铺 2:3 游戏海报墙，支持 Steam 中文/官方本地封面极速加载、HiDPI 2× + Pillow LANCZOS 超清渲染与自定义封面导入。
+   - 每张游戏卡片右下角磨砂状态条同步展示 **多帧生成** 与 **DLSS 5** 实时注入状态；单击任意封面即打开双栏注入弹窗，一站式完成多帧生成（模式 A/B/C/D 及倍率预设）与 DLSS 5（底座/槽位/模型/挂钩阶段）的配置、一键注入与无损还原。
+   - 顶部工具栏精简为 DLSS Swapper 单行命令栏（搜索 + 添加游戏 / 刷新 / 从进程 / 筛选菜单 / 视图类型菜单），窄窗下绝不堆叠拥挤。
+2. **智能添加游戏与主文件夹自动识别 `.exe` (`common/add_game_dialog.py`)**
+   - 新增统一 WinUI 3「添加游戏」弹窗，支持将游戏主文件夹、`.exe` 或桌面 `.lnk` 快捷方式直接拖入弹窗或游戏库海报墙。
+   - 选择游戏主文件夹后自动递归扫描并识别真实游戏主程序（支持虚幻引擎 `Binaries/Win64/*-Win64-Shipping.exe`、Unity `*_Data`、`bin/x64` 等目录结构，自动剔除崩溃报告与卸载器并按 DLSS/引擎特征排序）。
+3. **全软件 WinUI 3 界面统一、单色矢量图标与过渡动画 (`common/fluent_icons.py` / 全应用)**
+   - 全面去除各软件、子页面、检查更新弹窗及壁纸设置弹窗中的 Emoji 图标，统一替换为自绘高精度单色矢量图标。
+   - 重构多帧生成四模式引擎页（补齐模式 D `MFGAdaUnlock-RenoDX`）、RHI 生态页、云端组件多版本页、事务回滚页、四模式参数弹窗、DLSS 5 高级设置页与硬件探测子页为高对比度 WinUI 3 卡片与原生风格控件（ComboBox / LineEdit / RadioButton / CheckBox / Slider）。
+   - 加入侧边导航栏展开收起动画、页面切换淡入过渡动画与弹窗渐显动画；修复启动多帧生成时弹出多余小窗口的初始化缺陷。
+4. **全电脑 Windows 原生多倍率 DPI 缩放精确同步**
+   - 在全部 6 个软件入口统一启用 `PassThrough` DPI 缩放策略与 Per-Monitor V2 感知，在 100% / 125% / 150% / 175% / 200% / 250% 任意缩放倍率下与系统 1:1 同步。
+5. **同时包含模式 D 误锁 Model C 根治与启动脚本防循环弹窗修复**
+   - `patch_game()` 独立隔离模式 D 分支，共存检测优先识别模式 D，不再误写模式 A 配置覆盖 NVIDIA App 的 Model B 设定；补齐模式 C/D 已修补状态显示；修复批处理启动脚本循环弹窗问题。
+
+---
+
+# ⚡ DM-Toolbox (DM工具箱) v3.4.2 · 模式 D 误锁 Model C 根治与启动脚本修复
+
+**彻底修复 app2 多帧生成模式 D（`MFGAdaUnlock-RenoDX`）即使在 NVIDIA App 中设置为 Model B 仍被锁死为 Model C 的问题，同时修复一键启动脚本反复弹窗口的问题。**
+
+---
+
+### 🛠️ 本次更新内容
+
+1. **修复模式 D 泄漏模式 A 配置导致 DLSS-G 被强制锁定 Model C (`apps/app2_mfg/core/patcher.py` / `state_cleaner.py` / `coexistence.py` / `gui_qt.py` / `apps/app6_dlss5/engine/injector.py`)**
+   - `patch_game()` 新增独立的模式 D（`BackendType.RESHADE_ADDON`）分支，不再误落入模式 A 分支向游戏目录写入 `RTXMFG-Universal.json`（`"dlssgPreset": 3` / Model C）。
+   - DLSS 5 共存检测优先识别模式 D（`renodx-mfgunlock.addon64` / manifest `mavismmg`），绝不再误判为模式 A 而静默挂载幽灵 `MFGUnlocker.dll`（`winmm.dll`）覆盖 NVIDIA App 的 Model B 设置；对已受旧版污染的目录，重新修补模式 D 或重新注入 DLSS 5 时将自动清理幽灵代理与残留配置。
+   - 保留多帧生成卸载 DLSS 5 时，正确保留模式 D 所需的 ReShade `dxgi.dll` 与 `ReShade.ini`。
+   - 参数预设弹窗分离模式 D 预设对象，保存时仅同步当前游戏实际激活后端的配置，不再跨模式污染游戏目录；修正状态清理器对模式 D 的隔离判定。
+2. **修复模式 C / 模式 D 不显示「已修补」状态标签 (`apps/app2_mfg/core/scanner.py` / `patcher.py` / `gui_qt.py`)**
+   - 移除 `scanner.py` 中旧版将 `mavismmg` 强行归零为未修补的遗留逻辑，补齐 `detect_injected_mode()` 对模式 D 的无清单兜底识别。
+   - 统一游戏下拉列表、游戏库表格、备份页及状态详情栏的后端标签，模式 A / B / C / D 均完整显示 `[已修补-模式A/B/C/D]`，并修正详情栏将模式 D 误标为模式 B 的文案。
+3. **修复一键启动批处理脚本循环弹出命令窗口 (`一键启动DM工具箱.bat` / `一键调试运行(显示控制台).bat`)**
+   - 统一改用 `chcp 65001` + `net session` 提权检测，并增加 `--elevated` 防递归守卫，彻底杜绝无限重复弹窗。
+
+---
+
 # ⚡ DM-Toolbox (DM工具箱) v3.4.1 · 模式 A 独立 XeMFG 倍数锁死 2x 修复
 
 **彻底修复 app2 多帧生成模式 A（`MFGUnlocker v1.7.2`）启用独立 XeSS / XeMFG 插帧后，无论设置 3x～6x 仍被锁定在 2x 帧生成的问题。**

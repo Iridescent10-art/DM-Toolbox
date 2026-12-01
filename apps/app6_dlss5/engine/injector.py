@@ -89,31 +89,31 @@ DLSS5_PROXY_SLOTS = {
     "auto": {
         "key": "auto",
         "name": "auto",
-        "title": "🚀 智能自动推荐 (自适应 DX11/DX12/二游 ACE 防拦截)",
+        "title": "智能自动推荐 (自适应 DX11/DX12/二游 ACE 防拦截)",
         "desc": "根据目标游戏引擎（Unity/UE）与反作弊状态自适应匹配最佳渲染底座。"
     },
     "dxgi.dll": {
         "key": "dxgi.dll",
         "name": "dxgi.dll",
-        "title": "🟢 dxgi.dll [标准 DXGI 劫持 · 单机大作默认推荐]",
+        "title": "dxgi.dll [标准 DXGI 劫持 · 单机大作默认推荐]",
         "desc": "适用于绝大部分单机 DirectX 11/12 游戏，通用性最佳。"
     },
     "d3d11.dll": {
         "key": "d3d11.dll",
         "name": "d3d11.dll",
-        "title": "🛡️ d3d11.dll [DirectX 11 模式 · 标准 DX11 引擎专用]",
+        "title": "d3d11.dll [DirectX 11 模式 · 标准 DX11 引擎专用]",
         "desc": "适用于运行在 DX11 模式下的普通游戏。注：终末地 PlatformProcess 启动辅助会扫描此文件并报 1051 拦截，终末地请勿使用此槽位。"
     },
     "d3d12.dll": {
         "key": "d3d12.dll",
         "name": "d3d12.dll",
-        "title": "⚡ d3d12.dll [DirectX 12 模式 · 终末地 ACE 防拦截首选推荐]",
+        "title": "d3d12.dll [DirectX 12 模式 · 终末地 ACE 防拦截首选推荐]",
         "desc": "终末地社区实测最佳槽位：PlatformProcess 不加载此 DLL（100% 避开 1051 拦截），由 Endfield 主程序原生载入，彻底免除外部内存注入 (规避错误 5)。"
     },
     "ReShade64.dll": {
         "key": "ReShade64.dll",
         "name": "ReShade64.dll",
-        "title": "🛡️ ReShade64.dll [零系统图形DLL落地 · 延时动态注入模式]",
+        "title": "ReShade64.dll [零系统图形DLL落地 · 延时动态注入模式]",
         "desc": "游戏目录不落地敏感图形DLL，由工具箱在窗口建立后延时注入。若游戏反作弊驱动拦截 VirtualAllocEx (错误代码 5)，请直接改用 d3d12.dll 原生槽位。"
     }
 }
@@ -886,7 +886,7 @@ def check_game_dlss5_status(target_dir: str) -> Dict[str, Any]:
         mode_status_display = "🔵 已注入 DLSS 5 [模式 B · DLSS5 NR v15.3.0 扩展底座]"
     elif has_mode_a and has_mode_b:
         detected_mode = "MODE_A"
-        mode_status_display = "⚠️ 检测到双底座冲突 (模式 A + 模式 B)，建议重新一键注入整理"
+        mode_status_display = "⚠检测到双底座冲突 (模式 A + 模式 B)，建议重新一键注入整理"
     elif has_legacy:
         detected_mode = "MODE_A"
         mode_status_display = "🟡 检测到旧版插件 (v11.9)，建议点击一键注入升级至默认模式 A"
@@ -2495,10 +2495,22 @@ class DLSS5Injector:
         if not clean_ok:
             return False, clean_msg
 
-        # Coexistence detection with Mode A / Mode B / Mode C
+        # Coexistence detection with Mode A / Mode B / Mode C / Mode D
+        # Mode D (MFGAdaUnlock-RenoDX / renodx-mfgunlock.addon64) shares the same ReShade
+        # dxgi.dll host natively and must NEVER be misidentified as Mode A (dashdogy), which
+        # would silently deploy MFGUnlocker.dll (e.g. winmm.dll) and force DLSS-G Model C.
+        has_mode_d = (td / "renodx-mfgunlock.addon64").exists()
+        if not has_mode_d and (td / ".mfg_patch_manifest.json").is_file():
+            try:
+                _mf_data = json.loads((td / ".mfg_patch_manifest.json").read_text(encoding="utf-8"))
+                if isinstance(_mf_data, dict) and str(_mf_data.get("active_backend", "")).lower() in ("mavismmg", "reshade_addon"):
+                    has_mode_d = True
+            except Exception:
+                pass
+
         # Mode B is OptiScaler; libxess_fg alone must NEVER trigger Mode B!
-        has_mode_b = (td / "OptiScaler.ini").exists() or (td / "OptiScaler.dll").exists()
-        has_mode_a = (
+        has_mode_b = (not has_mode_d) and ((td / "OptiScaler.ini").exists() or (td / "OptiScaler.dll").exists())
+        has_mode_a = (not has_mode_d) and (
             (td / "RTXMFG-Universal.json").exists()
             or (td / "mfg_unlocker.ini").exists()
             or (td / "MFGUnlocker.dll").exists()
@@ -2506,9 +2518,29 @@ class DLSS5Injector:
             or (td / "RTX40MFG-UI.ini").exists()
             or (td / "RTXMFG-XeSS").exists()
         )
-        has_mode_c = (td / "dlssg_sm86.ini").exists() or (td / "dlssg_sm86").exists()
-        has_mfg = is_mfg_present(td) or has_mode_b or has_mode_a or has_mode_c
+        has_mode_c = (not has_mode_d) and ((td / "dlssg_sm86.ini").exists() or (td / "dlssg_sm86").exists())
+        has_mfg = is_mfg_present(td) or has_mode_b or has_mode_a or has_mode_c or has_mode_d
         coex_slot: Optional[str] = None
+
+        # Self-heal legacy bug: if Mode D directory still has leaked Mode A configs or a ghost
+        # dashdogy proxy DLL (e.g. winmm.dll forcing DLSS-G Model C), purge them cleanly.
+        if has_mode_d:
+            try:
+                from apps.app2_mfg.core.state_cleaner import is_dashdogy_dll_file
+                for _stale_proxy in ("winmm.dll", "version.dll", "dbghelp.dll", "dinput8.dll", "d3d12.dll"):
+                    _sp = td / _stale_proxy
+                    if _sp.is_file() and is_dashdogy_dll_file(str(_sp)):
+                        safe_force_remove(str(_sp))
+            except Exception:
+                pass
+            for _stale_a in (
+                "RTXMFG-Universal.json", "RTXMFG-Universal.status.json",
+                "RTXMFG-UI.ini", "RTX40MFG-UI.ini", "RTX40MFG-UI-layout.ini",
+                "mfg_unlocker.ini", "MFGUnlocker.dll", ".mfg_coex_backup.json",
+            ):
+                _sa = td / _stale_a
+                if _sa.exists():
+                    safe_force_remove(str(_sa))
 
         # 5.1 If Mode A is injected first, automatically adapt it for DLSS 5 coexistence:
         # Move dashdogy proxy from dxgi.dll to secondary proxy (winmm.dll / version.dll).
@@ -2978,7 +3010,7 @@ class DLSS5Injector:
         if has_mode_b:
             slot_text = coex_slot or "dbghelp.dll / 次级槽位"
             coex_lines = (
-                f"\n🛡️ 【与多帧生成共存】已自动完成双通道隔离：\n"
+                f"\n🛡【与多帧生成共存】已自动完成双通道隔离：\n"
                 f"  • dxgi.dll 锁定为 DLSS 5 的 ReShade 底座，OptiScaler 插帧代理已迁移至 {slot_text}；\n"
                 f"  • DLSS 5 挂钩点默认为 Upscaled(0) / Present(2)，已关闭 OptiScaler Hudless 与 fakenvapi 防闪退；\n"
                 f"  • 进游戏同时开启【DLSS 超分辨率】与【DLSS 帧生成】即可同时获得神经重构 + XeSS 多倍插帧。\n"
@@ -2986,20 +3018,26 @@ class DLSS5Injector:
         elif has_mode_a:
             slot_text = coex_slot or "次级槽位"
             coex_lines = (
-                f"\n🛡️ 【与多帧生成模式 A 共存】已自动完成双通道隔离：\n"
+                f"\n🛡【与多帧生成模式 A 共存】已自动完成双通道隔离：\n"
                 f"  • dxgi.dll 锁定为 DLSS 5 的 ReShade 底座，MFGUnlocker 代理已挂载至 {slot_text}；\n"
                 f"  • 进游戏开启【DLSS 帧生成】即可与 DLSS 5 并行生效。\n"
+            )
+        elif has_mode_d:
+            coex_lines = (
+                f"\n🛡【与多帧生成模式 D 共存】已启用 ReShade 同底座双插件共存：\n"
+                f"  • renodx-mfgunlock.addon64 与 DLSS 5 共用 dxgi.dll 渲染底座，零代理冲突；\n"
+                f"  • DLSS-G 多帧模型预设完全遵循 NVIDIA App / 驱动设定。\n"
             )
         if (td / "dlssg_sm86.ini").exists():
             c_slot = coex_slot or "独立槽位"
             coex_lines += (
-                f"\n🛡️ 【与 dlssg_for_sm86 原生插帧共存】已自动完成无缝协同（代理: {c_slot}）：\n"
+                f"\n🛡【与 dlssg_for_sm86 原生插帧共存】已自动完成无缝协同（代理: {c_slot}）：\n"
                 f"  • dxgi.dll 锁定为 DLSS 5 的 ReShade 6.8 渲染底座，dlssg_for_sm86 超分已自动设为 Off；\n"
                 f"  • 原生 DLSS-G 插帧与 DLSS 5 神经重构双通道并行运作，零冲突流畅畅玩！\n"
             )
         if fh6_patch_cleaned:
             coex_lines += (
-                "\n🏎️ 【地平线 6 Steam 正版兼容修复】已自动清理旧版残留的 RNE version.dll + version_rne.dll"
+                "\n🏎【地平线 6 Steam 正版兼容修复】已自动清理旧版残留的 RNE version.dll + version_rne.dll"
                 "（避免劫持正版 Steam 句柄导致启动闪退）。\n"
             )
 
@@ -3135,7 +3173,8 @@ class DLSS5Injector:
             except Exception:
                 pass
 
-        has_mfg_present = has_adapted_mfg or (
+        has_mode_d_present = (td / "renodx-mfgunlock.addon64").exists()
+        has_mfg_present = has_adapted_mfg or has_mode_d_present or (
             (td / "OptiScaler.ini").exists()
             or (td / "OptiScaler.dll").exists()
             or (td / "RTXMFG-Universal.json").exists()
@@ -3145,7 +3184,7 @@ class DLSS5Injector:
         )
 
         if preserve_mfg and (has_adapted_mfg or has_mfg_present):
-            # Specialized DLSS 5-only removal preserving & restoring Mode B/A/C
+            # Specialized DLSS 5-only removal preserving & restoring Mode B/A/C/D
             # 1. Clean conflicting DLSS 5 addons
             _, _, removed_conflicts = clean_conflicting_addons(td, keep_addon=None)
             for rc in removed_conflicts:
@@ -3166,12 +3205,13 @@ class DLSS5Injector:
                     except Exception:
                         pass
 
-            # 2. Only remove ReShade proxy (never delete OptiScaler or dashdogy proxy!)
-            for proxy_name in ALL_DLSS5_PROXY_NAMES:
-                p_file = td / proxy_name
-                if p_file.exists() and is_reshade_dll_file(str(p_file)):
-                    safe_force_remove(str(p_file))
-                    removed_items.append(f"{proxy_name} (ReShade底座)")
+            # 2. Only remove ReShade proxy when Mode D is NOT present (Mode D needs ReShade dxgi.dll!)
+            if not has_mode_d_present:
+                for proxy_name in ALL_DLSS5_PROXY_NAMES:
+                    p_file = td / proxy_name
+                    if p_file.exists() and is_reshade_dll_file(str(p_file)):
+                        safe_force_remove(str(p_file))
+                        removed_items.append(f"{proxy_name} (ReShade底座)")
 
             # 3. Remove nvngx_dlssnr.dll (+ SF PLUS real runtime)
             nr_file = td / "nvngx_dlssnr.dll"
@@ -3242,6 +3282,13 @@ class DLSS5Injector:
                     restored_items.append(res_msg)
             except Exception:
                 pass
+            if has_mode_d_present:
+                try:
+                    from apps.app2_mfg.core.ini_sync import IniConfigManager
+                    from apps.app2_mfg.core.optiscaler_config import load_reshade_preset
+                    IniConfigManager.sync_legacy_reshade_forward(td, load_reshade_preset())
+                except Exception:
+                    pass
 
             return True, f"DLSS 5 卸载成功，已自动恢复多帧生成组件独立运行状态: {', '.join(removed_items + restored_items)}"
 
@@ -3774,7 +3821,7 @@ class DLSS5DelayedInjector:
 
         # Settle delay for ACE startup scan on PlatformProcess to clear
         if log_callback:
-            log_callback(f"⏳ 游戏主窗口已就绪，正在进行时序避让 ({settle_delay}s)...")
+            log_callback(f"游戏主窗口已就绪，正在进行时序避让 ({settle_delay}s)...")
         
         sleep_elapsed = 0.0
         while sleep_elapsed < settle_delay:

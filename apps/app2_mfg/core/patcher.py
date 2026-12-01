@@ -250,6 +250,29 @@ class PatchEngine:
                 except Exception:
                     callout = "在游戏画质设置中开启【DLSS 帧生成】"
                 display_mode = "模式 C (dlssg_for_sm86 原生插帧 · RTX 20/30 首选)"
+            elif active_backend == BackendType.RESHADE_ADDON or backend_str == BackendType.RESHADE_ADDON.value:
+                try:
+                    from core.optiscaler_config import load_reshade_preset, get_reshade_preset_summary
+                    preset_d = load_reshade_preset()
+                    summary_d = get_reshade_preset_summary(preset_d)
+                    if has_dlss5:
+                        callout = (
+                            f"⚡ 检测到 DLSS 5 共存态：已启用 ReShade 双 Addon 同底座共存！\n"
+                            f"✨ 模式 D 插件 (renodx-mfgunlock.addon64) 与 DLSS 5 共用 dxgi.dll 渲染底座\n"
+                            f"✨ DLSS-G 多帧模型预设完全遵循 NVIDIA App / 驱动设置\n"
+                            f"✨ 在游戏画质设置中开启【DLSS 帧生成】即刻生效，进游戏按【Home】呼出 ReShade 面板\n"
+                            f"✨ 已自动注入模式 D 预设: {summary_d}"
+                        )
+                    else:
+                        callout = (
+                            f"在游戏画质设置中开启【DLSS 帧生成】即刻生效！\n"
+                            f"✨ 进游戏按【Home】→ Add-ons → MFG Unlock 调节多帧生成参数\n"
+                            f"✨ DLSS-G 多帧模型预设完全遵循 NVIDIA App / 驱动设置\n"
+                            f"✨ 已自动注入模式 D 预设: {summary_d}"
+                        )
+                except Exception:
+                    callout = "在游戏画质设置中开启【DLSS 帧生成】(进游戏按【Home】呼出 ReShade 面板)"
+                display_mode = "模式 D (MFGAdaUnlock-RenoDX · ReShade 插件)"
             else:
                 try:
                     from core.optiscaler_config import load_mode_a_preset, get_mode_a_preset_summary
@@ -638,6 +661,8 @@ class PatchEngine:
                 pass
 
         td = Path(target_dir)
+        if (td / "renodx-mfgunlock.addon64").exists():
+            return BackendType.RESHADE_ADDON.value
         if (td / "dlssg_sm86.ini").exists() or (td / "dlssg_sm86").exists():
             return BackendType.DLSSG_SM86.value
         if (td / "OptiScaler.ini").exists() or (td / "nvngx.ini").exists() or (td / "OptiScaler.dll").exists() or (td / "libxess_fg.dll").exists():
@@ -759,16 +784,29 @@ class PatchEngine:
         kill_locking_processes(target_dir, game.exe_name)
         cleanup_pending_files(target_dir)
 
-        # Purge Mode C conflicting bridge files
-        for mode_c_file in ["OptiScaler.ini", "nvngx.ini", "dlssg_to_fsr3_amd_is_better.dll", "fakenvapi.dll", "fakenvapi.ini"]:
-            f_p = os.path.join(target_dir, mode_c_file)
+        # Purge Mode A / Mode B / Mode C conflicting files so Mode D never runs alongside a
+        # ghost dashdogy (MFGUnlocker.dll) or dlssg_sm86 proxy that forces DLSS-G Model C.
+        for conflicting_file in [
+            "OptiScaler.ini", "nvngx.ini", "dlssg_to_fsr3_amd_is_better.dll",
+            "fakenvapi.dll", "fakenvapi.ini",
+            "RTXMFG-Universal.json", "RTXMFG-Universal.status.json",
+            "RTXMFG-UI.ini", "RTX40MFG-UI.ini", "RTX40MFG-UI-layout.ini",
+            "mfg_unlocker.ini", "MFGUnlocker.dll", "MFGUnlocker.log", "rtxmfg.log",
+            "dlssg_sm86.ini", "dlssg_sm86.log", ".mfg_coex_backup.json",
+        ]:
+            f_p = os.path.join(target_dir, conflicting_file)
             if os.path.exists(f_p):
                 safe_force_remove(f_p)
+        dlssg_sm86_dir = os.path.join(target_dir, "dlssg_sm86")
+        if os.path.isdir(dlssg_sm86_dir):
+            shutil.rmtree(dlssg_sm86_dir, ignore_errors=True)
 
-        # Also purge any leftover OptiScaler proxies that would collide with ReShade
-        for proxy_cand in ["winmm.dll", "version.dll", "dinput8.dll", "wininet.dll"]:
+        # Also purge any leftover injected proxies (OptiScaler / dashdogy / dlssg_sm86)
+        # that would collide with Mode D or override NVIDIA App DLSS-G model presets.
+        from core.state_cleaner import is_injected_proxy_dll
+        for proxy_cand in ["winmm.dll", "version.dll", "dbghelp.dll", "dinput8.dll", "d3d12.dll", "wininet.dll"]:
             p_p = os.path.join(target_dir, proxy_cand)
-            if os.path.exists(p_p) and self._is_optiscaler_dll(p_p):
+            if os.path.exists(p_p) and (self._is_optiscaler_dll(p_p) or is_injected_proxy_dll(p_p)):
                 safe_force_remove(p_p)
 
         existing_files = {f.lower() for f in os.listdir(target_dir)}

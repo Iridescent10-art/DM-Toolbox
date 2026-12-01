@@ -69,7 +69,9 @@ class RunningProcessPickerDialog(QDialog):
         self.edit_search.setPlaceholderText("搜索进程名或路径…")
         self.edit_search.textChanged.connect(self._populate)
         search_row.addWidget(self.edit_search, 1)
-        btn_refresh = QPushButton("🔄 刷新")
+        from common.fluent_icons import fluent_icon
+        btn_refresh = QPushButton("刷新")
+        btn_refresh.setIcon(fluent_icon("refresh", is_dark=is_dark, size=14))
         btn_refresh.clicked.connect(self._reload)
         search_row.addWidget(btn_refresh)
         layout.addLayout(search_row)
@@ -92,9 +94,10 @@ class RunningProcessPickerDialog(QDialog):
         btn_cancel = QPushButton("取消")
         btn_cancel.clicked.connect(self.reject)
         btn_row.addWidget(btn_cancel)
-        btn_add = QPushButton("➕ 添加选中进程")
+        btn_add = QPushButton("添加选中进程")
+        btn_add.setIcon(fluent_icon("add", "#FFFFFF", size=14))
         btn_add.setStyleSheet(
-            "background:#2563eb; color:#ffffff; border:none; border-radius:6px; padding:8px 16px; font-weight:600;"
+            "background:#0078D4; color:#ffffff; border:none; border-radius:6px; padding:8px 16px; font-weight:600;"
         )
         btn_add.clicked.connect(self._accept)
         btn_row.addWidget(btn_add)
@@ -116,10 +119,12 @@ class RunningProcessPickerDialog(QDialog):
             rows = [r for r in rows
                     if keyword in r["name"].lower() or keyword in r["path"].lower()]
         self.table.setRowCount(0)
+        from common.fluent_icons import fluent_icon
         for row in rows:
             idx = self.table.rowCount()
             self.table.insertRow(idx)
-            name_item = QTableWidgetItem(("🟢 " if row.get("has_window") else "⚪ ") + row["name"])
+            name_item = QTableWidgetItem(row["name"])
+            name_item.setIcon(fluent_icon("monitor", "#6CCB5F" if row.get("has_window") else "#8A8A8A", size=14))
             pid_item = QTableWidgetItem(str(row["pid"]))
             path_item = QTableWidgetItem(row["path"])
             path_item.setData(Qt.ItemDataRole.UserRole, row["path"])
