@@ -181,8 +181,9 @@ class HardwareModulePage(DMModulePage):
         self._add_sub_tab("disk", "硬盘", self._build_disk_tab())
         self._add_sub_tab("extras", "小黑盒与防护", self._build_extras_tab())
 
-        self.pivot.setCurrentItem("overview")
-        self.sub_stack.setCurrentWidget(self._sub_pages["overview"])
+        self.pivot.currentItemChanged.connect(self._switch_tab)
+        self.sub_stack.currentChanged.connect(self._on_sub_stack_changed)
+        self._switch_tab("overview")
 
         self.content_layout.addWidget(self.pivot)
         self.content_layout.addWidget(self.sub_stack, 1)
@@ -194,13 +195,30 @@ class HardwareModulePage(DMModulePage):
         self.pivot.addItem(
             routeKey=route_key,
             text=text,
-            onClick=lambda k=route_key: self._switch_tab(k),
+            onClick=lambda _checked=False, k=route_key: self._switch_tab(k),
         )
 
+    def _on_sub_stack_changed(self, index: int) -> None:
+        widget = self.sub_stack.widget(index)
+        for key, page_widget in self._sub_pages.items():
+            if page_widget is widget:
+                if self.pivot.currentRouteKey() != key:
+                    self.pivot.setCurrentItem(key)
+                break
+
     def _switch_tab(self, route_key: str) -> None:
+        if not isinstance(route_key, str):
+            return
         w = self._sub_pages.get(route_key)
-        if w is not None:
+        if w is None:
+            return
+        for key, page_widget in self._sub_pages.items():
+            policy = QSizePolicy.Policy.Preferred if key == route_key else QSizePolicy.Policy.Ignored
+            page_widget.setSizePolicy(policy, policy)
+        if self.sub_stack.currentWidget() is not w:
             self.sub_stack.setCurrentWidget(w)
+        self.sub_stack.updateGeometry()
+        if self.pivot.currentRouteKey() != route_key:
             self.pivot.setCurrentItem(route_key)
 
     # ------------------------------------------------------------------
