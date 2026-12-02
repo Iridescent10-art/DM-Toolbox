@@ -1,3 +1,20 @@
+# DM-Toolbox (DM工具箱) v4.0.4 · 修复管理员窗口拖拽图片禁止符号 & 新增 SDR → 伪 HDR 高光拉伸模式
+
+**修复管理员权限运行下从资源管理器直接拖拽文件到 JXR 转换器（及全工具箱窗口）出现禁止符号（`⊘`）无法拖入的问题，并为 JXR HDR 转换器新增「SDR → 伪 HDR 高光拉伸」逆向色调映射模式；与 `v4.0.0` ~ `v4.0.3` 共享同一运行时，已安装用户可直接增量极速升级。**
+
+---
+
+### 本次更新内容
+
+1. **修复 Windows 管理员 UIPI 权限隔离导致的拖拽禁止符号 (`common/win_drop_fix.py` / `launcher/main.py` / `common/dm_ui_core.py` / `apps/app5_jxr/fluent_page.py`)**
+   - 新增 Windows UIPI 跨权限拖放桥接模块：在管理员权限运行时自动撤销顶层窗口 OLE 拖放注册（`RevokeDragDrop`），放行 `WM_DROPFILES` / `WM_COPYDATA` / `WM_COPYGLOBALDATA` 并启用 `DragAcceptFiles`，将拖入文件与 DPI 坐标转发至对应 Qt 控件。
+   - 补全 JXR 转换器空状态提示卡、列表与页面主体的 `dragMoveEvent`，彻底解决从普通资源管理器拖入图片/文件夹时出现 `⊘` 禁止符号的问题。
+2. **新增 JXR 转换器「SDR → 伪 HDR 高光拉伸」模式 (`apps/app5_jxr/engine.py` / `apps/app5_jxr/fluent_page.py`)**
+   - 新增 **「SDR 伪 HDR 拉伸」** 开关与 **3 档拉伸强度**（`柔和自然 (推荐)` / `标准均衡` / `强烈高光`）：基于纯 Pillow 32-bit 浮点管线将 sRGB 图像线性化并对高光平滑拉伸至目标 `HDR 峰值亮度`（`自动` 默认 `1000 nit`），经 `JxrNative.dll`（`libultrahdr 1.5.1`）编码为标准 Ultra HDR JPEG（`_uhdr.jpg`）。
+   - 自动检测并跳过本身已含真 HDR 数据（`> 85 nit`）的 `.jxr` / Ultra HDR / 浮点 HDR 图像，避免二次拉伸；顺带新增 `.webp` 格式支持并补充完整回归测试（`tests/test_jxr_workbench.py`）。
+
+---
+
 # DM-Toolbox (DM工具箱) v4.0.3 · 全模块更新与组件下载实时进度条、下载速度及取消下载
 
 **为工具箱内所有更新与组件/运行库下载入口全面补齐可视化进度条、实时下载速度（`KB/s` / `MB/s`）、已下载进度百分比与随时取消下载能力，且与 `v4.0.0` / `v4.0.1` / `v4.0.2` 共享同一运行时，已安装用户可直接增量极速升级。**

@@ -129,16 +129,27 @@ def test_jxr_page_workbench_end_to_end(tmp_path, monkeypatch):
     assert isinstance(page.combo_peak, ComboBox) and page.combo_peak.count() == 7
     assert isinstance(page.edit_output, LineEdit)
     assert isinstance(page.sw_meta, SwitchButton) and isinstance(page.sw_multi, SwitchButton)
+    assert isinstance(page.sw_sdr_hdr, SwitchButton) and isinstance(page.combo_sdr_strength, ComboBox)
+    assert page.combo_sdr_strength.count() == len(engine.SDR_STRETCH_NAMES)
+    assert not page.combo_sdr_strength.isEnabled()
     assert isinstance(page.table, TableWidget) and page.table.columnCount() == 6
     assert page.combo_conc.count() == max(1, os.cpu_count() or 1)
 
-    # Quality slider enable/disable follows output format
+    # Quality slider & SDR-to-HDR controls follow output format / switch state
+    page.sw_sdr_hdr.setChecked(True)
+    app.processEvents()
+    assert page.combo_sdr_strength.isEnabled()
     page.seg_format.setCurrentItem("png")
     page._on_format_changed("png")
     assert not page.slider_quality.isEnabled()
+    assert not page.sw_sdr_hdr.isEnabled() and not page.combo_sdr_strength.isEnabled()
     page.seg_format.setCurrentItem("uhdr")
     page._on_format_changed("uhdr")
     assert page.slider_quality.isEnabled()
+    assert page.sw_sdr_hdr.isEnabled() and page.combo_sdr_strength.isEnabled()
+    page.sw_sdr_hdr.setChecked(False)
+    app.processEvents()
+    assert not page.combo_sdr_strength.isEnabled()
 
     # Custom peak shows the numeric box
     page.combo_peak.setCurrentIndex(6)
@@ -192,3 +203,138 @@ def test_jxr_page_workbench_end_to_end(tmp_path, monkeypatch):
 
     page.cleanup()
     page.close()
+
+
+def test_jxr_drag_and_drop_events_and_uipi_dispatch(tmp_path, monkeypatch):
+    app = QApplication.instance() or QApplication(sys.argv)
+    import common.config_manager as _cm
+    monkeypatch.setenv("APPDATA", str(tmp_path / "appdata"))
+    cfg_root = tmp_path / "appdata" / "ToolboxMaster" / "config"
+    cfg_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(_cm, "CONFIG_ROOT", cfg_root)
+
+    from PySide6.QtCore import QMimeData, QPoint, QUrl, Qt
+    from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent
+    from common.win_drop_fix import dispatch_dropped_files
+    from launcher.main import DMToolboxWindow
+
+    imgs = []
+    for i in range(5):
+        p = tmp_path / f"drop_{i}.png"
+        _make_sample_png(p)
+        imgs.append(p)
+
+    win = DMToolboxWindow()
+    win.resize(1200, 800)
+    win.show()
+    win.navigate_to("jxr_page")
+    app.processEvents()
+
+    page = win.pages["jxr_page"].inner_page
+    assert page is not None
+
+    mime = QMimeData()
+    mime.setUrls([QUrl.fromLocalFile(str(imgs[0]))])
+    for target in (page.empty_hint, page.table.viewport(), page.viewport()):
+        ev_enter = QDragEnterEvent(QPoint(10, 10), Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(target, ev_enter)
+        ev_move = QDragMoveEvent(QPoint(10, 10), Qt.DropAction.CopyAction, mime, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+        QApplication.sendEvent(target, ev_move)
+        assert ev_enter.isAccepted(), f"dragEnter rejected on {type(target).__name__}"
+        assert ev_move.isAccepted(), f"dragMove rejected on {type(target).__name__}"
+
+    pt_empty = page.empty_hint.mapTo(win, page.empty_hint.rect().center())
+    assert dispatch_dropped_files(win, [str(imgs[0])], pt_empty)
+    app.processEvents()
+    assert len(page._items) == 1
+    assert page.stack.currentWidget() is page.table
+
+    pt_table = page.table.viewport().mapTo(win, page.table.viewport().rect().center())
+    assert dispatch_dropped_files(win, [str(imgs[1])], pt_table)
+    app.processEvents()
+    assert len(page._items) == 2
+
+    pt_header = page.header.mapTo(win, page.header.rect().center())
+    assert dispatch_dropped_files(win, [str(imgs[2])], pt_header)
+    assert len(page._items) == 3
+
+    assert dispatch_dropped_files(win, [str(imgs[3])], None)
+    assert len(page._items) == 4
+
+    prev_out = page.edit_output.text()
+    pt_edit = page.edit_output.mapTo(win, page.edit_output.rect().center())
+    assert dispatch_dropped_files(win, [str(imgs[4])], pt_edit)
+    assert page.edit_output.text() == prev_out
+    assert len(page._items) == 5
+
+    page.cleanup()
+    win.close()
+
+
+def test_sdr_to_hdr_inverse_tonemapping(tmp_path):
+    import ctypes
+    from PIL import Image
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    grad = Image.new("RGB", (256, 32))
+    px = grad.load()
+    for x in range(256):
+        for y in range(32):
+            px[x, y] = (x, x, x)
+    src = tmp_path / "sdr_grad.png"
+    grad.save(src)
+
+    dll = engine.load_native()
+
+    def _stat_uhdr(path: Path):
+        mean, mx, mn = ctypes.c_float(), ctypes.c_float(), ctypes.c_float()
+        w, h = ctypes.c_int(), ctypes.c_int()
+        err = ctypes.create_unicode_buffer(256)
+        code = dll.jxr_uhdr_stat(str(path), ctypes.byref(mean), ctypes.byref(mx), ctypes.byref(mn), ctypes.byref(w), ctypes.byref(h), err, 256)
+        assert code == 0, err.value
+        return float(mean.value), float(mx.value), float(mn.value)
+
+    # Without SDR->HDR stretch: remains near SDR white (~80 nit)
+    out_plain = tmp_path / "plain_uhdr.jpg"
+    res_plain = engine.convert_file(
+        str(src), str(out_plain),
+        engine.ConvertParams(output_format=engine.FORMAT_ULTRAHDR, peak_nits=1000.0, sdr_to_hdr=False),
+    )
+    assert res_plain.ok, res_plain.message
+    _, mx_plain, _ = _stat_uhdr(out_plain)
+    assert mx_plain < 100.0
+
+    # With SDR->HDR stretch across all 3 strength presets: highlights expand into HDR while darks stay anchored
+    means = []
+    for strength in (0, 1, 2):
+        out_hdr = tmp_path / f"stretched_{strength}.jpg"
+        res_hdr = engine.convert_file(
+            str(src), str(out_hdr),
+            engine.ConvertParams(
+                output_format=engine.FORMAT_ULTRAHDR,
+                peak_nits=0.0,  # auto defaults to 1000 nit for SDR
+                sdr_to_hdr=True,
+                sdr_stretch_strength=strength,
+            ),
+        )
+        assert res_hdr.ok, res_hdr.message
+        assert res_hdr.color_space == "sRGB → 伪HDR (scRGB)"
+        assert res_hdr.peak_nits == 1000.0
+        mean_v, max_v, min_v = _stat_uhdr(out_hdr)
+        assert max_v > 800.0, f"expected HDR peak > 800 nit, got {max_v}"
+        assert min_v < 5.0, f"expected blacks anchored near 0 nit, got {min_v}"
+        means.append(mean_v)
+    assert means[0] < means[1] < means[2]
+
+    # Existing HDR source (128bppRGBAFloat scRGB FP32 > 85 nit) skips synthetic stretch
+    hdr_tif = tmp_path / "real_hdr.tif"
+    rf = Image.new("F", (64, 32), 12.5)
+    engine._write_scrgb_planar_tiff(hdr_tif, 64, 32, rf, rf, rf)
+    assert engine._is_hdr_source(str(hdr_tif))
+    out_skip = tmp_path / "hdr_skipped.jpg"
+    res_skip = engine.convert_file(
+        str(hdr_tif), str(out_skip),
+        engine.ConvertParams(output_format=engine.FORMAT_ULTRAHDR, peak_nits=1000.0, sdr_to_hdr=True),
+    )
+    assert res_skip.ok, res_skip.message
+    assert res_skip.color_space != "sRGB → 伪HDR (scRGB)"

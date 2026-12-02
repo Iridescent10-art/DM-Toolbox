@@ -14,7 +14,10 @@ from __future__ import annotations
 
 import ctypes
 import os
+import struct
+import tempfile
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,12 +27,24 @@ JXR_DIR = Path(__file__).resolve().parent
 NATIVE_DLL_PATH = JXR_DIR / "native" / "JxrNative.dll"
 
 SUPPORTED_EXTENSIONS = {
-    ".jxr", ".wdp", ".hdp", ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".heic", ".heif",
+    ".jxr", ".wdp", ".hdp", ".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff", ".webp", ".heic", ".heif",
 }
 
 FORMAT_ULTRAHDR = 0
 FORMAT_PNG = 1
 TONEMAP_NAMES = ["libultrahdr (默认)", "ACES", "BT.2446"]
+SDR_STRETCH_NAMES = ["柔和自然 (推荐)", "标准均衡", "强烈高光"]
+SDR_STRETCH_PRESETS = (
+    (0.45, 2.20),  # soft: preserves SDR midtones, smooth highlight bloom
+    (0.30, 1.80),  # balanced: noticeable HDR lift on bright areas
+    (0.18, 1.45),  # strong: aggressive highlight expansion
+)
+
+_SRGB_TO_LINEAR_LUT = [
+    (i / 255.0) / 12.92 if (i / 255.0) <= 0.04045 else (((i / 255.0) + 0.055) / 1.055) ** 2.4
+    for i in range(256)
+]
+_BYTE_TO_UNIT_LUT = [i / 255.0 for i in range(256)]
 
 ERROR_TEXT = {
     0: "成功",
@@ -136,6 +151,8 @@ class ConvertParams:
     peak_nits: float = 0.0
     preserve_metadata: bool = True
     multi_channel_gainmap: bool = False
+    sdr_to_hdr: bool = False
+    sdr_stretch_strength: int = 0
 
 
 @dataclass
@@ -161,16 +178,156 @@ class ConvertResult:
         return f"{base}: {self.error}" if self.error else base
 
 
+def _is_hdr_source(input_path: str) -> bool:
+    """Return True if the source file already carries HDR luminance (> 85 nit)."""
+    peak = read_hdr_peak(input_path)
+    if peak is not None and peak > 85.0:
+        return True
+    if Path(input_path).suffix.lower() in (".jpg", ".jpeg"):
+        try:
+            dll = load_native()
+            mean, mx, mn = ctypes.c_float(), ctypes.c_float(), ctypes.c_float()
+            w, h = ctypes.c_int(), ctypes.c_int()
+            err = ctypes.create_unicode_buffer(256)
+            code = dll.jxr_uhdr_stat(
+                str(input_path), ctypes.byref(mean), ctypes.byref(mx), ctypes.byref(mn),
+                ctypes.byref(w), ctypes.byref(h), err, 256,
+            )
+            if code == 0 and mx.value > 85.0:
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _load_sdr_rgb_image(input_path: str):
+    """Decode any SDR image to oriented RGB PIL.Image (with Qt fallback for HEIC/HEIF)."""
+    from PIL import Image, ImageOps
+
+    try:
+        with Image.open(input_path) as raw_im:
+            im = ImageOps.exif_transpose(raw_im)
+            if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
+                rgba = im.convert("RGBA")
+                bg = Image.new("RGBA", rgba.size, (0, 0, 0, 255))
+                return Image.alpha_composite(bg, rgba).convert("RGB")
+            return im.convert("RGB")
+    except Exception:
+        from PySide6.QtGui import QImage, QImageReader
+
+        reader = QImageReader(str(input_path))
+        reader.setAutoTransform(True)
+        qimg = reader.read()
+        if qimg.isNull():
+            raise RuntimeError(f"无法解码 SDR 图像：{reader.errorString() or input_path}")
+        qimg = qimg.convertToFormat(QImage.Format.Format_RGB888)
+        w, h = qimg.width(), qimg.height()
+        bpl = qimg.bytesPerLine()
+        raw = bytes(qimg.constBits())[: h * bpl]
+        return Image.frombytes("RGB", (w, h), raw, "raw", "RGB", bpl, 1)
+
+
+def _write_scrgb_planar_tiff(path: Path, width: int, height: int, rf, gf, bf) -> None:
+    """Write a minimal uncompressed 128bppRGBAFloat (PlanarConfiguration=2) scRGB TIFF."""
+    from PIL import Image
+
+    plane_bytes = width * height * 4
+    af_bytes = Image.new("F", (width, height), 1.0).tobytes("raw", "F")
+    raw = rf.tobytes("raw", "F") + gf.tobytes("raw", "F") + bf.tobytes("raw", "F") + af_bytes
+
+    n_entries = 11
+    bps_off = 8 + 2 + n_entries * 12 + 4
+    so_off = bps_off + 8
+    sc_off = so_off + 16
+    sf_off = sc_off + 16
+    data_off = sf_off + 8
+    entries = (
+        (256, 4, 1, width),
+        (257, 4, 1, height),
+        (258, 3, 4, bps_off),
+        (259, 3, 1, 1),
+        (262, 3, 1, 2),
+        (273, 4, 4, so_off),
+        (277, 3, 1, 4),
+        (278, 4, 1, height),
+        (279, 4, 4, sc_off),
+        (284, 3, 1, 2),
+        (339, 3, 4, sf_off),
+    )
+    header = bytearray(struct.pack("<2sHIH", b"II", 42, 8, n_entries))
+    for tag, typ, cnt, val in entries:
+        header += struct.pack("<HHII", tag, typ, cnt, val)
+    header += struct.pack(
+        "<I4H4I4I4H",
+        0,
+        32, 32, 32, 32,
+        data_off, data_off + plane_bytes, data_off + 2 * plane_bytes, data_off + 3 * plane_bytes,
+        plane_bytes, plane_bytes, plane_bytes, plane_bytes,
+        3, 3, 3, 3,
+    )
+    with open(path, "wb") as fp:
+        fp.write(header)
+        fp.write(raw)
+
+
+def _stretch_sdr_to_scrgb_tiff(input_path: str, tiff_path: Path, target_peak: float, strength_idx: int) -> None:
+    """Apply inverse tone mapping (highlight expansion) and write scRGB FP32 TIFF."""
+    from PIL import ImageFilter, ImageMath
+
+    im = _load_sdr_rgb_image(input_path)
+    w, h = im.size
+    r8, g8, b8 = im.split()
+    rf = r8.point(_SRGB_TO_LINEAR_LUT, "F")
+    gf = g8.point(_SRGB_TO_LINEAR_LUT, "F")
+    bf = b8.point(_SRGB_TO_LINEAR_LUT, "F")
+
+    lum_y = ImageMath.lambda_eval(
+        lambda a: 0.2126 * a["r"] + 0.7152 * a["g"] + 0.0722 * a["b"],
+        r=rf, g=gf, b=bf,
+    )
+    mx_c = ImageMath.lambda_eval(
+        lambda a: a["max"](a["r"], a["max"](a["g"], a["b"])),
+        r=rf, g=gf, b=bf,
+    )
+    h_metric = ImageMath.lambda_eval(lambda a: 0.65 * a["y"] + 0.35 * a["m"], y=lum_y, m=mx_c)
+    h_blur = (
+        ImageMath.lambda_eval(lambda a: a["h"] * 255.0, h=h_metric)
+        .convert("L")
+        .filter(ImageFilter.BoxBlur(2))
+        .point(_BYTE_TO_UNIT_LUT, "F")
+    )
+    h_smooth = ImageMath.lambda_eval(lambda a: 0.6 * a["h"] + 0.4 * a["b"], h=h_metric, b=h_blur)
+
+    idx = max(0, min(len(SDR_STRETCH_PRESETS) - 1, int(strength_idx)))
+    knee, gamma = SDR_STRETCH_PRESETS[idx]
+    max_mult = max(1.0, float(target_peak) / 80.0)
+    inv_span = 1.0 / max(1e-5, 1.0 - knee)
+    gain = ImageMath.lambda_eval(
+        lambda a: 1.0 + (max_mult - 1.0) * ((a["max"](a["h"] - knee, 0.0) * inv_span) ** gamma),
+        h=h_smooth,
+    )
+    rh = ImageMath.lambda_eval(lambda a: a["c"] * a["g"], c=rf, g=gain)
+    gh = ImageMath.lambda_eval(lambda a: a["c"] * a["g"], c=gf, g=gain)
+    bh = ImageMath.lambda_eval(lambda a: a["c"] * a["g"], c=bf, g=gain)
+    _write_scrgb_planar_tiff(tiff_path, w, h, rh, gh, bh)
+
+
 def convert_file(input_path: str, output_path: str, params: ConvertParams) -> ConvertResult:
     """Convert a single image synchronously (safe to call from worker threads)."""
     res = ConvertResult(output_path=output_path)
     try:
         dll = load_native()
         Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+        use_sdr_stretch = (
+            params.output_format == FORMAT_ULTRAHDR
+            and bool(params.sdr_to_hdr)
+            and not _is_hdr_source(input_path)
+        )
+        effective_peak = (float(params.peak_nits) if params.peak_nits > 0 else 1000.0) if use_sdr_stretch else float(params.peak_nits)
         opts = JxrConvertOptions(
             Quality=int(max(1, min(100, params.quality))),
             ToneMapMode=int(params.tone_map),
-            PeakNits=float(params.peak_nits),
+            PeakNits=effective_peak,
             PreserveMetadata=1 if params.preserve_metadata else 0,
             MultiChannelGainmap=1 if params.multi_channel_gainmap else 0,
             Preset=0,
@@ -179,14 +336,25 @@ def convert_file(input_path: str, output_path: str, params: ConvertParams) -> Co
         info = JxrConvertInfo()
         err = ctypes.create_unicode_buffer(1024)
         fn = dll.jxr_convert_to_png if params.output_format == FORMAT_PNG else dll.jxr_convert_to_uhdr
-        code = fn(str(input_path), str(output_path), ctypes.byref(opts), ctypes.byref(info), err, 1024)
+
+        if use_sdr_stretch:
+            t0 = time.perf_counter()
+            with tempfile.TemporaryDirectory(prefix="dm_jxr_itm_") as td:
+                tmp_tif = Path(td) / "sdr_stretched.tif"
+                _stretch_sdr_to_scrgb_tiff(input_path, tmp_tif, effective_peak, params.sdr_stretch_strength)
+                code = fn(str(tmp_tif), str(output_path), ctypes.byref(opts), ctypes.byref(info), err, 1024)
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        else:
+            code = fn(str(input_path), str(output_path), ctypes.byref(opts), ctypes.byref(info), err, 1024)
+            elapsed_ms = float(info.ElapsedMs)
+
         res.code = int(code)
         res.error = err.value or ""
         res.width = int(info.Width)
         res.height = int(info.Height)
-        res.color_space = info.InputPixelFormat or "-"
+        res.color_space = "sRGB → 伪HDR (scRGB)" if use_sdr_stretch else (info.InputPixelFormat or "-")
         res.peak_nits = float(info.PeakNitsUsed)
-        res.elapsed_ms = float(info.ElapsedMs)
+        res.elapsed_ms = elapsed_ms
     except Exception as exc:  # noqa: BLE001
         res.code = 11
         res.error = str(exc)

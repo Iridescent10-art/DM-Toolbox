@@ -99,6 +99,8 @@ def load_workbench_settings() -> Dict[str, Any]:
         "PeakNits": 0.0,
         "PreserveMetadata": True,
         "MultiChannelGainmap": False,
+        "SdrToHdr": False,
+        "SdrStretchStrength": 0,
         "Concurrency": 1,
     }
     legacy = read_jxr_settings()
@@ -159,6 +161,8 @@ class _DropTable(TableWidget):
     def dragMoveEvent(self, event):
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
+        else:
+            super().dragMoveEvent(event)
 
     def dropEvent(self, event):
         paths = [u.toLocalFile() for u in event.mimeData().urls() if u.toLocalFile()]
@@ -179,12 +183,16 @@ class _EmptyDropHint(SimpleCardWidget):
         t = SubtitleLabel("拖拽 .jxr 截图 / 图片文件或文件夹到此处", self)
         t.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.addWidget(t)
-        d = CaptionLabel("支持 JXR / WDP / HDP / PNG / JPG / BMP / TIFF / HEIC，文件夹将递归扫描；也可使用上方「添加文件」「添加文件夹」", self)
+        d = CaptionLabel("支持 JXR / WDP / HDP / PNG / JPG / BMP / TIFF / WEBP / HEIC，文件夹将递归扫描；也可使用上方「添加文件」「添加文件夹」", self)
         d.setAlignment(Qt.AlignmentFlag.AlignCenter)
         d.setWordWrap(True)
         lay.addWidget(d)
 
     def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event):
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
 
@@ -334,16 +342,34 @@ class JXRModulePage(DMModulePage):
         self.sw_multi = SwitchButton(card)
         grid.addWidget(self.sw_multi, 3, 3, Qt.AlignmentFlag.AlignLeft)
 
+        # Row 4: SDR -> pseudo HDR inverse tone mapping
+        lbl_sdr = BodyLabel("SDR 伪 HDR 拉伸", card)
+        lbl_sdr.setToolTip("开启后，将普通 SDR 图片的高光平滑拉伸至目标 HDR 峰值亮度（已是 HDR 的 JXR 自动跳过）")
+        grid.addWidget(lbl_sdr, 4, 0)
+        self.sw_sdr_hdr = SwitchButton(card)
+        self.sw_sdr_hdr.setToolTip("将普通 SDR 图片的高光平滑拉伸至 HDR 峰值亮度，生成具备高光层次的 Ultra HDR JPEG")
+        grid.addWidget(self.sw_sdr_hdr, 4, 1, Qt.AlignmentFlag.AlignLeft)
+
+        grid.addWidget(BodyLabel("伪 HDR 拉伸强度", card), 4, 2)
+        self.combo_sdr_strength = ComboBox(card)
+        for name in engine.SDR_STRETCH_NAMES:
+            self.combo_sdr_strength.addItem(name)
+        self.combo_sdr_strength.setMinimumWidth(200)
+        self.combo_sdr_strength.setMaximumWidth(320)
+        self.combo_sdr_strength.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        grid.addWidget(self.combo_sdr_strength, 4, 3)
+
         lay.addLayout(grid)
 
         self.slider_quality.valueChanged.connect(self._on_quality_changed)
         self.combo_peak.currentIndexChanged.connect(self._on_peak_changed)
-        for w in (self.combo_tonemap, self.combo_conc):
+        for w in (self.combo_tonemap, self.combo_conc, self.combo_sdr_strength):
             w.currentIndexChanged.connect(self._save_settings)
         self.edit_peak.editingFinished.connect(self._save_settings)
         self.edit_output.editingFinished.connect(self._save_settings)
         self.sw_meta.checkedChanged.connect(lambda _c: self._save_settings())
         self.sw_multi.checkedChanged.connect(lambda _c: self._save_settings())
+        self.sw_sdr_hdr.checkedChanged.connect(self._on_sdr_hdr_changed)
         return card
 
     def _build_queue_card(self) -> QWidget:
@@ -419,6 +445,10 @@ class JXRModulePage(DMModulePage):
         self.combo_conc.setCurrentIndex(conc - 1)
         self.sw_meta.setChecked(bool(s.get("PreserveMetadata", True)))
         self.sw_multi.setChecked(bool(s.get("MultiChannelGainmap", False)))
+        self.sw_sdr_hdr.setChecked(bool(s.get("SdrToHdr", False)))
+        self.combo_sdr_strength.setCurrentIndex(
+            max(0, min(len(engine.SDR_STRETCH_NAMES) - 1, int(s.get("SdrStretchStrength", 0))))
+        )
         self._loading = False
         self._apply_format_state()
         self._refresh_progress()
@@ -468,6 +498,8 @@ class JXRModulePage(DMModulePage):
             peak_nits=peak,
             preserve_metadata=self.sw_meta.isChecked(),
             multi_channel_gainmap=self.sw_multi.isChecked(),
+            sdr_to_hdr=self.sw_sdr_hdr.isChecked(),
+            sdr_stretch_strength=self.combo_sdr_strength.currentIndex(),
         )
 
     def _save_settings(self, *_args) -> None:
@@ -482,6 +514,8 @@ class JXRModulePage(DMModulePage):
             "PeakNits": peak if peak is not None else 0.0,
             "PreserveMetadata": self.sw_meta.isChecked(),
             "MultiChannelGainmap": self.sw_multi.isChecked(),
+            "SdrToHdr": self.sw_sdr_hdr.isChecked(),
+            "SdrStretchStrength": self.combo_sdr_strength.currentIndex(),
             "Concurrency": self.combo_conc.currentIndex() + 1,
         })
         save_workbench_settings(self._settings)
@@ -490,11 +524,17 @@ class JXRModulePage(DMModulePage):
         self._apply_format_state()
         self._save_settings()
 
+    def _on_sdr_hdr_changed(self, _checked: bool) -> None:
+        self._apply_format_state()
+        self._save_settings()
+
     def _apply_format_state(self) -> None:
         is_uhdr = self._format_value() == engine.FORMAT_ULTRAHDR
         self.slider_quality.setEnabled(is_uhdr)
         self.lbl_quality.setEnabled(is_uhdr)
         self.sw_multi.setEnabled(is_uhdr)
+        self.sw_sdr_hdr.setEnabled(is_uhdr)
+        self.combo_sdr_strength.setEnabled(is_uhdr and self.sw_sdr_hdr.isChecked())
 
     def _on_quality_changed(self, v: int) -> None:
         self.lbl_quality.setText(str(v))
@@ -525,7 +565,7 @@ class JXRModulePage(DMModulePage):
     def _pick_files(self) -> None:
         files, _ = QFileDialog.getOpenFileNames(
             self, "选择 HDR / 图像文件", "",
-            "支持的所有图片 (*.jxr *.wdp *.hdp *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.heic *.heif);;所有文件 (*.*)",
+            "支持的所有图片 (*.jxr *.wdp *.hdp *.png *.jpg *.jpeg *.bmp *.tif *.tiff *.webp *.heic *.heif);;所有文件 (*.*)",
         )
         if files:
             self.add_paths(files)
@@ -558,7 +598,7 @@ class JXRModulePage(DMModulePage):
             self._write_row(row)
             added += 1
         if not added and paths:
-            self.show_warning("没有可添加的文件", "未发现受支持的图片 (JXR / PNG / JPG / BMP / TIFF / HEIC) 或文件已在队列中。")
+            self.show_warning("没有可添加的文件", "未发现受支持的图片 (JXR / PNG / JPG / BMP / TIFF / WEBP / HEIC) 或文件已在队列中。")
         self._refresh_progress()
         return added
 
@@ -611,7 +651,8 @@ class JXRModulePage(DMModulePage):
         self.btn_stop.setEnabled(running)
         for w in (self.btn_add_files, self.btn_add_folder, self.btn_remove, self.btn_clear,
                   self.seg_format, self.combo_tonemap, self.slider_quality, self.combo_peak, self.edit_peak,
-                  self.edit_output, self.btn_browse, self.combo_conc, self.sw_meta, self.sw_multi):
+                  self.edit_output, self.btn_browse, self.combo_conc, self.sw_meta, self.sw_multi,
+                  self.sw_sdr_hdr, self.combo_sdr_strength):
             w.setEnabled(not running)
         if not running:
             self._apply_format_state()
@@ -708,6 +749,10 @@ class JXRModulePage(DMModulePage):
 
     # ----------------------------------------------------------- drag&drop
     def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dragMoveEvent(self, event):
         if event.mimeData().hasUrls():
             event.acceptProposedAction()
 

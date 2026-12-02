@@ -2015,6 +2015,7 @@ DMModulePage = _create_module_page_class()
 
 def _create_standalone_window_class():
     from qfluentwidgets import FluentWindow, FluentIcon as FIF, NavigationItemPosition
+    from common.win_drop_fix import ensure_uipi_file_drop, handle_wm_dropfiles
 
     class _DMStandaloneWindow(FluentWindow):
         """Minimal FluentWindow host for running any DMModulePage standalone."""
@@ -2051,6 +2052,16 @@ def _create_standalone_window_class():
                 NavigationItemPosition.TOP,
             )
             page.on_page_entered()
+
+        def showEvent(self, event):
+            super().showEvent(event)
+            ensure_uipi_file_drop(self)
+
+        def nativeEvent(self, eventType, message):
+            handled = handle_wm_dropfiles(self, eventType, message)
+            if handled is not None:
+                return handled
+            return super().nativeEvent(eventType, message)
 
         def closeEvent(self, event):
             try:

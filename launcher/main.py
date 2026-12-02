@@ -46,6 +46,7 @@ from dm_ui_core import (
 )
 from common.config_manager import get_global_theme
 from common.app_updater import APP_UPDATE_SIGNAL
+from common.win_drop_fix import ensure_uipi_file_drop, handle_wm_dropfiles
 from common.wallpaper_manager import (
     GLOBAL_WALLPAPER_NOTIFIER,
     compose_wallpaper_pixmap,
@@ -591,6 +592,16 @@ class DMToolboxWindow(FluentWindow):
         )
         self._wallpaper_cache_key = key
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        ensure_uipi_file_drop(self)
+
+    def nativeEvent(self, eventType, message):
+        handled = handle_wm_dropfiles(self, eventType, message)
+        if handled is not None:
+            return handled
+        return super().nativeEvent(eventType, message)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         cfg = getattr(self, "_wallpaper_cfg", None) or {}
@@ -617,6 +628,7 @@ class DMToolboxWindow(FluentWindow):
             new_widget.on_page_entered()
         else:
             self._current_page = None
+        ensure_uipi_file_drop(self)
 
     def navigate_to(self, page_id: str) -> bool:
         page = self.pages.get(page_id)
