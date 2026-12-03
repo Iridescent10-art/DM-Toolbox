@@ -1,3 +1,24 @@
+# DM-Toolbox (DM工具箱) v4.0.6 · DLSS 5 纯净默认注入（移除全部内置与硬编码预设）
+
+**移除 DLSS 5 全部内置与硬编码画质预设，模式 A（SF PLUS 4.2.0）、模式 B（DLSS5 NR v15.3.0）与模式 C（GITC Uplift 2.1.0）统一按插件原生出厂默认参数注入，同时完整保留 ReShade 简体中文界面、自定义呼出快捷键、SF PLUS `EnableNR=1` 总闸、离线挂钩排查控制台与多帧生成共存安全避让；本版本与 `v4.0.5` 共享同一运行时，已安装 `v4.0.5` 用户可直接增量极速升级。**
+
+---
+
+### 本次更新内容
+
+1. **移除全部 DLSS 5 内置与硬编码预设 (`apps/app6_dlss5/`)**
+   - 删除内置预设模板 `apps/app6_dlss5/assets/presets/My look.ini` 及 `presets/` 目录，并移除 [assets/README.md](apps/app6_dlss5/assets/README.md) 中对应说明。
+   - 清理 `apps/app6_dlss5/engine/injector.py` 中 `DEFAULT_NR_SKIN_PERCENT` / `DEFAULT_NR_SKIN_RATIO` 常量与 `DEFAULT_DLSS5_INI_SECTIONS` 内的全部 14 个预设节区（`RENODX-DLSS`、`RENODX-DLSS-preset1/2/3`、`renodx`、`renodx-preset1/2/3`、`RenoDX DLSS`、`RenoDX.DLSS5`、`RenoDX DLSS5 preset`、`RenoDX`、`DLSSNR`、`RenoDX-My look`），仅保留 ReShade 宿主与简体中文 UI 基础节区。
+   - 注入时不再创建 `RenoDX/DLSS5/Presets/*`、`ReShadePreset.ini` 或 `%LOCALAPPDATA%\RenoDX\DLSS5\Presets\*`（卸载还原时仍保留清理逻辑以兼容旧版残留）。
+2. **保留共存安全与控制能力 (`apps/app6_dlss5/engine/injector.py` / `apps/app2_mfg/core/ini_sync.py`)**
+   - `DLSS5Injector.inject()` 默认 `hook_point=None`：不覆盖插件原生挂钩点，仅在用户显式指定或检测到多帧生成共存（`has_mfg`）时同步挂钩避让参数。
+   - 在 `IniConfigManager.sync_mode_a_forward()` 中补充 DLSS 5 共存挂钩同步，并清理 `sync_dlss5_hook_point()` / `sync_legacy_reshade_forward()` 中的画质预设键。
+   - 保留 SF PLUS 4.2.0 `nvngx_dlssnr.ini` `[DLSSNR_Proxy] EnableNR=1` 总闸与中文界面/快捷键配置。
+3. **更新界面文案与默认挂钩选项 (`apps/app6_dlss5/fluent_page.py` / `apps/app6_dlss5/app.py` / `common/game_detail_dialog.py`)**
+   - 更新 Fluent 页面、经典界面与游戏详情弹窗中的引导提示为纯净默认注入；游戏详情页挂钩下拉框新增首项「插件默认（不覆盖 · 推荐）」。
+
+---
+
 # DM-Toolbox (DM工具箱) v4.0.5 · 16-bit 无损 HDR PNG、HDR 转换器全量高级参数与悬浮说明、DLSS 5 显存守卫清理
 
 **为 JXR HDR 转换器新增 W3C PNG 第三版原生 16-bit 无损 HDR PNG 输出、全量 `libultrahdr 1.5.1` 高级编码参数、可折叠「高级参数」面板与全控件鼠标悬浮说明，并彻底清理 DLSS 5 无效的「NR 显存预算守卫」开关；本版本独立运行时新增内置 `numpy` 以加速 4K HDR PNG 与高光曲线向量化处理，从 `v4.0.0` ~ `v4.0.4` 升级将自动通过完整包安装一次（后续 `v4.0.6+` 恢复小体积增量更新）。**

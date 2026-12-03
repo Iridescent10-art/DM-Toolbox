@@ -40,7 +40,7 @@ DLSS5_ENGINE_MODES = {
         "short_name": "模式 B (DLSS5 NR v15.3.0 扩展底座)",
         "addon_file": "dlss5-nr.addon64",
         "badge": "可选扩展",
-        "desc": "DLSS5 NR v15.3.0 · 64 位宿主架构（dlss5-nr-host）· 面部重构默认 50% · 预设库 / 对比 / 多 pass",
+        "desc": "DLSS5 NR v15.3.0 · 64 位宿主架构（dlss5-nr-host）· 原生默认参数 · 预设库 / 对比 / 多 pass",
         "ini_section": "RenoDX DLSS5",
         "features": ["NR host (64-bit)", "Preset library", "Compare / Studio", "Pass & hook settings"]
     },
@@ -66,11 +66,6 @@ DEFAULT_DLSS5_MODE = "MODE_B"
 MODE_A_PANEL_ADDON = "ShortFusePlus-Panel.addon64"
 NR_PROXY_FILENAME = "nvngx_dlssnr.dll"
 NR_REAL_FILENAME = "nvngx_dlssnr_real.dll"
-
-# --- 默认注入的面部（角色 / 皮肤）重构参数 -------------------------------------------
-# 0 = 完全保护游戏原脸，100 = NVIDIA 原始神经重构强度。用户要求默认注入 50%。
-DEFAULT_NR_SKIN_PERCENT = 50
-DEFAULT_NR_SKIN_RATIO = "0.500000"
 
 # 所有可能产生 NGX/DLSS Hook 冲突的同源插件黑名单（用于注入前互斥清理与卸载）
 CONFLICT_DLSS_ADDONS = [
@@ -1021,8 +1016,8 @@ def check_game_dlss5_status(target_dir: str) -> Dict[str, Any]:
             detected_arch = "rtx50"
 
     # Detect current active Hook Point from ReShade.ini or Presets (Both Mode A and Mode B)
-    current_hook_point = "0"
-    current_hook_label = "之后 (Upscaled · 推荐)"
+    current_hook_point = ""
+    current_hook_label = "插件默认"
     detected_hook_resolved = False
 
     reshade_ini = td / "ReShade.ini"
@@ -1047,7 +1042,7 @@ def check_game_dlss5_status(target_dir: str) -> Dict[str, Any]:
                     detected_hook_resolved = True
             elif detected_mode == "MODE_A":
                 a_stage = ""
-                for sec in ["RENODX-DLSS", "RENODX-DLSS-preset1", "renodx", "renodx-preset1", "RenoDX DLSS"]:
+                for sec in ["RENODX-DLSS", "renodx", "RenoDX DLSS"]:
                     if cp.has_section(sec) and cp.has_option(sec, "DirectNeuralRenderingHookStage"):
                         a_stage = cp.get(sec, "DirectNeuralRenderingHookStage", fallback="")
                         if a_stage:
@@ -1068,7 +1063,7 @@ def check_game_dlss5_status(target_dir: str) -> Dict[str, Any]:
             pass
 
     if not detected_hook_resolved:
-        for candidate_file in [td / "ReShade.ini", td / "RenoDX" / "DLSS5" / "Presets" / "My look.ini", td / "ReShadePreset.ini"]:
+        for candidate_file in [td / "ReShade.ini", td / "ReShadePreset.ini"]:
             if candidate_file.exists():
                 try:
                     content_ini = candidate_file.read_text(encoding="utf-8", errors="ignore")
@@ -1127,8 +1122,7 @@ DEFAULT_DLSS5_INI_SECTIONS: Dict[str, Dict[str, str]] = {
         "EffectSearchPaths": ".\\",
         "TextureSearchPaths": ".\\",
         "PerformanceMode": "1",
-        "NoReloadOnInit": "1",
-        "CurrentPresetPath": ".\\ReShadePreset.ini"
+        "NoReloadOnInit": "1"
     },
     "APP": {
         "ForceWindowed": "0",
@@ -1150,794 +1144,8 @@ DEFAULT_DLSS5_INI_SECTIONS: Dict[str, Dict[str, str]] = {
         "KeyOverlay": "36,0,0,0",
         "ShowFPS": "0",
         "ShowFrameTime": "0"
-    },
-    "RENODX-DLSS": {       'DLSSAutoExposure': '0',
-        'DLSSPresetBalanced': '11',
-        'DLSSPresetDLAA': '11',
-        'DLSSPresetPerformance': '11',
-        'DLSSPresetQuality': '11',
-        'DLSSPresetUltraPerformance': '11',
-        'DLSSPresetUltraQuality': '11',
-        'DLSSQualityMode': '0',
-        'DirectNeuralRenderingDiffuseWhiteNits': '100',
-        'DirectNeuralRenderingDiffuseWhiteOverride': '0',
-        'DirectNeuralRenderingEncoding': '0',
-        'DirectNeuralRenderingHookStage': '1',
-        'DirectNeuralRenderingReuseDlssUpscalingResources': '1',
-        'DirectNeuralRenderingUiCorrectionMode': '0',
-        'OptionsMode': '0'},
-    "RENODX-DLSS-preset1": {       'DirectNeuralRenderingAutoMask': '1',
-        'DirectNeuralRenderingAutoMaskPass10': '1',
-        'DirectNeuralRenderingAutoMaskPass2': '1',
-        'DirectNeuralRenderingAutoMaskPass3': '1',
-        'DirectNeuralRenderingAutoMaskPass4': '1',
-        'DirectNeuralRenderingAutoMaskPass5': '1',
-        'DirectNeuralRenderingAutoMaskPass6': '1',
-        'DirectNeuralRenderingAutoMaskPass7': '1',
-        'DirectNeuralRenderingAutoMaskPass8': '1',
-        'DirectNeuralRenderingAutoMaskPass9': '1',
-        'DirectNeuralRenderingBeforeEffectsPass1': '',
-        'DirectNeuralRenderingBeforeEffectsPass10': '',
-        'DirectNeuralRenderingBeforeEffectsPass2': '',
-        'DirectNeuralRenderingBeforeEffectsPass3': '',
-        'DirectNeuralRenderingBeforeEffectsPass4': '',
-        'DirectNeuralRenderingBeforeEffectsPass5': '',
-        'DirectNeuralRenderingBeforeEffectsPass6': '',
-        'DirectNeuralRenderingBeforeEffectsPass7': '',
-        'DirectNeuralRenderingBeforeEffectsPass8': '',
-        'DirectNeuralRenderingBeforeEffectsPass9': '',
-        'DirectNeuralRenderingBlockHudless': '1',
-        'DirectNeuralRenderingDownsampleFilter': '0',
-        'DirectNeuralRenderingEffectsPass1': '',
-        'DirectNeuralRenderingEffectsPass10': '',
-        'DirectNeuralRenderingEffectsPass2': '',
-        'DirectNeuralRenderingEffectsPass3': '',
-        'DirectNeuralRenderingEffectsPass4': '',
-        'DirectNeuralRenderingEffectsPass5': '',
-        'DirectNeuralRenderingEffectsPass6': '',
-        'DirectNeuralRenderingEffectsPass7': '',
-        'DirectNeuralRenderingEffectsPass8': '',
-        'DirectNeuralRenderingEffectsPass9': '',
-        'DirectNeuralRenderingExposure': '1',
-        'DirectNeuralRenderingExposureMode': '1',
-        'DirectNeuralRenderingFilterDomain': '0',
-        'DirectNeuralRenderingIntensity': '1',
-        'DirectNeuralRenderingIntensityPass10': '1',
-        'DirectNeuralRenderingIntensityPass2': '1',
-        'DirectNeuralRenderingIntensityPass3': '1',
-        'DirectNeuralRenderingIntensityPass4': '1',
-        'DirectNeuralRenderingIntensityPass5': '1',
-        'DirectNeuralRenderingIntensityPass6': '1',
-        'DirectNeuralRenderingIntensityPass7': '1',
-        'DirectNeuralRenderingIntensityPass8': '1',
-        'DirectNeuralRenderingIntensityPass9': '1',
-        'DirectNeuralRenderingLocalStructureStrength': '1',
-        'DirectNeuralRenderingLocalStructureStrengthPass10': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass2': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass3': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass4': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass5': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass6': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass7': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass8': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass9': '0.7',
-        'DirectNeuralRenderingLocalToneStrength': '1',
-        'DirectNeuralRenderingLocalToneStrengthPass10': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass2': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass3': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass4': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass5': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass6': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass7': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass8': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass9': '0.3',
-        'DirectNeuralRenderingModelCorrections': '0',
-        'DirectNeuralRenderingPassCount': '1',
-        'DirectNeuralRenderingPreset': '2',
-        'DirectNeuralRenderingPreset1Model0BlackLevel': '0.00025471',
-        'DirectNeuralRenderingPreset1Model0WhiteLevel': '0.04310297',
-        'DirectNeuralRenderingPreset1Model1BlackLevel': '0.000130265',
-        'DirectNeuralRenderingPreset1Model1WhiteLevel': '0.22131996',
-        'DirectNeuralRenderingPreset1Model2BlackLevel': '0.000832178',
-        'DirectNeuralRenderingPreset1Model2WhiteLevel': '0.046671238',
-        'DirectNeuralRenderingPreset2Model0BlackLevel': '0.000217623',
-        'DirectNeuralRenderingPreset2Model0WhiteLevel': '0.022936724',
-        'DirectNeuralRenderingPreset2Model1BlackLevel': '0.000391522',
-        'DirectNeuralRenderingPreset2Model1WhiteLevel': '0.2115776',
-        'DirectNeuralRenderingPreset2Model2BlackLevel': '0.001443278',
-        'DirectNeuralRenderingPreset2Model2WhiteLevel': '0.05568646',
-        'DirectNeuralRenderingProcessingScale': '100',
-        'DirectNeuralRenderingScaleReconstruction': '0',
-        'DirectNeuralRenderingSignalEncoding': '0',
-        'DirectNeuralRenderingSkinStructureStrength': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass10': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass2': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass3': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass4': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass5': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass6': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass7': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass8': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass9': '0.5',
-        'DirectNeuralRenderingStyle': '2',
-        'DirectNeuralRenderingStylePass10': '0',
-        'DirectNeuralRenderingStylePass2': '0',
-        'DirectNeuralRenderingStylePass3': '0',
-        'DirectNeuralRenderingStylePass4': '0',
-        'DirectNeuralRenderingStylePass5': '0',
-        'DirectNeuralRenderingStylePass6': '0',
-        'DirectNeuralRenderingStylePass7': '0',
-        'DirectNeuralRenderingStylePass8': '0',
-        'DirectNeuralRenderingStylePass9': '0',
-        'DirectNeuralRenderingUpsampleFilter': '0'},
-    "RENODX-DLSS-preset2": {       'DirectNeuralRenderingAutoMask': '1',
-        'DirectNeuralRenderingAutoMaskPass10': '1',
-        'DirectNeuralRenderingAutoMaskPass2': '1',
-        'DirectNeuralRenderingAutoMaskPass3': '1',
-        'DirectNeuralRenderingAutoMaskPass4': '1',
-        'DirectNeuralRenderingAutoMaskPass5': '1',
-        'DirectNeuralRenderingAutoMaskPass6': '1',
-        'DirectNeuralRenderingAutoMaskPass7': '1',
-        'DirectNeuralRenderingAutoMaskPass8': '1',
-        'DirectNeuralRenderingAutoMaskPass9': '1',
-        'DirectNeuralRenderingBeforeEffectsPass1': '',
-        'DirectNeuralRenderingBeforeEffectsPass10': '',
-        'DirectNeuralRenderingBeforeEffectsPass2': '',
-        'DirectNeuralRenderingBeforeEffectsPass3': '',
-        'DirectNeuralRenderingBeforeEffectsPass4': '',
-        'DirectNeuralRenderingBeforeEffectsPass5': '',
-        'DirectNeuralRenderingBeforeEffectsPass6': '',
-        'DirectNeuralRenderingBeforeEffectsPass7': '',
-        'DirectNeuralRenderingBeforeEffectsPass8': '',
-        'DirectNeuralRenderingBeforeEffectsPass9': '',
-        'DirectNeuralRenderingBlockHudless': '1',
-        'DirectNeuralRenderingDownsampleFilter': '0',
-        'DirectNeuralRenderingEffectsPass1': '',
-        'DirectNeuralRenderingEffectsPass10': '',
-        'DirectNeuralRenderingEffectsPass2': '',
-        'DirectNeuralRenderingEffectsPass3': '',
-        'DirectNeuralRenderingEffectsPass4': '',
-        'DirectNeuralRenderingEffectsPass5': '',
-        'DirectNeuralRenderingEffectsPass6': '',
-        'DirectNeuralRenderingEffectsPass7': '',
-        'DirectNeuralRenderingEffectsPass8': '',
-        'DirectNeuralRenderingEffectsPass9': '',
-        'DirectNeuralRenderingExposure': '1',
-        'DirectNeuralRenderingExposureMode': '1',
-        'DirectNeuralRenderingFilterDomain': '0',
-        'DirectNeuralRenderingIntensity': '1',
-        'DirectNeuralRenderingIntensityPass10': '1',
-        'DirectNeuralRenderingIntensityPass2': '1',
-        'DirectNeuralRenderingIntensityPass3': '1',
-        'DirectNeuralRenderingIntensityPass4': '1',
-        'DirectNeuralRenderingIntensityPass5': '1',
-        'DirectNeuralRenderingIntensityPass6': '1',
-        'DirectNeuralRenderingIntensityPass7': '1',
-        'DirectNeuralRenderingIntensityPass8': '1',
-        'DirectNeuralRenderingIntensityPass9': '1',
-        'DirectNeuralRenderingLocalStructureStrength': '1',
-        'DirectNeuralRenderingLocalStructureStrengthPass10': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass2': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass3': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass4': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass5': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass6': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass7': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass8': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass9': '0.7',
-        'DirectNeuralRenderingLocalToneStrength': '1',
-        'DirectNeuralRenderingLocalToneStrengthPass10': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass2': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass3': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass4': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass5': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass6': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass7': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass8': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass9': '0.3',
-        'DirectNeuralRenderingModelCorrections': '0',
-        'DirectNeuralRenderingPassCount': '1',
-        'DirectNeuralRenderingPreset': '2',
-        'DirectNeuralRenderingPreset1Model0BlackLevel': '0.00025471',
-        'DirectNeuralRenderingPreset1Model0WhiteLevel': '0.04310297',
-        'DirectNeuralRenderingPreset1Model1BlackLevel': '0.000130265',
-        'DirectNeuralRenderingPreset1Model1WhiteLevel': '0.22131996',
-        'DirectNeuralRenderingPreset1Model2BlackLevel': '0.000832178',
-        'DirectNeuralRenderingPreset1Model2WhiteLevel': '0.046671238',
-        'DirectNeuralRenderingPreset2Model0BlackLevel': '0.000217623',
-        'DirectNeuralRenderingPreset2Model0WhiteLevel': '0.022936724',
-        'DirectNeuralRenderingPreset2Model1BlackLevel': '0.000391522',
-        'DirectNeuralRenderingPreset2Model1WhiteLevel': '0.2115776',
-        'DirectNeuralRenderingPreset2Model2BlackLevel': '0.001443278',
-        'DirectNeuralRenderingPreset2Model2WhiteLevel': '0.05568646',
-        'DirectNeuralRenderingProcessingScale': '100',
-        'DirectNeuralRenderingScaleReconstruction': '0',
-        'DirectNeuralRenderingSignalEncoding': '0',
-        'DirectNeuralRenderingSkinStructureStrength': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass10': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass2': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass3': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass4': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass5': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass6': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass7': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass8': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass9': '0.5',
-        'DirectNeuralRenderingStyle': '2',
-        'DirectNeuralRenderingStylePass10': '0',
-        'DirectNeuralRenderingStylePass2': '0',
-        'DirectNeuralRenderingStylePass3': '0',
-        'DirectNeuralRenderingStylePass4': '0',
-        'DirectNeuralRenderingStylePass5': '0',
-        'DirectNeuralRenderingStylePass6': '0',
-        'DirectNeuralRenderingStylePass7': '0',
-        'DirectNeuralRenderingStylePass8': '0',
-        'DirectNeuralRenderingStylePass9': '0',
-        'DirectNeuralRenderingUpsampleFilter': '0'},
-    "RENODX-DLSS-preset3": {       'DirectNeuralRenderingAutoMask': '1',
-        'DirectNeuralRenderingAutoMaskPass10': '1',
-        'DirectNeuralRenderingAutoMaskPass2': '1',
-        'DirectNeuralRenderingAutoMaskPass3': '1',
-        'DirectNeuralRenderingAutoMaskPass4': '1',
-        'DirectNeuralRenderingAutoMaskPass5': '1',
-        'DirectNeuralRenderingAutoMaskPass6': '1',
-        'DirectNeuralRenderingAutoMaskPass7': '1',
-        'DirectNeuralRenderingAutoMaskPass8': '1',
-        'DirectNeuralRenderingAutoMaskPass9': '1',
-        'DirectNeuralRenderingBeforeEffectsPass1': '',
-        'DirectNeuralRenderingBeforeEffectsPass10': '',
-        'DirectNeuralRenderingBeforeEffectsPass2': '',
-        'DirectNeuralRenderingBeforeEffectsPass3': '',
-        'DirectNeuralRenderingBeforeEffectsPass4': '',
-        'DirectNeuralRenderingBeforeEffectsPass5': '',
-        'DirectNeuralRenderingBeforeEffectsPass6': '',
-        'DirectNeuralRenderingBeforeEffectsPass7': '',
-        'DirectNeuralRenderingBeforeEffectsPass8': '',
-        'DirectNeuralRenderingBeforeEffectsPass9': '',
-        'DirectNeuralRenderingBlockHudless': '1',
-        'DirectNeuralRenderingDownsampleFilter': '0',
-        'DirectNeuralRenderingEffectsPass1': '',
-        'DirectNeuralRenderingEffectsPass10': '',
-        'DirectNeuralRenderingEffectsPass2': '',
-        'DirectNeuralRenderingEffectsPass3': '',
-        'DirectNeuralRenderingEffectsPass4': '',
-        'DirectNeuralRenderingEffectsPass5': '',
-        'DirectNeuralRenderingEffectsPass6': '',
-        'DirectNeuralRenderingEffectsPass7': '',
-        'DirectNeuralRenderingEffectsPass8': '',
-        'DirectNeuralRenderingEffectsPass9': '',
-        'DirectNeuralRenderingExposure': '1',
-        'DirectNeuralRenderingExposureMode': '1',
-        'DirectNeuralRenderingFilterDomain': '0',
-        'DirectNeuralRenderingIntensity': '1',
-        'DirectNeuralRenderingIntensityPass10': '1',
-        'DirectNeuralRenderingIntensityPass2': '1',
-        'DirectNeuralRenderingIntensityPass3': '1',
-        'DirectNeuralRenderingIntensityPass4': '1',
-        'DirectNeuralRenderingIntensityPass5': '1',
-        'DirectNeuralRenderingIntensityPass6': '1',
-        'DirectNeuralRenderingIntensityPass7': '1',
-        'DirectNeuralRenderingIntensityPass8': '1',
-        'DirectNeuralRenderingIntensityPass9': '1',
-        'DirectNeuralRenderingLocalStructureStrength': '1',
-        'DirectNeuralRenderingLocalStructureStrengthPass10': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass2': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass3': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass4': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass5': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass6': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass7': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass8': '0.7',
-        'DirectNeuralRenderingLocalStructureStrengthPass9': '0.7',
-        'DirectNeuralRenderingLocalToneStrength': '1',
-        'DirectNeuralRenderingLocalToneStrengthPass10': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass2': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass3': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass4': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass5': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass6': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass7': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass8': '0.3',
-        'DirectNeuralRenderingLocalToneStrengthPass9': '0.3',
-        'DirectNeuralRenderingModelCorrections': '0',
-        'DirectNeuralRenderingPassCount': '1',
-        'DirectNeuralRenderingPreset': '2',
-        'DirectNeuralRenderingPreset1Model0BlackLevel': '0.00025471',
-        'DirectNeuralRenderingPreset1Model0WhiteLevel': '0.04310297',
-        'DirectNeuralRenderingPreset1Model1BlackLevel': '0.000130265',
-        'DirectNeuralRenderingPreset1Model1WhiteLevel': '0.22131996',
-        'DirectNeuralRenderingPreset1Model2BlackLevel': '0.000832178',
-        'DirectNeuralRenderingPreset1Model2WhiteLevel': '0.046671238',
-        'DirectNeuralRenderingPreset2Model0BlackLevel': '0.000217623',
-        'DirectNeuralRenderingPreset2Model0WhiteLevel': '0.022936724',
-        'DirectNeuralRenderingPreset2Model1BlackLevel': '0.000391522',
-        'DirectNeuralRenderingPreset2Model1WhiteLevel': '0.2115776',
-        'DirectNeuralRenderingPreset2Model2BlackLevel': '0.001443278',
-        'DirectNeuralRenderingPreset2Model2WhiteLevel': '0.05568646',
-        'DirectNeuralRenderingProcessingScale': '100',
-        'DirectNeuralRenderingScaleReconstruction': '0',
-        'DirectNeuralRenderingSignalEncoding': '0',
-        'DirectNeuralRenderingSkinStructureStrength': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass10': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass2': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass3': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass4': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass5': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass6': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass7': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass8': '0.5',
-        'DirectNeuralRenderingSkinStructureStrengthPass9': '0.5',
-        'DirectNeuralRenderingStyle': '2',
-        'DirectNeuralRenderingStylePass10': '0',
-        'DirectNeuralRenderingStylePass2': '0',
-        'DirectNeuralRenderingStylePass3': '0',
-        'DirectNeuralRenderingStylePass4': '0',
-        'DirectNeuralRenderingStylePass5': '0',
-        'DirectNeuralRenderingStylePass6': '0',
-        'DirectNeuralRenderingStylePass7': '0',
-        'DirectNeuralRenderingStylePass8': '0',
-        'DirectNeuralRenderingStylePass9': '0',
-        'DirectNeuralRenderingUpsampleFilter': '0'},
-    "renodx": {
-        "Preset": "1",
-        "OptionsMode": "0",
-        "DLSSQualityMode": "0",
-        "DirectNeuralRenderingStatus": "1",
-        "DirectNeuralRenderingHookStage": "1",
-        "DirectNeuralRenderingReuseDlssUpscalingResources": "0",
-        "DirectNeuralRenderingUiCorrectionMode": "0",
-        "DirectNeuralRenderingDiffuseWhiteOverride": "0",
-        "DirectNeuralRenderingIntensity": "1.000000",
-        "DirectNeuralRenderingStyle": "2",
-        "DirectNeuralRenderingLocalStructureStrength": "1.000000",
-        "DirectNeuralRenderingLocalToneStrength": "1.000000",
-        "DirectNeuralRenderingAutoMask": "1",
-        "DirectNeuralRenderingSkinStructureStrength": "0.500000",
-        "DirectNeuralRenderingProcessingScale": "100.000000",
-        "DirectNeuralRenderingFilterDomain": "0",
-        "DirectNeuralRenderingDownsampleFilter": "0",
-        "DirectNeuralRenderingUpsampleFilter": "0",
-        "DirectNeuralRenderingScaleReconstruction": "0",
-        "DirectNeuralRenderingPreset": "2",
-        "DirectNeuralRenderingPassCount": "1",
-        "DirectNeuralRenderingEncoding": "0",
-        "DirectNeuralRenderingSignalEncoding": "0",
-        "DirectNeuralRenderingDiffuseWhiteNits": "100.000000",
-        "DirectNeuralRenderingBlockHudless": "0",
-        "DirectNeuralRenderingExposure": "1.000000",
-        "DirectNeuralRenderingExposureMode": "1",
-        "DirectNeuralRenderingModelCorrections": "0",
-        "DirectNeuralRenderingModelAdjustments": "0",
-        "DirectNeuralRenderingModelLab": "1",
-        "DirectNeuralRenderingFineTune": "0",
-        "DirectNeuralRenderingAlwaysPresent": "0",
-        "DirectNeuralRenderingPresentMode": "0",
-        "DirectNeuralRenderingVramBuffering": "1",
-        "NeuralUplift": "1",
-        "NRVramBuffering": "1",
-        "VramBuffering": "1",
-        "NRPresentGuides": "0",
-        "NRPresentAlways": "0",
-        "AlwaysPresent": "0",
-        "NRPresentNonBlocking": "1",
-        "NRRuntimePath": ".\\nvngx_dlssnr.dll",
-        "NRToggleKey": "0,0,0,0",
-        "NRGpuTimers": "0",
-        "NRCostMeter": "0",
-        "NRCrashDump": "0",
-        "NRDiagnostics": "0",
-        "NREditTrace": "0",
-        "NRNormTrace": "0"
-    },
-    "renodx-preset1": {
-        "Preset": "1",
-        "OptionsMode": "0",
-        "DLSSQualityMode": "0",
-        "DirectNeuralRenderingStatus": "1",
-        "DirectNeuralRenderingHookStage": "1",
-        "DirectNeuralRenderingReuseDlssUpscalingResources": "0",
-        "DirectNeuralRenderingUiCorrectionMode": "0",
-        "DirectNeuralRenderingDiffuseWhiteOverride": "0",
-        "DirectNeuralRenderingIntensity": "1.000000",
-        "DirectNeuralRenderingStyle": "2",
-        "DirectNeuralRenderingLocalStructureStrength": "1.000000",
-        "DirectNeuralRenderingLocalToneStrength": "1.000000",
-        "DirectNeuralRenderingAutoMask": "1",
-        "DirectNeuralRenderingSkinStructureStrength": "0.500000",
-        "DirectNeuralRenderingProcessingScale": "100.000000",
-        "DirectNeuralRenderingFilterDomain": "0",
-        "DirectNeuralRenderingDownsampleFilter": "0",
-        "DirectNeuralRenderingUpsampleFilter": "0",
-        "DirectNeuralRenderingScaleReconstruction": "0",
-        "DirectNeuralRenderingPreset": "2",
-        "DirectNeuralRenderingPassCount": "1",
-        "DirectNeuralRenderingEncoding": "0",
-        "DirectNeuralRenderingSignalEncoding": "0",
-        "DirectNeuralRenderingDiffuseWhiteNits": "100.000000",
-        "DirectNeuralRenderingBlockHudless": "0",
-        "DirectNeuralRenderingExposure": "1.000000",
-        "DirectNeuralRenderingExposureMode": "1",
-        "DirectNeuralRenderingModelCorrections": "0",
-        "DirectNeuralRenderingModelAdjustments": "0",
-        "DirectNeuralRenderingModelLab": "1",
-        "DirectNeuralRenderingFineTune": "0",
-        "DirectNeuralRenderingAlwaysPresent": "0",
-        "DirectNeuralRenderingPresentMode": "0",
-        "DirectNeuralRenderingVramBuffering": "1"
-    },
-    "renodx-preset2": {
-        "Preset": "2",
-        "OptionsMode": "0",
-        "DirectNeuralRenderingStatus": "1",
-        "DirectNeuralRenderingHookStage": "1",
-        "DirectNeuralRenderingReuseDlssUpscalingResources": "0",
-        "DirectNeuralRenderingUiCorrectionMode": "0",
-        "DirectNeuralRenderingIntensity": "1.000000",
-        "DirectNeuralRenderingStyle": "2",
-        "DirectNeuralRenderingLocalStructureStrength": "1.000000",
-        "DirectNeuralRenderingLocalToneStrength": "1.000000",
-        "DirectNeuralRenderingAutoMask": "1",
-        "DirectNeuralRenderingSkinStructureStrength": "0.500000",
-        "DirectNeuralRenderingProcessingScale": "100.000000",
-        "DirectNeuralRenderingFilterDomain": "0",
-        "DirectNeuralRenderingDownsampleFilter": "0",
-        "DirectNeuralRenderingUpsampleFilter": "0",
-        "DirectNeuralRenderingScaleReconstruction": "0",
-        "DirectNeuralRenderingPreset": "2",
-        "DirectNeuralRenderingPassCount": "1",
-        "DirectNeuralRenderingEncoding": "0",
-        "DirectNeuralRenderingSignalEncoding": "0",
-        "DirectNeuralRenderingDiffuseWhiteNits": "100.000000",
-        "DirectNeuralRenderingExposure": "1.000000",
-        "DirectNeuralRenderingExposureMode": "1",
-        "DirectNeuralRenderingModelCorrections": "0"
-    },
-    "renodx-preset3": {
-        "Preset": "3",
-        "OptionsMode": "0",
-        "DirectNeuralRenderingStatus": "1",
-        "DirectNeuralRenderingHookStage": "1",
-        "DirectNeuralRenderingReuseDlssUpscalingResources": "0",
-        "DirectNeuralRenderingUiCorrectionMode": "0",
-        "DirectNeuralRenderingIntensity": "1.000000",
-        "DirectNeuralRenderingStyle": "2",
-        "DirectNeuralRenderingLocalStructureStrength": "1.000000",
-        "DirectNeuralRenderingLocalToneStrength": "1.000000",
-        "DirectNeuralRenderingAutoMask": "1",
-        "DirectNeuralRenderingSkinStructureStrength": "0.500000",
-        "DirectNeuralRenderingProcessingScale": "100.000000",
-        "DirectNeuralRenderingFilterDomain": "0",
-        "DirectNeuralRenderingDownsampleFilter": "0",
-        "DirectNeuralRenderingUpsampleFilter": "0",
-        "DirectNeuralRenderingScaleReconstruction": "0",
-        "DirectNeuralRenderingPreset": "2",
-        "DirectNeuralRenderingPassCount": "1",
-        "DirectNeuralRenderingEncoding": "0",
-        "DirectNeuralRenderingSignalEncoding": "0",
-        "DirectNeuralRenderingDiffuseWhiteNits": "100.000000",
-        "DirectNeuralRenderingExposure": "1.000000",
-        "DirectNeuralRenderingExposureMode": "1",
-        "DirectNeuralRenderingModelCorrections": "0"
-    },
-    "RenoDX DLSS": {
-        "ConfigVersion": "11",
-        "NREnabled": "1",
-        "Enabled": "1",
-        "NRPreset": "Preset #1",
-        "Preset": "Preset #1",
-        "CurrentPreset": "Preset #1",
-        "OptionsMode": "0",
-        "DLSSQualityMode": "0",
-        "DirectNeuralRenderingStatus": "1",
-        "DirectNeuralRenderingHookStage": "1",
-        "HookStage": "0",
-        "NRHookPoint": "0",
-        "DirectNeuralRenderingReuseDlssUpscalingResources": "0",
-        "DirectNeuralRenderingUiCorrectionMode": "0",
-        "DirectNeuralRenderingDiffuseWhiteOverride": "0",
-        "DirectNeuralRenderingIntensity": "1.000000",
-        "Intensity": "1.000000",
-        "NRIntensity": "1.000000",
-        "DirectNeuralRenderingStyle": "2",
-        "Style": "2",
-        "NRStyle": "2",
-        "DirectNeuralRenderingLocalStructureStrength": "1.000000",
-        "LocalStructure": "1.000000",
-        "NRLocalStructure": "1.000000",
-        "DirectNeuralRenderingLocalToneStrength": "1.000000",
-        "LocalTone": "1.000000",
-        "NRLocalTone": "1.000000",
-        "DirectNeuralRenderingAutoMask": "1",
-        "DirectNeuralRenderingSkinStructureStrength": "0.500000",
-        "SkinStructure": "50",
-        "Skin": "50",
-        "NRSkinStructure": "0.500000",
-        "DirectNeuralRenderingProcessingScale": "100.000000",
-        "ProcessingScale": "100.000000",
-        "ResolutionScale": "1.000000",
-        "NRResolutionScale": "1.000000",
-        "DirectNeuralRenderingFilterDomain": "0",
-        "DirectNeuralRenderingDownsampleFilter": "0",
-        "DirectNeuralRenderingUpsampleFilter": "0",
-        "DirectNeuralRenderingScaleReconstruction": "0",
-        "DirectNeuralRenderingPreset": "2",
-        "DirectNeuralRenderingPassCount": "1",
-        "PassCount": "1",
-        "NRPasses": "1",
-        "DirectNeuralRenderingEncoding": "0",
-        "DirectNeuralRenderingSignalEncoding": "0",
-        "DirectNeuralRenderingDiffuseWhiteNits": "100.000000",
-        "DirectNeuralRenderingBlockHudless": "0",
-        "DirectNeuralRenderingExposure": "1.000000",
-        "DirectNeuralRenderingExposureMode": "1",
-        "DirectNeuralRenderingModelCorrections": "0",
-        "DirectNeuralRenderingModelAdjustments": "0",
-        "DirectNeuralRenderingModelLab": "1",
-        "ModelLab": "1",
-        "DirectNeuralRenderingFineTune": "0",
-        "DirectNeuralRenderingAlwaysPresent": "0",
-        "DirectNeuralRenderingPresentMode": "0",
-        "DirectNeuralRenderingVramBuffering": "1",
-        "NeuralUplift": "1",
-        "NRVramBuffering": "1",
-        "VramBuffering": "1",
-        "NRPresentGuides": "0",
-        "NRPresentAlways": "0",
-        "AlwaysPresent": "0",
-        "NRPresentNonBlocking": "1",
-        "NRRuntimePath": ".\\nvngx_dlssnr.dll",
-        "NRToggleKey": "0,0,0,0",
-        "NRGpuTimers": "0",
-        "NRCostMeter": "0",
-        "NRCrashDump": "0",
-        "NRDiagnostics": "0",
-        "NREditTrace": "0",
-        "NRNormTrace": "0"
-    },
-    "RenoDX.DLSS5": {
-        "ConfigVersion": "11",
-        "NREnabled": "1",
-        "Enabled": "1",
-        "NRPreset": "My look",
-        "Preset": "My look",
-        "CurrentPreset": "My look",
-        "NRHookPoint": "0",
-        "HookStage": "0",
-        "NRStyle": "2",
-        "Style": "2",
-        "NRPass2Preset": "2",
-        "NRModelVersion": "1",
-        "ModelVersion": "1",
-        "NRResolutionScale": "0.500000",
-        "ResolutionScale": "0.500000",
-        "NRFollowInputRes": "1",
-        "NRIntensity": "1.000000",
-        "Intensity": "1.000000",
-        "NRLocalTone": "1.000000",
-        "LocalTone": "1.000000",
-        "NRLocalStructure": "1.000000",
-        "LocalStructure": "1.000000",
-        "NRSkinStructure": "0.500000",
-        "SkinStructure": "50",
-        "Skin": "50",
-        "NRPass2Skin": "-1",
-        "NRPasses": "1",
-        "PassCount": "1",
-        "NRModelLabEnabled": "1",
-        "ModelLab": "1",
-        "NRLayersEnabled": "1",
-        "UiCorrection": "1",
-        "NeuralUplift": "1",
-        "NRVramBuffering": "1",
-        "VramBuffering": "1",
-        "NRPresentGuides": "0",
-        "NRPresentAlways": "0",
-        "AlwaysPresent": "0",
-        "NRPresentNonBlocking": "1",
-        "NRRuntimePath": ".\\nvngx_dlssnr.dll",
-        "NRToggleKey": "0,0,0,0",
-        "NRGpuTimers": "0",
-        "NRCostMeter": "0",
-        "NRCrashDump": "0",
-        "NRDiagnostics": "0",
-        "NREditTrace": "0",
-        "NRNormTrace": "0",
-        "DirectNeuralRenderingStatus": "1",
-        "DirectNeuralRenderingIntensity": "1.000000",
-        "DirectNeuralRenderingStyle": "2",
-        "DirectNeuralRenderingModelVersion": "1",
-        "DirectNeuralRenderingProcessingScale": "100",
-        "DirectNeuralRenderingScaleReconstruction": "0",
-        "DirectNeuralRenderingHookStage": "0",
-        "DirectNeuralRenderingAlwaysPresent": "0",
-        "DirectNeuralRenderingPresentMode": "0",
-        "DirectNeuralRenderingVramBuffering": "1",
-        "DirectNeuralRenderingLocalToneStrength": "1.000000",
-        "DirectNeuralRenderingLocalStructureStrength": "1.000000",
-        "DirectNeuralRenderingSkinStructureStrength": "0.500000",
-        "DirectNeuralRenderingPassCount": "1",
-        "DirectNeuralRenderingFineTune": "0",
-        "DirectNeuralRenderingUiCorrectionMode": "1",
-        "DirectNeuralRenderingModelLab": "1"
-    },
-    "RenoDX DLSS5 preset": {
-        "Name": "My look",
-        "Version": "11",
-        "ConfigVersion": "11",
-        "NREnabled": "1",
-        "NRPreset": "My look",
-        "NRHookPoint": "0",
-        "NRStyle": "2",
-        "NRPass2Preset": "2",
-        "NRSkinStructure": "0.500000",
-        "SkinStructure": "50",
-        "Skin": "50",
-        "NRResolutionScale": "0.500000",
-        "NRFollowInputRes": "1",
-        "NRIntensity": "1.000000",
-        "NRLocalTone": "1.000000",
-        "NRLocalStructure": "1.000000",
-        "NRPasses": "1",
-        "NRModelLabEnabled": "1",
-        "NRLayersEnabled": "1",
-        "NeuralUplift": "1",
-        "NRVramBuffering": "1",
-        "VramBuffering": "1",
-        "NRPresentGuides": "0",
-        "NRPresentAlways": "0",
-        "NRPresentNonBlocking": "1",
-        "NRRuntimePath": ".\\nvngx_dlssnr.dll"
-    },
-    "RenoDX": {
-        "CurrentPreset": "My look",
-        "Enabled": "1",
-        "Status": "1",
-        "ConfigVersion": "11",
-        "NRHookPoint": "0",
-        "NRStyle": "2",
-        "NRPass2Preset": "2",
-        "NRSkinStructure": "0.500000",
-        "SkinStructure": "50",
-        "Skin": "50",
-        "NRResolutionScale": "0.500000",
-        "NRFollowInputRes": "1",
-        "NRIntensity": "1.000000",
-        "NRLocalTone": "1.000000",
-        "NRLocalStructure": "1.000000",
-        "NRPresentGuides": "0",
-        "NRPresentAlways": "0",
-        "NRPresentNonBlocking": "1",
-        "NeuralUplift": "1",
-        "NRVramBuffering": "1",
-        "VramBuffering": "1",
-        "NRRuntimePath": ".\\nvngx_dlssnr.dll",
-        "NRToggleKey": "0,0,0,0",
-        "NRGpuTimers": "0",
-        "NRCostMeter": "0",
-        "NRCrashDump": "0",
-        "NRDiagnostics": "0",
-        "NREditTrace": "0",
-        "NRNormTrace": "0",
-        "NRModelLabEnabled": "1",
-        "NRLayersEnabled": "1",
-        "DirectNeuralRenderingStatus": "1",
-        "DirectNeuralRenderingIntensity": "1.000000",
-        "DirectNeuralRenderingStyle": "2",
-        "DirectNeuralRenderingModelVersion": "1",
-        "DirectNeuralRenderingProcessingScale": "100",
-        "DirectNeuralRenderingScaleReconstruction": "0",
-        "DirectNeuralRenderingHookStage": "0",
-        "DirectNeuralRenderingAlwaysPresent": "0",
-        "DirectNeuralRenderingPresentMode": "0",
-        "DirectNeuralRenderingVramBuffering": "1",
-        "DirectNeuralRenderingLocalToneStrength": "1.000000",
-        "DirectNeuralRenderingLocalStructureStrength": "1.000000",
-        "DirectNeuralRenderingSkinStructureStrength": "0.500000",
-        "DirectNeuralRenderingPassCount": "1",
-        "DirectNeuralRenderingFineTune": "0",
-        "DirectNeuralRenderingUiCorrectionMode": "1",
-        "DirectNeuralRenderingModelLab": "1"
-    },
-    "DLSSNR": {
-        "NREnabled": "1",
-        "NRPreset": "My look",
-        "NRIntensity": "1.000000",
-        "NRStyle": "2",
-        "NRModelVersion": "1",
-        "NRPass2Preset": "2",
-        "NRResolutionScale": "0.500000",
-        "NRFollowInputRes": "1",
-        "NRHookPoint": "0",
-        "NRPresentGuides": "0",
-        "NRPresentAlways": "0",
-        "NRPresentNonBlocking": "1",
-        "NeuralUplift": "1",
-        "NRVramBuffering": "1",
-        "VramBuffering": "1",
-        "NRRuntimePath": ".\\nvngx_dlssnr.dll",
-        "NRToggleKey": "0,0,0,0",
-        "NRGpuTimers": "0",
-        "NRCostMeter": "0",
-        "NRCrashDump": "0",
-        "NRDiagnostics": "0",
-        "NREditTrace": "0",
-        "NRNormTrace": "0",
-        "NRLocalTone": "1.000000",
-        "NRLocalStructure": "1.000000",
-        "NRSkinStructure": "0.500000",
-        "SkinStructure": "50",
-        "Skin": "50",
-        "NRPassCount": "1",
-        "NRFineTune": "0",
-        "NRLayersEnabled": "1",
-        "NRModelLabEnabled": "1",
-        "NRToggleKey": "0,0,0,0"
-    },
-    "RenoDX-My look": {
-        "Enabled": "1",
-        "CurrentPreset": "My look",
-        "ConfigVersion": "11",
-        "NRHookPoint": "0",
-        "NRStyle": "2",
-        "NRPass2Preset": "2",
-        "NRSkinStructure": "0.500000",
-        "SkinStructure": "50",
-        "Skin": "50",
-        "NRResolutionScale": "0.500000",
-        "NRFollowInputRes": "1",
-        "NRIntensity": "1.000000",
-        "NRLocalTone": "1.000000",
-        "NRLocalStructure": "1.000000",
-        "NRPasses": "1",
-        "NRModelLabEnabled": "1",
-        "NRLayersEnabled": "1",
-        "NeuralUplift": "1",
-        "NRVramBuffering": "1",
-        "VramBuffering": "1",
-        "NRPresentGuides": "0",
-        "NRPresentAlways": "0",
-        "NRPresentNonBlocking": "1",
-        "NRRuntimePath": ".\\nvngx_dlssnr.dll",
-        "NRToggleKey": "0,0,0,0",
-        "NRGpuTimers": "0",
-        "NRCostMeter": "0",
-        "NRCrashDump": "0",
-        "NRDiagnostics": "0",
-        "NREditTrace": "0",
-        "NRNormTrace": "0",
-        "Intensity": "1.000000",
-        "Style": "2",
-        "ModelVersion": "1",
-        "ResolutionScale": "0.500000",
-        "HookStage": "0",
-        "AlwaysPresent": "0",
-        "VramBuffering": "1",
-        "LocalTone": "1.000000",
-        "LocalStructure": "1.000000",
-        "SkinStructure": "50",
-        "PassCount": "1",
-        "FineTune": "0",
-        "UiCorrection": "1",
-        "ModelLab": "1",
-        "DirectNeuralRenderingStatus": "1",
-        "DirectNeuralRenderingIntensity": "1.000000",
-        "DirectNeuralRenderingStyle": "2",
-        "DirectNeuralRenderingModelVersion": "1",
-        "DirectNeuralRenderingProcessingScale": "100",
-        "DirectNeuralRenderingScaleReconstruction": "0",
-        "DirectNeuralRenderingHookStage": "0",
-        "DirectNeuralRenderingAlwaysPresent": "0",
-        "DirectNeuralRenderingVramBuffering": "1",
-        "DirectNeuralRenderingLocalToneStrength": "1.000000",
-        "DirectNeuralRenderingLocalStructureStrength": "1.000000",
-        "DirectNeuralRenderingSkinStructureStrength": "0.500000",
-        "DirectNeuralRenderingPassCount": "1",
-        "DirectNeuralRenderingFineTune": "0",
-        "DirectNeuralRenderingUiCorrectionMode": "1",
-        "DirectNeuralRenderingModelLab": "1"
     }
 }
-
 
 def update_ini_file_sections(ini_path: Path, sections: Dict[str, Dict[str, str]]):
     """
@@ -2125,18 +1333,10 @@ def sync_dlss5_hook_point(target_dir: Union[str, Path], hook_point: str = "0") -
     if reshade_ini.exists():
         sections_to_update = {
             "RENODX-DLSS": hook_updates_mode_a,
-            "RENODX-DLSS-preset1": hook_updates_mode_a,
-            "RENODX-DLSS-preset2": hook_updates_mode_a,
-            "RENODX-DLSS-preset3": hook_updates_mode_a,
             "renodx": hook_updates_mode_a,
-            "renodx-preset1": hook_updates_mode_a,
-            "renodx-preset2": hook_updates_mode_a,
-            "renodx-preset3": hook_updates_mode_a,
             "RenoDX DLSS": hook_updates_mode_a,
             "RenoDX.DLSS5": hook_updates_mode_b,
-            "RenoDX DLSS5 preset": hook_updates_mode_b,
             "DLSSNR": hook_updates_mode_b,
-            "RenoDX-My look": hook_updates_mode_b,
             "DLSS5": hook_updates_mode_b,
             "DLSS5-NR": hook_updates_mode_b
         }
@@ -2241,26 +1441,12 @@ def ensure_reshade_chinese_ini(
     if "INPUT" not in sections:
         sections["INPUT"] = {}
     sections["INPUT"]["KeyOverlay"] = key_expr
-    if mode == "MODE_B":
+    if mode == "MODE_B" and vk_val != DEFAULT_RESHADE_VK:
         sections.setdefault("RenoDX.DLSS5", {})
         sections["RenoDX.DLSS5"]["NRPanelKey"] = key_expr
         sections["RenoDX.DLSS5"]["ReShadeMenuKey"] = key_expr
         sections.setdefault("hotkeys", {})
         sections["hotkeys"]["NRPanelKey"] = key_expr
-
-    # Synchronize DLSS preset with Mode A / Mode B / Mode C (40/50系=13, 20/30系=11)
-    try:
-        from apps.app2_mfg.core.optiscaler_config import get_adaptive_default_dlss_preset, load_mode_a_preset
-        ma = load_mode_a_preset()
-        p_name = ma.get("dlss_preset") if ma.get("user_customized_dlss_preset") else get_adaptive_default_dlss_preset()
-        from apps.app2_mfg.core.ini_sync import DLSS_PRESET_MAP
-        target_preset = str(DLSS_PRESET_MAP.get(str(p_name).upper().strip(), 13 if str(p_name).upper().strip() == "M" else 11))
-    except Exception:
-        try:
-            from apps.app2_mfg.core.optiscaler_config import get_adaptive_default_dlss_preset
-            target_preset = "13" if get_adaptive_default_dlss_preset() == "M" else "11"
-        except Exception:
-            target_preset = "11"
 
     # d3d12.dll system path & dead-lock hardening
     if proxy_choice.lower() == "d3d12.dll":
@@ -2269,11 +1455,6 @@ def ensure_reshade_chinese_ini(
         sections["DX12"]["UseAspectRatioHeuristics"] = "1"
 
     update_ini_file_sections(ini_path, sections)
-    try:
-        preset_ini = ini_path.parent / "ReShadePreset.ini"
-        update_ini_file_sections(preset_ini, sections)
-    except Exception:
-        pass
 
 
 class DLSS5Injector:
@@ -2308,7 +1489,7 @@ class DLSS5Injector:
         target_dir: str,
         source_dir: Optional[str] = None,
         arch_choice: str = "auto",
-        hook_point: str = "0",
+        hook_point: Optional[str] = None,
         mode: str = "MODE_A",
         proxy_choice: str = "auto",
         mode_b_variant: str = "v15.1",
@@ -2325,7 +1506,7 @@ class DLSS5Injector:
             target_dir: Game executable directory
             source_dir: Plugin assets folder
             arch_choice: 'auto', 'rtx20_30_40', or 'rtx50'
-            hook_point: '0' (Upscaled), '2' (Present), or '1' (Before)
+            hook_point: Optional override ('0' Upscaled, '2' Present, '1' Before); None keeps native plugin default
             mode: 'MODE_A' (SF PLUS / ShortFuse native base) or 'MODE_B' (DLSS5 NR v15.1.0 base)
             proxy_choice: 'auto' or an allowed ReShade proxy DLL name
             graphics_api: Optional explicit graphics API ('dxgi'/'d3d9'/'d3d8'/'ddraw'/'opengl'/'vulkan')
@@ -2858,84 +2039,14 @@ class DLSS5Injector:
             if not is_clean_install or not (backup_dir / "ReShade.ini").exists():
                 manifest_data["injected_files"].append("ReShade.ini")
 
-            # 6.6 Write official RenoDX Presets folder and files with user My look preset and anti-stutter optimizations
-            preset_dir = td / "RenoDX" / "DLSS5" / "Presets"
-            preset_dir.mkdir(parents=True, exist_ok=True)
-            template_path = LOCAL_ASSETS_DIR / "presets" / "My look.ini"
-            if template_path.exists():
-                preset_text = template_path.read_text(encoding="utf-8")
-            else:
-                preset_text = (
-                    "[RenoDX DLSS5 preset]\n"
-                    "Name=My look\n"
-                    "Version=11.9.0\n"
-                    "ConfigVersion=11\n"
-                    "NREnabled=1\n"
-                    "NRPreset=My look\n"
-                    "NRHookPoint=0\n"
-                    "HookStage=0\n"
-                    "NRStyle=2\n"
-                    "Style=2\n"
-                    "NRPass2Preset=2\n"
-                    "NRModelVersion=1\n"
-                    "NRSkinStructure=0.500000\n"
-                    "SkinStructure=50\n"
-                    "Skin=50\n"
-                    "NRPass2Skin=-1\n"
-                    "NRResolutionScale=0.500000\n"
-                    "NRFollowInputRes=1\n"
-                    "NRIntensity=1\n"
-                    "NRLocalTone=1\n"
-                    "NRLocalStructure=1\n"
-                    "NRPasses=1\n"
-                    "NRModelLabEnabled=1\n"
-                    "NRLayersEnabled=1\n"
-                    "NeuralUplift=1\n"
-                    "NRVramBuffering=1\n"
-                    "VramBuffering=1\n"
-                    "DirectNeuralRenderingVramBuffering=1\n"
-                    "NRPresetGuides=0\n"
-                    "NRPresentAlways=0\n"
-                    "AlwaysPresent=0\n"
-                    "NRPresentNonBlocking=1\n"
-                    "NRRuntimePath=.\\nvngx_dlssnr.dll\n"
-                    "NRToggleKey=0,0,0,0\n"
-                    "NRPresetKey=0,0,0,0\n"
-                    "NRShotKey=0,0,0,0\n"
-                    "NRScreenshotKey=0,0,0,0\n"
-                    "NRPanelKey=0,0,0,0\n"
-                    "NRGpuTimers=0\n"
-                    "NRCostMeter=0\n"
-                    "NRDiagnostics=0\n"
-                    "NRCrashDump=0\n"
-                    "NREditTrace=0\n"
-                    "NRNormTrace=0\n"
-                    "NRUICorrection=0\n"
-                )
-            # Default hook point is Present (2)
-
-            try:
-                (preset_dir / "My look.ini").write_text(preset_text, encoding="utf-8")
-                (preset_dir / "Default.ini").write_text(preset_text.replace("Name=My look", "Name=Default"), encoding="utf-8")
-                (preset_dir / "Standard.ini").write_text(preset_text.replace("Name=My look", "Name=Standard"), encoding="utf-8")
-                reshade_preset_file = td / "ReShadePreset.ini"
-                reshade_preset_file.write_text(preset_text, encoding="utf-8")
-                try:
-                    update_ini_file_sections(reshade_preset_file, DEFAULT_DLSS5_INI_SECTIONS)
-                except Exception:
-                    pass
-
-                # Also synchronize AppData RenoDX presets so RenoDX loads user My look everywhere
-                appdata_reno_presets = Path(os.environ.get("LOCALAPPDATA", "")) / "RenoDX" / "DLSS5" / "Presets"
-                appdata_reno_presets.mkdir(parents=True, exist_ok=True)
-                (appdata_reno_presets / "My look.ini").write_text(preset_text, encoding="utf-8")
-                (appdata_reno_presets / "My look (2).ini").write_text(preset_text, encoding="utf-8")
-                (appdata_reno_presets / "Default.ini").write_text(preset_text.replace("Name=My look", "Name=Default"), encoding="utf-8")
-            except Exception:
-                pass
-
-            # Always apply selected hook point (defaults to 0: Upscaled mode)
-            sync_dlss5_hook_point(td, hook_point=hook_point)
+            # 6.6 Apply explicit hook point if requested, or enforce Upscaled ("0") only when coexisting with MFG
+            effective_hook_applied: Optional[str] = None
+            if hook_point is not None and str(hook_point).strip() != "":
+                effective_hook_applied = str(hook_point).strip()
+                sync_dlss5_hook_point(td, hook_point=effective_hook_applied)
+            elif has_mfg:
+                effective_hook_applied = "0"
+                sync_dlss5_hook_point(td, hook_point="0")
             if (td / "dlssg_sm86.ini").exists():
                 try:
                     from apps.app2_mfg.core.ini_sync import IniConfigManager
@@ -2981,8 +2092,6 @@ class DLSS5Injector:
                         opti_ini.write_text("\n".join(new_lines).strip() + "\n", encoding="utf-8")
                     except Exception:
                         pass
-            manifest_data["injected_files"].append("RenoDX")
-            manifest_data["injected_files"].append("ReShadePreset.ini")
 
             # 6.7 Synchronize AppData DLSS-NR runtime cache to prevent loading obsolete 310.8 kernels
             try:
@@ -3103,7 +2212,11 @@ class DLSS5Injector:
             "2": "呈现 (Present · 画面呈现交换链 · 纯画质)",
             "1": "之前 (Before · 原生渲染阶段)"
         }
-        hook_disp = hook_label_map.get(str(hook_point), f"模式 {hook_point}")
+        hook_disp = (
+            hook_label_map.get(effective_hook_applied, f"模式 {effective_hook_applied}")
+            if effective_hook_applied is not None
+            else "插件默认（不覆盖）"
+        )
         hotkey_disp = vk_to_label(manifest_data.get("overlay_vk"), "reshade")
         return True, (
             f"✅ DLSS 5 插件已成功注入至游戏目录！\n\n"
@@ -3112,9 +2225,8 @@ class DLSS5Injector:
             f"• 扩展插件: {Path(addon_src).name} ({mode_conf['short_name']})\n"
             f"• 注入模式: {mode_conf['title']}\n"
             f"• 神经网络: {arch_label} ({round(os.path.getsize(nr_src)/(1024*1024), 1)} MB)\n"
-            f"• 调优配置: 预设[My look已载入] · 挂钩点[{hook_disp}] · 皮肤[{DEFAULT_NR_SKIN_PERCENT}%] · 风格[模型 C] · 版本[新版] · 分辨率[匹配游戏]\n"
-            f"• 体验优化: 面板快捷键[{hotkey_disp}] · 显存缓冲[精简模式，防OOM爆显存] · 运行库路径[强制本地锁定]\n"
-            f"• 防闪退加固: Upscaled时序解耦 · 显存精简防爆 · 多帧生成动态槽位协同避让\n"
+            f"• 参数配置: 插件原生默认（不写入自定义预设，进游戏可在面板内自由调节） · 挂钩点[{hook_disp}]\n"
+            f"• 体验优化: 面板快捷键[{hotkey_disp}] · 运行库路径[强制本地锁定]\n"
             f"{coex_lines}\n"
             f"🎮 【进游戏体验指南】：\n"
             f"1. 启动游戏，在画面设置中确保开启【DirectX 12】与【DLSS 超分辨率】；\n"

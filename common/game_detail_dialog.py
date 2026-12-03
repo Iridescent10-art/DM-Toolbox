@@ -511,7 +511,8 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
         hook_lbl = CaptionLabel("运行挂钩阶段 (Hook)", self.d5_card)
         hook_row.addWidget(hook_lbl, 0)
         self.combo_dlss5_hook = self._make_compact_combo(self.d5_card)
-        self.combo_dlss5_hook.addItem("之后 (Upscaled · 推荐)", userData="0")
+        self.combo_dlss5_hook.addItem("插件默认（不覆盖 · 推荐）", userData="")
+        self.combo_dlss5_hook.addItem("之后 (Upscaled)", userData="0")
         self.combo_dlss5_hook.addItem("之前 (Render 渲染前)", userData="1")
         self.combo_dlss5_hook.addItem("后处理前 (Pre-Post)", userData="2")
         self.combo_dlss5_hook.addItem("后处理后 (Post-Process)", userData="3")
@@ -1175,7 +1176,7 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
         gfx_api = self.combo_graphics_api.currentData() or "dxgi"
         proxy = self.combo_dlss5_proxy.currentData() or "auto"
         arch = self.combo_dlss5_arch.currentData() or "auto"
-        hook = self.combo_dlss5_hook.currentData() or "0"
+        hook = self.combo_dlss5_hook.currentData() or None
         overlay_vk = self._reshade_hotkey_vk
         save_game_prefs(self.game.target_dir, graphics_api=gfx_api, proxy_dll=proxy)
 

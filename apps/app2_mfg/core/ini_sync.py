@@ -1049,9 +1049,6 @@ class IniConfigManager:
             "DirectNeuralRenderingPresentMode": always_pres,
             "NRPresentAlways": always_pres,
             "AlwaysPresent": always_pres,
-            "NRFollowInputRes": "1",
-            "NRResolutionScale": "0.500000",
-            "ResolutionScale": "0.500000",
             "NeuralUplift": "1",
             "NRVramBuffering": "1",
             "VramBuffering": "1",
@@ -1063,10 +1060,8 @@ class IniConfigManager:
         if reshade_ini.exists():
             sections_to_update = {
                 "RenoDX.DLSS5": hook_updates,
-                "RenoDX DLSS5 preset": hook_updates,
                 "RenoDX": hook_updates,
                 "DLSSNR": hook_updates,
-                "RenoDX-My look": hook_updates,
                 "DLSS5": hook_updates,
                 "DLSS5-NR": hook_updates
             }
@@ -1205,16 +1200,13 @@ class IniConfigManager:
             "FrameGenMultiplier": str(force_mult),
         }
 
-        # Safe DLSS 5 hook avoidance config (preserves Hook Point Present 2)
+        # Safe DLSS 5 hook avoidance config (preserves coexistence without visual preset overrides)
         dlss5_hooks = {
             "EnableHooks": "2",
             "RuntimeSelectionMode": "1",
             "HDRCompatibilityMode": "0",
             "NRRuntimePath": r".\nvngx_dlssnr.dll",
             "NRHookPoint": "0",
-            "NRStyle": "2",
-            "NRPass2Preset": "2",
-            "NRSkinStructure": "0.500000",
             "NRPresentNonBlocking": "1",
             "NRVramBuffering": "1"
         }
@@ -1530,6 +1522,8 @@ class IniConfigManager:
         }
         ok3 = cls.write_ini_sections(target / "RTX40MFG-UI.ini", overlay_updates)
 
+        if has_dlss5_a:
+            cls.sync_dlss5_hook_point(target, hook_point="0")
 
         return ok1 or ok2 or ok3
 

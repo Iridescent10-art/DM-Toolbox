@@ -637,7 +637,7 @@ class DLSS5MainWindow(DMBaseWindow):
         )
         self.combo_mode_b_variant.setToolTip(
             "DLSS5 NR v15.3.0 为当前随包版本：64 位宿主 + 预设库/对比/多 pass；\n"
-            "默认注入面部（角色 / 皮肤）重构强度 50%。"
+            "按插件原生默认参数注入，进游戏可在面板内自由调节。"
         )
         self.combo_mode_b_variant.setCurrentIndex(0)
         self.combo_mode_b_variant.setVisible(False)
@@ -1101,7 +1101,7 @@ class DLSS5MainWindow(DMBaseWindow):
         # Guidance text
         lbl_guide = QLabel(
             "【默认设置与还原保障】\n"
-            "1. 默认调优预设：注入已自动配置实机调优参数（风格[模型 C] · 版本[新版] · 分辨率[匹配游戏] · 挂钩[之后/Upscaled · 超分之后 · 防闪退防卡死] · 显存缓冲[最小/Minimal · 极致节省显存] · 预设[My look]）；\n"
+            "1. 默认纯净注入：按插件原生默认参数注入，不写入任何自定义预设，仅配置简体中文界面与呼出快捷键；\n"
             "2. 启动游戏：请在游戏图形设置中开启【DirectX 12】与【DLSS 超分辨率】；\n"
             "3. 游戏内呼出：按键盘【Home】键呼出中文面板，按【F6】键可实时开关 DLSS 5 神经重构；\n"
             "4. 彻底还原：点击【一键卸载与彻底还原】将深度净化 RHI/ReShade/DLSS 5/runtime 全套残留，100% 恢复游戏原生纯净环境。"
@@ -1443,7 +1443,7 @@ class DLSS5MainWindow(DMBaseWindow):
                 }
             """)
         elif mode == "MODE_B":
-            self.lbl_mode_hint.setText("模式 B：DLSS5 NR v15.3.0（Lecram 新版）· 自动部署 dlss5-nr.addon64 + dlss5-nr-host 宿主 · 默认面部重构 50% · 进游戏按 Home 打开 NR 面板")
+            self.lbl_mode_hint.setText("模式 B：DLSS5 NR v15.3.0（Lecram 新版）· 自动部署 dlss5-nr.addon64 + dlss5-nr-host 宿主 · 原生默认参数 · 进游戏按 Home 打开 NR 面板")
             self.lbl_mode_hint.setStyleSheet("""
                 QLabel {
                     color: #0284c7;
@@ -1982,7 +1982,7 @@ class DLSS5MainWindow(DMBaseWindow):
             target_dir=self.selected_game.target_dir,
             source_dir=str(self.active_source_dir),
             arch_choice=arch_choice,
-            hook_point=chosen_hook,
+            hook_point=None,
             mode=chosen_mode,
             proxy_choice=chosen_proxy,
             mode_b_variant=(

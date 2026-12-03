@@ -6,7 +6,7 @@ App 6 Fluent Page: DLSS 5 神经重构 (dlss5_page)
 - 与 app2_mfg 共享游戏库（GameCacheManager）并双向同步选中与状态
 - 多底座切换（模式 A SF PLUS 4.2.0 / 模式 B DLSS5 NR v15.3.0 / 模式 C GITC Uplift）
 - 代理槽位选择（auto / dxgi.dll / d3d12.dll / d3d11.dll / ReShade64.dll 延时挂载监听）
-- 默认面部重构 50% 调优预设（显存缓冲默认精简模式）
+- 纯净插件默认注入（不写入自定义预设，仅配置简体中文面板与快捷键）
 - 离线挂钩模式控制台（之后 Upscaled / 呈现 Present / 之前 Before，免启动游戏即时改写）
 - 扩展兼容补丁（REFramework / GTA5 红字 / ACE 代理签名 / 地平线 6 RNE）
 - 云端模型升级、镜像测速、本地导入与无损还原（含 PE 依赖自愈）
@@ -358,7 +358,7 @@ class DLSS5ModulePage(DMModulePage):
         self.card_mode = DMComboSettingCard(
             FIF.DEVELOPER_TOOLS,
             "DLSS 5 注入底座模式",
-            "模式 B (默认推荐) 自动部署面部重构 50% 预设；模式 A 为 SF PLUS 原生底座；模式 C 全 API 通用",
+            "模式 B (默认推荐) 为 Lecram 64 位宿主；模式 A 为 SF PLUS 原生底座；模式 C 全 API 通用（均按插件原生默认注入）",
             parent=self.grp_base,
         )
         self.card_mode.comboBox.setMinimumWidth(340)
@@ -471,8 +471,8 @@ class DLSS5ModulePage(DMModulePage):
         h_col.addLayout(h_row)
 
         lbl_hook_desc = CaptionLabel(
-            "默认调优预设：模型 C / 新版 / 分辨率匹配游戏 / 挂钩 Upscaled / 显存缓冲 Minimal / 面部重构强度 50%。"
-            "若游戏因挂钩冲突闪退，直接切换为「之后 (Upscaled)」并点击右侧离线应用即可免启动修复。"
+            "默认按插件原生默认注入，不写入预设覆盖。"
+            "若游戏因挂钩冲突闪退，可在此手动切换为「之后 (Upscaled)」并点击右侧离线应用，免启动修复。"
             "游戏内按 Home 打开面板，按 F6 实时开关神经重构。",
             hook_card,
         )
@@ -980,7 +980,6 @@ class DLSS5ModulePage(DMModulePage):
         mode = self._current_mode()
         proxy = self.card_proxy.comboBox.currentData() or "auto"
         arch = self.card_arch.comboBox.currentData() or "auto"
-        hook = self.combo_hook_point.currentData() or "0"
         lecram_fg = bool(self.sw_lecram_fg.isChecked()) if mode == "MODE_B" else None
         target_dir = self.selected_game.target_dir
         src_dir = str(self.active_source_dir)
@@ -993,7 +992,7 @@ class DLSS5ModulePage(DMModulePage):
                 target_dir=target_dir,
                 source_dir=src_dir,
                 arch_choice=arch,
-                hook_point=hook,
+                hook_point=None,
                 mode=mode,
                 proxy_choice=proxy,
                 mode_b_variant="v15.1",

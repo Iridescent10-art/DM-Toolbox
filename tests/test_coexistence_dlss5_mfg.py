@@ -241,17 +241,15 @@ def test_assertion_3_addon_mounting_and_ini_syntax():
         assert "renodx-dlss.addon64" not in load_main, "DLSS 5 插件严禁加入 LoadFromDllMain (避免 Loader Lock 导致 Error 1114/0xc0000005)"
         assert "renodx-mfgunlock.addon64" in load_main, f"LoadFromDllMain 必须包含模式 B 插件！实际为: '{load_main}'"
 
-        # 5. 校验 DLSS 5 预设参数未被破坏
+        # 5. 校验 DLSS 5 共存挂钩参数未被破坏
         assert cp.has_section("RenoDX.DLSS5"), "应包含 [RenoDX.DLSS5] 节点"
         nr_hook = cp.get("RenoDX.DLSS5", "NRHookPoint", fallback="")
         assert nr_hook == "0", f"DLSS 5 挂钩点必须为 之后/Upscaled 模式 (0)，实际为: {nr_hook}"
-        nr_style = cp.get("RenoDX.DLSS5", "NRStyle", fallback="")
-        assert nr_style == "2", f"DLSS 5 风格必须为模型 C (2)，实际为: {nr_style}"
 
         print(f"   [PASS] ReShade.ini 语法合规性校验 100% 通过:")
         print(f"          - [ADDON] LoadFromDllMain = {load_main}")
         print(f"          - 双 Addon 共存就绪: {dlss5_addon.name} ({round(dlss5_addon.stat().st_size/(1024*1024), 2)} MB) + {mfg_addon.name}")
-        print(f"          - DLSS 5 参数守恒: Preset='{cp.get('RenoDX.DLSS5', 'CurrentPreset', fallback='My look')}', NRHookPoint={nr_hook}, NRStyle={nr_style}")
+        print(f"          - DLSS 5 挂钩守恒: NRHookPoint={nr_hook}")
 
 
 def test_assertion_4_model_and_dependency_completeness():
@@ -511,12 +509,6 @@ def test_assertion_6_mode_c_dlss5_coexistence_and_synergy():
         assert cp_reshade.get("RenoDX.DLSS5", "DirectNeuralRenderingPresentMode", fallback="") == "0", "DirectNeuralRenderingPresentMode 必须为 '0'"
         assert cp_reshade.get("RenoDX.DLSS5", "NRPresentAlways", fallback="") == "0", "NRPresentAlways 必须为 '0'"
 
-        preset_mylook_a = game_dir_a / "RenoDX" / "DLSS5" / "Presets" / "My look.ini"
-        assert preset_mylook_a.exists(), "My look.ini 独立预设文件应存在"
-        txt_mylook = preset_mylook_a.read_text(encoding="utf-8")
-        assert "NRHookPoint=0" in txt_mylook, "预设文件中 NRHookPoint 必须为 '0'"
-        assert "HookStage=0" in txt_mylook, "预设文件中 HookStage 必须为 '0'"
-
         # 验证 4: 只要存在 DLSS 5，就必须清理 fakenvapi（任何显卡架构）
         assert not (game_dir_a / "fakenvapi.dll").exists(), "DLSS 5 共存态下严禁部署 fakenvapi.dll"
         assert not (game_dir_a / "fakenvapi.ini").exists(), "DLSS 5 共存态下严禁部署 fakenvapi.ini"
@@ -754,16 +746,9 @@ def test_assertion_9_mode_a_dlss5_coexistence_and_synergy():
         assert cp.get("RenoDX.DLSS5", "NRHookPoint", fallback="") == "0", "DLSS 5 默认 NRHookPoint 为 '0' (Upscaled 模式)"
         assert cp.get("RenoDX.DLSS5", "HookStage", fallback="") == "0"
         assert cp.get("RenoDX.DLSS5", "NRPresentAlways", fallback="") == "0", "NRPresentAlways 默认为 '0'"
-        assert cp.get("RenoDX.DLSS5", "NRFollowInputRes", fallback="") == "1", "NRFollowInputRes 必须为 '1' (匹配游戏)"
-        assert cp.get("RenoDX.DLSS5", "NRResolutionScale", fallback="") == "0.500000"
 
-        # 4. 校验 RenoDX/DLSS5/Presets/My look.ini 独立预设
-        my_look_file = game_dir / "RenoDX" / "DLSS5" / "Presets" / "My look.ini"
-        assert my_look_file.exists()
-        txt_mylook = my_look_file.read_text(encoding="utf-8")
-        assert "NRHookPoint=0" in txt_mylook
-        assert "NRPresentAlways=0" in txt_mylook
-        assert "NRFollowInputRes=1" in txt_mylook
+        # 4. 校验不生成自定义预设目录与文件
+        assert not (game_dir / "RenoDX" / "DLSS5" / "Presets" / "My look.ini").exists()
 
         # 5. 执行卸载还原：模式 A 自动从 version.dll 恢复回退为 dxgi.dll 独立代理
         ok_res, _ = DLSS5Injector.restore(str(game_dir))

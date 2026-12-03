@@ -29,7 +29,6 @@
 | 文件 | 是否随源码提供 | 说明 |
 |---|---|---|
 | `dxgi.dll` | ✅ | ReShade 6.8 64-bit 渲染底座（DLSS 5 / RenoDX Addon 宿主） |
-| `presets/My look.ini` | ✅ | 默认预设模板（面部 / 皮肤重构强度默认 50%） |
 | `tools/RHI-Setup.exe` | ❌（可另行下载） | ReShade HDR Installer 安装器 |
 
 从源码运行时的获取方式：

@@ -153,10 +153,12 @@ def test_phase3_mode_a_and_mode_b_injection_lifecycle():
         assert not (game_dir / "nvngx_dlssnr.dll").exists()
 
 
-def test_phase4_ui_elements_and_default_behavior():
+def test_phase4_ui_elements_and_default_behavior(monkeypatch):
     """Tests UI components, banner text, mode switching, and default policy."""
     os.environ["QT_QPA_PLATFORM"] = "offscreen"
     from PySide6.QtWidgets import QApplication
+    from apps.app2_mfg.core.game_cache import GameCacheManager
+    monkeypatch.setattr(GameCacheManager, "get_cached_games", staticmethod(lambda: ([], None)))
     app = QApplication.instance() or QApplication(sys.argv)
 
     from apps.app6_dlss5.app import DLSS5MainWindow
@@ -210,8 +212,8 @@ def test_phase4_ui_elements_and_default_behavior():
 
 def test_mode_a_figure1_parameters_and_mode_b_f12_hotkey():
     """
-    Verifies that injecting Mode A writes the exact default parameters shown in Figure 1,
-    and injecting Mode B writes KeyOverlay=123,0,0,0 (F12).
+    Verifies that Mode A writes KeyOverlay=36,0,0,0 and nvngx_dlssnr.ini EnableNR=1,
+    and neither Mode A nor Mode B default injection writes custom preset sections or preset files.
     """
     with tempfile.TemporaryDirectory() as tmpdir:
         game_dir = Path(tmpdir) / "bin"
@@ -238,63 +240,14 @@ def test_mode_a_figure1_parameters_and_mode_b_f12_hotkey():
         cp_nr.read(nr_ini, encoding="utf-8")
         assert cp_nr.get("DLSSNR_Proxy", "EnableNR", fallback="") == "1"
 
-        # Check real game-generated sections [RENODX-DLSS] and [RENODX-DLSS-preset1]
-        assert cp.has_section("RENODX-DLSS"), "Must have [RENODX-DLSS] section"
-        assert cp.get("RENODX-DLSS", "DirectNeuralRenderingHookStage") == "1"
-        assert cp.has_section("RENODX-DLSS-preset1"), "Must have [RENODX-DLSS-preset1] section"
-        sec_renodx_p1 = cp["RENODX-DLSS-preset1"]
-        assert sec_renodx_p1.get("DirectNeuralRenderingStyle") == "2"
-        assert sec_renodx_p1.get("DirectNeuralRenderingAutoMask") == "1"
-        assert sec_renodx_p1.get("DirectNeuralRenderingSkinStructureStrength") == "0.5"
-        assert sec_renodx_p1.get("DirectNeuralRenderingProcessingScale") == "100"
-        assert sec_renodx_p1.get("DirectNeuralRenderingFilterDomain") == "0"
-        assert sec_renodx_p1.get("DirectNeuralRenderingPreset") == "2"
-
-        # Check native renodx-dlss.addon64 required sections [renodx] and [renodx-preset1]
-        assert cp.has_section("renodx"), "Must have lowercase [renodx] section for FNV-1a lookup"
-        assert cp.get("renodx", "Preset") == "1", "Preset in [renodx] must be '1' (Preset #1), not 'My look'"
-        assert cp.get("renodx", "DirectNeuralRenderingStatus") == "1"
-
-        assert cp.has_section("renodx-preset1"), "Must have [renodx-preset1] section"
-        sec_preset1 = cp["renodx-preset1"]
-        assert sec_preset1.get("DirectNeuralRenderingStyle") == "2"
-        assert sec_preset1.get("DirectNeuralRenderingAutoMask") == "1"
-        assert sec_preset1.get("DirectNeuralRenderingSkinStructureStrength") == "0.500000"
-        assert sec_preset1.get("DirectNeuralRenderingFilterDomain") == "0"
-        assert sec_preset1.get("DirectNeuralRenderingIntensity") == "1.000000"
-
-        # Check that ReShadePreset.ini also received the sections
-        preset_ini = game_dir / "ReShadePreset.ini"
-        assert preset_ini.exists()
-        cp_preset = configparser.ConfigParser(interpolation=None, strict=False)
-        cp_preset.read(preset_ini, encoding="utf-8")
-        assert cp_preset.has_section("renodx")
-        assert cp_preset.has_section("renodx-preset1")
-
-        # Check Figure 1 settings in [RenoDX DLSS]
-        assert cp.has_section("RenoDX DLSS")
-        sec_a = cp["RenoDX DLSS"]
-        assert sec_a.get("OptionsMode") == "0"  # DLSS-NR
-        assert sec_a.get("DirectNeuralRenderingIntensity") == "1.000000"  # Overall Intensity: 1.00
-        assert sec_a.get("DirectNeuralRenderingStyle") == "2"  # Model: Model C
-        assert sec_a.get("DirectNeuralRenderingLocalStructureStrength") == "1.000000"  # Structure Intensity: 1.00
-        assert sec_a.get("DirectNeuralRenderingLocalToneStrength") == "1.000000"  # Tone Intensity: 1.00
-        assert sec_a.get("DirectNeuralRenderingAutoMask") == "1"  # Character Mask: On
-        assert sec_a.get("DirectNeuralRenderingSkinStructureStrength") == "0.500000"  # Character Intensity: 50%
-        assert sec_a.get("DirectNeuralRenderingProcessingScale") == "100.000000"  # Resolution Scale: 100%
-        assert sec_a.get("DirectNeuralRenderingFilterDomain") == "0"  # Scaling Domain: scRGB-nl
-        assert sec_a.get("DirectNeuralRenderingDownsampleFilter") == "0"  # Downsample Filter: Area
-        assert sec_a.get("DirectNeuralRenderingUpsampleFilter") == "0"  # Upsample Filter: Bilinear
-        assert sec_a.get("DirectNeuralRenderingScaleReconstruction") == "0"  # Scale Reconstruction: RGB residual
-        assert sec_a.get("DirectNeuralRenderingPreset") == "2"  # Preset: Preset B
-        assert sec_a.get("DirectNeuralRenderingEncoding") == "0"  # Encoding: Auto
-        assert sec_a.get("DirectNeuralRenderingSignalEncoding") == "0"  # NR Signal Encoding: sRGB
-        assert sec_a.get("DirectNeuralRenderingDiffuseWhiteNits") == "100.000000"  # Diffuse White (nits): 100
-        assert sec_a.get("DirectNeuralRenderingBlockHudless") == "0"  # Block Hudless: Off
-        assert sec_a.get("DirectNeuralRenderingExposure") == "1.000000"  # Exposure: 1.00x
-        assert sec_a.get("DirectNeuralRenderingExposureMode") == "1"  # Use Exposure Value: On
-        assert sec_a.get("DirectNeuralRenderingModelCorrections") == "0"  # Model Corrections: Off
-        assert sec_a.get("DirectNeuralRenderingReuseDlssUpscalingResources") == "0"  # Never
+        # Verify no preset sections or preset files are written on default Mode A injection
+        for forbidden_sec in ("RENODX-DLSS-preset1", "renodx-preset1", "RenoDX DLSS5 preset", "RenoDX-My look"):
+            assert not cp.has_section(forbidden_sec), f"Default injection must not write preset section [{forbidden_sec}]"
+        txt_a = reshade_ini.read_text(encoding="utf-8")
+        assert "NRSkinStructure" not in txt_a
+        assert "NRStyle=" not in txt_a
+        assert not (game_dir / "ReShadePreset.ini").exists()
+        assert not (game_dir / "RenoDX" / "DLSS5" / "Presets").exists()
 
         # Inject Mode B
         ok_b, _ = DLSS5Injector.inject(str(game_dir), arch_choice="auto", mode="MODE_B")
@@ -308,12 +261,14 @@ def test_mode_a_figure1_parameters_and_mode_b_f12_hotkey():
         assert (game_dir / "dlss5-nr-host" / "nr-host64.exe").exists()
         assert (game_dir / "dlss5-nr-host" / "ReShade64.dll").exists()
 
-        # 默认注入的面部（角色 / 皮肤）参数必须为 50%
-        sec_b = cp_b["RenoDX.DLSS5"]
-        assert sec_b.get("NRSkinStructure") == "0.500000"
-        assert sec_b.get("SkinStructure") == "50"
-        assert sec_b.get("Skin") == "50"
-        assert sec_b.get("NRPass2Skin") == "-1"
+        # Verify no preset sections or preset files are written on default Mode B injection
+        for forbidden_sec in ("RENODX-DLSS-preset1", "renodx-preset1", "RenoDX DLSS5 preset", "RenoDX-My look"):
+            assert not cp_b.has_section(forbidden_sec), f"Default Mode B injection must not write preset section [{forbidden_sec}]"
+        txt_b = reshade_ini.read_text(encoding="utf-8")
+        assert "NRSkinStructure" not in txt_b
+        assert "NRStyle=" not in txt_b
+        assert not (game_dir / "ReShadePreset.ini").exists()
+        assert not (game_dir / "RenoDX" / "DLSS5" / "Presets").exists()
 
 
 def test_hook_point_dual_mode_synchronization():
@@ -337,7 +292,6 @@ def test_hook_point_dual_mode_synchronization():
         cp.read(game_dir / "ReShade.ini", encoding="utf-8")
         assert cp.get("RENODX-DLSS", "DirectNeuralRenderingHookStage") == "1"
         assert cp.get("renodx", "DirectNeuralRenderingHookStage") == "1"
-        assert cp.get("renodx-preset1", "DirectNeuralRenderingHookStage") == "1"
         assert cp.get("RenoDX DLSS", "DirectNeuralRenderingHookStage") == "1"  # Upscaled in Mode A
         assert cp.get("RenoDX.DLSS5", "NRHookPoint") == "0"  # Upscaled in Mode B
 
@@ -351,7 +305,6 @@ def test_hook_point_dual_mode_synchronization():
         cp.read(game_dir / "ReShade.ini", encoding="utf-8")
         assert cp.get("RENODX-DLSS", "DirectNeuralRenderingHookStage") == "2"
         assert cp.get("renodx", "DirectNeuralRenderingHookStage") == "2"
-        assert cp.get("renodx-preset1", "DirectNeuralRenderingHookStage") == "2"
         assert cp.get("RenoDX DLSS", "DirectNeuralRenderingHookStage") == "2"  # Present in Mode A
         assert cp.get("RenoDX.DLSS5", "NRHookPoint") == "2"  # Present in Mode B
 
@@ -364,7 +317,6 @@ def test_hook_point_dual_mode_synchronization():
         cp.read(game_dir / "ReShade.ini", encoding="utf-8")
         assert cp.get("RENODX-DLSS", "DirectNeuralRenderingHookStage") == "0"
         assert cp.get("renodx", "DirectNeuralRenderingHookStage") == "0"
-        assert cp.get("renodx-preset1", "DirectNeuralRenderingHookStage") == "0"
         assert cp.get("RenoDX DLSS", "DirectNeuralRenderingHookStage") == "0"  # Render in Mode A
         assert cp.get("RenoDX.DLSS5", "NRHookPoint") == "1"  # Render in Mode B
 

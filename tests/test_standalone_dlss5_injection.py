@@ -72,34 +72,26 @@ def test_standalone_injection_and_restoration():
         assert stat_after["has_addon"], "应包含 DLSS 5 addon64"
         assert stat_after["has_runtime"], "应包含 nvngx_dlssnr.dll"
 
-        # Check ReShade.ini Chinese UI and screenshot-matched default parameters
+        # Check ReShade.ini Chinese UI without preset overrides
         reshade_ini = mock_game_dir / "ReShade.ini"
         assert reshade_ini.exists(), "ReShade.ini 应自动创建"
         ini_content = reshade_ini.read_text(encoding="utf-8")
         assert "Language=zh-CN" in ini_content, "应配置中文界面"
         assert "msyh.ttc" in ini_content, "应配置雅黑字体"
         assert "TutorialProgress=4" in ini_content, "应跳过教程"
-        assert "ConfigVersion=11" in ini_content, "应配置 Schema 11 版本防止被重置为 stock"
-        assert "CurrentPreset=My look" in ini_content, "应设置预设为 My look"
-        assert "NRStyle=2" in ini_content, "NRStyle 应为模型 C (2)"
-        assert "NRPass2Preset=2" in ini_content, "NRPass2Preset 应为新版 (2)"
-        assert ("NRHookPoint=0" in ini_content or "HookStage=0" in ini_content), "NRHookPoint 挂钩点默认应为 Upscaled 模式 (0)"
-        assert ("NRVramBuffering=1" in ini_content or "VramBuffering=1" in ini_content), "显存缓冲应为精简模式 (1)"
-        assert ("NRSkinStructure=0.500000" in ini_content or "SkinStructure=50" in ini_content), "NRSkinStructure 皮肤结构默认应为 50% (0.500000)"
-        assert "NRFollowInputRes=1" in ini_content, "应启用匹配游戏分辨率"
-        assert "[RenoDX DLSS5 preset]" in ini_content, "应包含预设专有段 [RenoDX DLSS5 preset]"
+        assert "My look" not in ini_content, "默认注入不应写入 My look 预设"
+        assert "NRStyle=" not in ini_content, "默认注入不应写入 NRStyle 预设"
+        assert "NRSkinStructure" not in ini_content, "默认注入不应写入 NRSkinStructure 预设"
+        assert "[RenoDX DLSS5 preset]" not in ini_content, "默认注入不应写入 [RenoDX DLSS5 preset]"
+        assert "[RENODX-DLSS-preset1]" not in ini_content, "默认注入不应写入 [RENODX-DLSS-preset1]"
 
-        # Check RenoDX Presets folder and files
-        preset_file = mock_game_dir / "RenoDX" / "DLSS5" / "Presets" / "My look.ini"
-        assert preset_file.exists(), "RenoDX 独立预设文件 My look.ini 应自动生成"
-        preset_txt = preset_file.read_text(encoding="utf-8")
-        assert ("NRHookPoint=0" in preset_txt or "HookStage=0" in preset_txt), "预设中挂钩点默认应为 Upscaled 模式 (0)"
-        assert ("NRVramBuffering=1" in preset_txt or "VramBuffering=1" in preset_txt), "预设中显存缓冲应为精简模式 (1)"
-        assert "NRStyle=2" in preset_txt, "预设中风格应为模型 C (2)"
-        assert "NRPass2Preset=2" in preset_txt, "预设中版本应为新版 (2)"
-        assert ("NRSkinStructure=0.500000" in preset_txt or "SkinStructure=50" in preset_txt), "预设中皮肤默认应为 50% (0.500000)"
+        # Preset files must NOT be generated on default injection
+        assert not (mock_game_dir / "RenoDX" / "DLSS5" / "Presets" / "My look.ini").exists(), "默认注入不应生成 My look.ini"
+        assert not (mock_game_dir / "ReShadePreset.ini").exists(), "默认注入不应生成 ReShadePreset.ini"
+        assert stat_after["hook_point"] == "", "默认注入不覆盖挂钩点"
+        assert "插件默认" in stat_after["hook_point_label"], "状态应显示插件默认"
 
-        print("   [PASS] 注入成功且所有文件、独立预设及 Schema 11 调参配置正确落盘")
+        print("   [PASS] 注入成功且纯默认参数、中文界面及无预设落盘校验通过")
 
         # Test direct hook point switching without re-injection
         print("   -> 测试在应用内直接修改并同步挂钩模式...")
