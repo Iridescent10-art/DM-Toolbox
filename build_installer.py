@@ -211,6 +211,17 @@ def step2_assemble_staging_tree():
     # PIL
     shutil.copytree(PYTHON_SYS_DIR / "Lib" / "site-packages" / "PIL", sp_dest / "PIL", ignore=ignore_pycache)
 
+    # numpy & numpy.libs (用于 app5_jxr 16-bit HDR PNG 与高光曲线向量化处理)
+    def ignore_numpy_tests(path, names):
+        return [n for n in names if n in ("__pycache__", "tests")]
+
+    numpy_src = PYTHON_SYS_DIR / "Lib" / "site-packages" / "numpy"
+    if numpy_src.exists():
+        shutil.copytree(numpy_src, sp_dest / "numpy", ignore=ignore_numpy_tests)
+    numpy_libs_src = PYTHON_SYS_DIR / "Lib" / "site-packages" / "numpy.libs"
+    if numpy_libs_src.exists():
+        shutil.copytree(numpy_libs_src, sp_dest / "numpy.libs", ignore=ignore_pycache)
+
     # pefile & ordlookup (用于游戏 PE 导入表分析，保护原生 XeSS/XeFG 依赖)
     pefile_src = PYTHON_SYS_DIR / "Lib" / "site-packages" / "pefile.py"
     if pefile_src.exists():
@@ -289,7 +300,7 @@ def step3_validate_runtime():
             "import common.fluent_dialogs; import apps.app2_mfg.fluent_dialogs;"
             "import common.wallpaper_manager; import apps.app2_mfg.gui_qt;"
             "import common.addon_updater_core; import common.incremental_updater; import common.app_updater; import common.game_detail_dialog; import apps.app6_dlss5.engine.updater; import apps.app6_dlss5.engine.patches; import apps.app6_dlss5.engine.graphics_probe; import apps.app6_dlss5.app;"
-            "import pefile; import ordlookup;"
+            "import pefile; import ordlookup; import numpy;"
             "print('VERIFIED_OK');"
         )
         res = subprocess.run([str(test_rt_py), "-c", test_code], capture_output=True, text=True, env=clean_env)

@@ -6,7 +6,7 @@ App 6 Fluent Page: DLSS 5 神经重构 (dlss5_page)
 - 与 app2_mfg 共享游戏库（GameCacheManager）并双向同步选中与状态
 - 多底座切换（模式 A SF PLUS 4.2.0 / 模式 B DLSS5 NR v15.3.0 / 模式 C GITC Uplift）
 - 代理槽位选择（auto / dxgi.dll / d3d12.dll / d3d11.dll / ReShade64.dll 延时挂载监听）
-- 显存预算守卫（NR VRAM Guard + 余量）与默认面部重构 50% 调优预设
+- 默认面部重构 50% 调优预设（显存缓冲默认精简模式）
 - 离线挂钩模式控制台（之后 Upscaled / 呈现 Present / 之前 Before，免启动游戏即时改写）
 - 扩展兼容补丁（REFramework / GTA5 红字 / ACE 代理签名 / 地平线 6 RNE）
 - 云端模型升级、镜像测速、本地导入与无损还原（含 PE 依赖自愈）
@@ -85,9 +85,6 @@ from apps.app6_dlss5.engine.injector import (
     DLSS5_PROXY_SLOTS,
     detect_game_render_api,
     DLSS5DelayedInjector,
-    load_nr_vram_settings,
-    save_nr_vram_settings,
-    sync_nr_vram_settings,
 )
 from apps.app6_dlss5.engine.updater import (
     DLSS5ModelUpdater,
@@ -186,7 +183,6 @@ class DLSS5ModulePage(DMModulePage):
         self._remote_catalogs: Dict[str, List[Dict[str, Any]]] = {}
         self._state_tip: Optional[StateToolTip] = None
         self._sub_pages: Dict[str, QWidget] = {}
-        self._syncing_vram = False
 
         self._signals = _DLSS5Signals(self)
         self._signals.scan_done.connect(self._on_scan_done)
@@ -301,7 +297,7 @@ class DLSS5ModulePage(DMModulePage):
         return page
 
     # ------------------------------------------------------------------
-    # Tab 2: Base Mode, Proxy Slot, NR Model & VRAM Guard
+    # Tab 2: Base Mode, Proxy Slot & NR Model
     # ------------------------------------------------------------------
     def _build_inject_tab(self) -> QWidget:
         page = QWidget(self.sub_stack)
@@ -416,26 +412,6 @@ class DLSS5ModulePage(DMModulePage):
         )
         self.card_lecram_rt.clicked.connect(self._prepare_lecram_rt)
         self.grp_base.addSettingCard(self.card_lecram_rt)
-
-        self.sw_vram_guard = SwitchSettingCard(
-            FIF.CERTIFICATE,
-            "NR 显存预算守卫（防 4K + 多帧生成 TDR 闪退）",
-            "显存不足时自动降档 NR 负载，防止驱动超时 (0x141)",
-            parent=self.grp_base,
-        )
-        self.sw_vram_guard.checkedChanged.connect(self._on_vram_settings_changed)
-        self.grp_base.addSettingCard(self.sw_vram_guard)
-
-        self.card_vram_margin = DMComboSettingCard(
-            FIF.PIE_SINGLE,
-            "显存守卫预留余量",
-            "开启显存预算守卫时为系统保留的显存安全百分比",
-            parent=self.grp_base,
-        )
-        for lbl, val in [("0% (不预留)", 0), ("5% (推荐)", 5), ("10%", 10), ("15%", 15), ("20% (保守)", 20)]:
-            self.card_vram_margin.comboBox.addItem(lbl, userData=val)
-        self.card_vram_margin.comboBox.currentIndexChanged.connect(self._on_vram_settings_changed)
-        self.grp_base.addSettingCard(self.card_vram_margin)
 
         lay.addWidget(self.grp_base)
 
@@ -695,7 +671,6 @@ class DLSS5ModulePage(DMModulePage):
     # Lifecycle & State Synchronization
     # ------------------------------------------------------------------
     def init_data(self) -> None:
-        self._load_vram_prefs()
         self._load_cached_games()
         self._refresh_plugin_assets()
         self._refresh_lecram_rt_status()
@@ -726,33 +701,6 @@ class DLSS5ModulePage(DMModulePage):
         if arch == "rtx20_30_40":
             return "NR_RTX20_30_40"
         return "NR_RTX50" if self.gpu_info.get("arch") == "rtx50" else "NR_RTX20_30_40"
-
-    def _load_vram_prefs(self) -> None:
-        self._syncing_vram = True
-        try:
-            st = load_nr_vram_settings()
-        except Exception:
-            st = {"guard": False, "margin": 0}
-        try:
-            self.sw_vram_guard.setChecked(bool(st.get("guard", False)))
-            idx = self.card_vram_margin.comboBox.findData(int(st.get("margin", 0) or 0))
-            if idx >= 0:
-                self.card_vram_margin.comboBox.setCurrentIndex(idx)
-        finally:
-            self._syncing_vram = False
-
-    def _on_vram_settings_changed(self, *_) -> None:
-        if self._syncing_vram:
-            return
-        guard = bool(self.sw_vram_guard.isChecked())
-        margin = int(self.card_vram_margin.comboBox.currentData() or 0)
-        try:
-            save_nr_vram_settings(guard, margin)
-            if self.selected_game:
-                sync_nr_vram_settings(self.selected_game.target_dir, guard, margin)
-                self.show_info("显存守卫已更新", f"{'已开启' if guard else '已关闭'}（余量 {margin}%），重启游戏生效。")
-        except Exception:
-            pass
 
     def _load_cached_games(self) -> None:
         try:
@@ -1033,8 +981,6 @@ class DLSS5ModulePage(DMModulePage):
         proxy = self.card_proxy.comboBox.currentData() or "auto"
         arch = self.card_arch.comboBox.currentData() or "auto"
         hook = self.combo_hook_point.currentData() or "0"
-        nr_guard = bool(self.sw_vram_guard.isChecked())
-        nr_margin = int(self.card_vram_margin.comboBox.currentData() or 0)
         lecram_fg = bool(self.sw_lecram_fg.isChecked()) if mode == "MODE_B" else None
         target_dir = self.selected_game.target_dir
         src_dir = str(self.active_source_dir)
@@ -1050,8 +996,6 @@ class DLSS5ModulePage(DMModulePage):
                 hook_point=hook,
                 mode=mode,
                 proxy_choice=proxy,
-                nr_vram_guard=nr_guard,
-                nr_vram_margin=nr_margin,
                 mode_b_variant="v15.1",
                 lecram_builtin_fg=lecram_fg,
             )
