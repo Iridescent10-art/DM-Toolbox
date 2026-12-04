@@ -113,10 +113,86 @@ def test_mode_a_dlssg_keeps_preset_overrides(tmp_path):
     assert IniConfigManager.sync_mode_a_forward(tmp_path, config) is True
     data = json.loads((tmp_path / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
     assert data["xemfgStandalone"] == 0
-    assert data["xemfgStreamline"] == 0
+    assert data["xemfgStreamline"] == 2
     assert data["overrideDlssPreset"] is True
     assert data["dlssSrPreset"] == 13
     assert data["dlssgPreset"] == 3
+    ini = (tmp_path / "mfg_unlocker.ini").read_text(encoding="utf-8")
+    assert "Streamline=2" in ini
+
+
+def test_mode_a_ingame_toggle_xemfg_preserves_direct_swapchain(tmp_path):
+    """默认 DLSS-G 注入后即使在游戏内面板切换为独立 XeMFG，xemfgStreamline 仍保持 2 避免锁 2x。"""
+    assert IniConfigManager.sync_mode_a_forward(
+        tmp_path,
+        {"multiplier": 3, "xemfg_standalone": False},
+    ) is True
+    univ_path = tmp_path / "RTXMFG-Universal.json"
+    u_data = json.loads(univ_path.read_text(encoding="utf-8"))
+    assert u_data["xemfgStreamline"] == 2
+
+    # 模拟游戏内 MFG-Unlocker 悬浮窗直接改写 xemfgStandalone=1 和 xemfgFrames=4
+    u_data["xemfgStandalone"] = 1
+    u_data["xemfgFrames"] = 4
+    univ_path.write_text(json.dumps(u_data, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    after = json.loads(univ_path.read_text(encoding="utf-8"))
+    assert after["xemfgStreamline"] == 2
+    assert after["xemfgFrames"] == 4
+
+    rev = IniConfigManager.read_mode_a_reverse(tmp_path)
+    assert rev is not None
+    assert rev["xemfg_standalone"] is True
+    assert rev["multiplier"] == 4
+
+
+def test_heal_mode_a_xemfg_streamline_repairs_legacy_and_skips_mode_b(tmp_path):
+    """heal_mode_a_xemfg_streamline 自动修复旧注入残留的 xemfgStreamline=0，且跳过模式 B 目录。"""
+    legacy_dir = tmp_path / "legacy_mode_a"
+    legacy_dir.mkdir(parents=True, exist_ok=True)
+    univ_p = legacy_dir / "RTXMFG-Universal.json"
+    univ_p.write_text(
+        json.dumps(
+            {
+                "multiplier": 3,
+                "xemfgStandalone": 1,
+                "xemfgStreamline": 0,
+                "xemfgFrames": 4,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    ini_p = legacy_dir / "mfg_unlocker.ini"
+    IniConfigManager.write_ini_sections(
+        ini_p,
+        {"XeMFG": {"Standalone": "1", "Streamline": "0", "Frames": "4"}},
+    )
+
+    assert IniConfigManager.heal_mode_a_xemfg_streamline(legacy_dir) is True
+    repaired_json = json.loads(univ_p.read_text(encoding="utf-8"))
+    assert repaired_json["xemfgStreamline"] == 2
+    assert repaired_json["xemfgFrames"] == 4
+    repaired_ini = IniConfigManager.read_ini_sections(ini_p)
+    assert repaired_ini["XeMFG"]["Streamline"] == "2"
+
+    # 幂等：再次调用返回 False
+    assert IniConfigManager.heal_mode_a_xemfg_streamline(legacy_dir) is False
+
+    # 模式 B (OptiScaler) 目录必须完全跳过
+    mode_b_dir = tmp_path / "mode_b"
+    mode_b_dir.mkdir(parents=True, exist_ok=True)
+    (mode_b_dir / "OptiScaler.ini").write_text("[FrameGen]\nFGType=xefg\n", encoding="utf-8")
+    (mode_b_dir / ".mfg_patch_manifest.json").write_text(
+        json.dumps({"active_backend": "optiscaler"}),
+        encoding="utf-8",
+    )
+    mode_b_json = mode_b_dir / "RTXMFG-Universal.json"
+    orig_mode_b = json.dumps({"followGame": True, "xemfgStreamline": 0}, indent=2)
+    mode_b_json.write_text(orig_mode_b, encoding="utf-8")
+
+    assert IniConfigManager.heal_mode_a_xemfg_streamline(mode_b_dir) is False
+    assert mode_b_json.read_text(encoding="utf-8") == orig_mode_b
 
 
 def test_full_restore_removes_mfg_dxgi_and_reshade_leftovers(tmp_path):

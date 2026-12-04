@@ -438,8 +438,10 @@ begin
     Exec('taskkill.exe', '/F /IM pythonw.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     Exec('taskkill.exe', '/F /IM python.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
 
-    // 2. 清理可能创建的系统计划任务与公共配置
+    // 2. 清理可能创建的系统计划任务、自启项与公共配置
     Exec('schtasks.exe', '/delete /tn CPU_Model_Fix_On_Startup /f', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Exec('schtasks.exe', '/delete /tn DM-Toolbox-AutoStart /f', '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    RegDeleteValue(HKEY_CURRENT_USER, 'Software\\Microsoft\\Windows\\CurrentVersion\\Run', 'DM-Toolbox');
     DeleteFile(ExpandConstant('C:\\Users\\Public\\Hardware_Config.json'));
   end
   else if CurUninstallStep = usPostUninstall then

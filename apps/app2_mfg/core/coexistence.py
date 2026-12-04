@@ -941,27 +941,53 @@ def restore_mode_b_from_dlss5(
     # Restore OptiScaler.ini to standalone mode
     opti_ini = td / "OptiScaler.ini"
     if opti_ini.exists():
+        synced_ok = False
         try:
-            import configparser
-            cp = configparser.ConfigParser(interpolation=None, strict=False)
-            cp.read(opti_ini, encoding="utf-8")
-            if not cp.has_section("Upscalers"):
-                cp.add_section("Upscalers")
-            cp.set("Upscalers", "Dx12Upscaler", "auto")
-            if cp.has_section("Plugins"):
-                cp.set("Plugins", "LoadReshade", "auto")
-            with open(opti_ini, "w", encoding="utf-8") as f:
-                cp.write(f)
+            try:
+                from apps.app2_mfg.core.ini_sync import IniConfigManager
+                from apps.app2_mfg.core.optiscaler_config import load_optiscaler_preset
+            except ImportError:
+                from core.ini_sync import IniConfigManager
+                from core.optiscaler_config import load_optiscaler_preset
+            preset = load_optiscaler_preset()
+            disk_preset = IniConfigManager.read_mode_c_reverse(td)
+            if disk_preset:
+                preset.update(disk_preset)
+            if not preset.get("user_customized_upscaler", False):
+                preset["dx12_upscaler"] = "auto"
+            synced_ok = bool(
+                IniConfigManager.sync_mode_b_forward(
+                    td,
+                    preset,
+                    exe_name=Path(exe_path).name if exe_path else None,
+                    force_dlss5_coexistence=False,
+                )
+            )
         except Exception:
-            pass
-        try:
-            from apps.app2_mfg.core.ini_sync import IniConfigManager
-            IniConfigManager.write_ini_sections(opti_ini, {
-                "Upscalers": {"Dx12Upscaler": "auto"},
-                "Plugins": {"LoadReshade": "auto"}
-            })
-        except Exception:
-            pass
+            synced_ok = False
+
+        if not synced_ok:
+            try:
+                import configparser
+                cp = configparser.ConfigParser(interpolation=None, strict=False)
+                cp.read(opti_ini, encoding="utf-8")
+                if not cp.has_section("Upscalers"):
+                    cp.add_section("Upscalers")
+                cp.set("Upscalers", "Dx12Upscaler", "auto")
+                if cp.has_section("Plugins"):
+                    cp.set("Plugins", "LoadReshade", "auto")
+                with open(opti_ini, "w", encoding="utf-8") as f:
+                    cp.write(f)
+            except Exception:
+                pass
+            try:
+                from apps.app2_mfg.core.ini_sync import IniConfigManager
+                IniConfigManager.write_ini_sections(opti_ini, {
+                    "Upscalers": {"Dx12Upscaler": "auto"},
+                    "Plugins": {"LoadReshade": "auto"}
+                })
+            except Exception:
+                pass
 
     # Remove the runtime copies this tool exposed at the game root (they only ever
     # exist because of coexistence; the game's originals stay where they were).
@@ -1306,10 +1332,10 @@ def restore_mfg_after_dlss5_removal(
         coex_marker.unlink(missing_ok=True)
         return True, "已保留多帧生成模式 D (MFGAdaUnlock-RenoDX) 与 ReShade 底座独立运行状态"
 
-    if backend == "A" or (td / "RTXMFG-Universal.json").exists() or (td / "RTXMFG-UI.ini").exists():
-        return restore_mode_a_from_dlss5(td, exe_path)
-    elif backend == "B" or (td / "OptiScaler.ini").exists() or (td / "OptiScaler.dll").exists():
+    if backend == "B" or (backend != "A" and ((td / "OptiScaler.ini").exists() or (td / "OptiScaler.dll").exists())):
         return restore_mode_b_from_dlss5(td, exe_path)
+    elif backend == "A" or (td / "RTXMFG-Universal.json").exists() or (td / "RTXMFG-UI.ini").exists():
+        return restore_mode_a_from_dlss5(td, exe_path)
     elif backend == "C" or (td / "dlssg_sm86.ini").exists() or (td / "dlssg_sm86").exists():
         return restore_mode_c_from_dlss5(td)
 

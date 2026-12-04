@@ -957,7 +957,10 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
         self._set_combo(self.combo_a_dlssg_preset, str(self.preset_a.get("dlssg_preset", "C")).strip(),
                         max(0, self.combo_a_dlssg_preset.findData("C")))
         self._set_combo(self.combo_a_fg_engine, "xemfg" if self.preset_a.get("xemfg_standalone") else "dlssg")
-        self._set_combo(self.combo_a_key, str(self.preset_a.get("menu_key", "Backspace")))
+        a_key = str(self.preset_a.get("menu_key", "Backspace")).strip() or "Backspace"
+        if self.combo_a_key.findData(a_key) < 0:
+            self.combo_a_key.addItem(f"{a_key} (自定义)", a_key)
+        self._set_combo(self.combo_a_key, a_key)
         self._set_combo(self.combo_a_proxy, str(self.preset_a.get("proxy_dll", "auto")).lower())
 
         # Mode D
@@ -975,7 +978,10 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
         if c_preset.strip() in ("0", "", "none", "None"):
             c_preset = "K"
         self._set_combo(self.combo_c_preset, c_preset, max(0, self.combo_c_preset.findData("K")))
-        self._set_combo(self.combo_c_key, str(src_b.get("menu_key", "Insert")))
+        c_key = str(src_b.get("menu_key", "Insert")).strip() or "Insert"
+        if self.combo_c_key.findData(c_key) < 0:
+            self.combo_c_key.addItem(f"{c_key} (自定义)", c_key)
+        self._set_combo(self.combo_c_key, c_key)
         try:
             scale_val = max(1.0, min(2.0, float(src_b.get("menu_scale", 2.0))))
         except (TypeError, ValueError):

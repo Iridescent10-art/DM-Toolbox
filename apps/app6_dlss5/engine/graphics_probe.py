@@ -108,21 +108,147 @@ OPTISCALER_HOTKEY_PRESETS: List[Dict[str, Any]] = [
     {"vk": 120, "label": "F9", "is_default": False},
 ]
 
+DEFAULT_DASHD0GY_VK = 8  # Backspace
+DASHD0GY_HOTKEY_PRESETS: List[Dict[str, Any]] = [
+    {"vk": 8, "label": "Backspace", "is_default": True},
+    {"vk": 45, "label": "Insert", "is_default": False},
+    {"vk": 36, "label": "Home", "is_default": False},
+    {"vk": 122, "label": "F11", "is_default": False},
+    {"vk": 35, "label": "End", "is_default": False},
+]
+
+_MODIFIER_VKS = frozenset({16, 17, 18, 91, 92, 160, 161, 162, 163, 164, 165})
+_MODIFIER_QT_KEYS = frozenset({0x01000020, 0x01000021, 0x01000022, 0x01000023, 0x01001103})
+
 _COMMON_VK_LABELS: Dict[int, str] = {
     8: "Backspace",
+    9: "Tab",
+    13: "Enter",
+    19: "Pause",
+    20: "CapsLock",
+    32: "Space",
     33: "PgUp",
     34: "PgDn",
     35: "End",
     36: "Home",
+    37: "Left",
+    38: "Up",
+    39: "Right",
+    40: "Down",
+    44: "PrtSc",
     45: "Insert",
     46: "Delete",
-    118: "F7",
-    119: "F8",
-    120: "F9",
-    121: "F10",
-    122: "F11",
-    123: "F12",
+    **{0x30 + i: str(i) for i in range(10)},
+    **{0x41 + i: chr(65 + i) for i in range(26)},
+    **{96 + i: f"Num{i}" for i in range(10)},
+    106: "Num*",
+    107: "Num+",
+    109: "Num-",
+    110: "Num.",
+    111: "Num/",
+    **{112 + i: f"F{i + 1}" for i in range(24)},
+    144: "NumLock",
+    145: "ScrollLock",
+    186: ";",
+    187: "=",
+    188: ",",
+    189: "-",
+    190: ".",
+    191: "/",
+    192: "`",
+    219: "[",
+    220: "\\",
+    221: "]",
+    222: "'",
 }
+
+_QT_KEY_TO_VK: Dict[int, int] = {
+    0x01000003: 8,    # Backspace
+    0x01000001: 9,    # Tab
+    0x01000004: 13,   # Return
+    0x01000005: 13,   # Enter
+    0x01000008: 19,   # Pause
+    0x01000024: 20,   # CapsLock
+    0x20: 32,         # Space
+    0x01000016: 33,   # PageUp
+    0x01000017: 34,   # PageDown
+    0x01000011: 35,   # End
+    0x01000010: 36,   # Home
+    0x01000012: 37,   # Left
+    0x01000013: 38,   # Up
+    0x01000014: 39,   # Right
+    0x01000015: 40,   # Down
+    0x01000009: 44,   # Print
+    0x01000006: 45,   # Insert
+    0x01000007: 46,   # Delete
+    0x01000025: 144,  # NumLock
+    0x01000026: 145,  # ScrollLock
+    0x3B: 186,        # ;
+    0x3D: 187,        # =
+    0x2C: 188,        # ,
+    0x2D: 189,        # -
+    0x2E: 190,        # .
+    0x2F: 191,        # /
+    0x60: 192,        # `
+    0x7E: 192,        # ~
+    0x5B: 219,        # [
+    0x5C: 220,        # \
+    0x5D: 221,        # ]
+    0x27: 222,        # '
+    **{0x30 + i: 0x30 + i for i in range(10)},
+    **{0x41 + i: 0x41 + i for i in range(26)},
+    **{0x01000030 + i: 112 + i for i in range(24)},  # F1-F24
+}
+
+_LABEL_TO_VK: Dict[str, int] = {lbl.upper(): vk for vk, lbl in _COMMON_VK_LABELS.items()}
+_LABEL_TO_VK.update({
+    "VK_BACK": 8,
+    "BACK": 8,
+    "RETURN": 13,
+    "PAGEUP": 33,
+    "PAGE_UP": 33,
+    "PAGEDOWN": 34,
+    "PAGE_DOWN": 34,
+    "DEL": 46,
+    "INS": 45,
+    "TILDE": 192,
+    "GRAVE": 192,
+})
+
+
+def qt_key_event_to_vk(qt_key: int, native_vk: int = 0) -> Optional[int]:
+    """Convert a Qt KeyPress event (`key()`, `nativeVirtualKey()`) to a Win32 VK code."""
+    qk = int(qt_key or 0)
+    nvk = int(native_vk or 0)
+    if qk == 0x01000000 or nvk == 27:  # Escape
+        return None
+    if qk in _MODIFIER_QT_KEYS:
+        return None
+    if 1 <= nvk <= 254:
+        if nvk in _MODIFIER_VKS:
+            return None
+        return nvk
+    mapped = _QT_KEY_TO_VK.get(qk)
+    if mapped is not None and mapped not in _MODIFIER_VKS:
+        return mapped
+    return None
+
+
+def label_to_vk(label_or_vk: Union[str, int, None], default_vk: int = DEFAULT_OPTISCALER_VK) -> int:
+    """Resolve a hotkey label (e.g. 'F10', '`', 'Backspace') or numeric VK string into a Win32 VK int."""
+    if isinstance(label_or_vk, int):
+        return label_or_vk if label_or_vk > 0 else int(default_vk)
+    raw = str(label_or_vk or "").strip()
+    if not raw or raw.lower() in ("auto", "default", "none"):
+        return int(default_vk)
+    hit = _LABEL_TO_VK.get(raw.upper())
+    if hit is not None:
+        return hit
+    try:
+        vk = int(raw, 0)
+        return vk if vk > 0 else int(default_vk)
+    except ValueError:
+        return int(default_vk)
 
 _IGNORED_EXE_NAMES = {
     "unitycrashhandler64.exe",
@@ -813,13 +939,23 @@ def write_reshade_hotkey(target_dir: Union[str, Path], vk: int) -> Tuple[bool, s
     if not td or not td.is_dir():
         return False, f"目标目录不存在: {target_dir}"
     ini_path = td / "ReShade.ini"
-    return _update_ini_key_in_place(
+    ok, err = _update_ini_key_in_place(
         ini_path,
         primary_section="INPUT",
         key="KeyOverlay",
         value=f"{int(vk)},0,0,0",
         also_sync_existing_sections=("OVERLAY",),
     )
+    if ok:
+        nr_ini = td / "nvngx_dlssnr.ini"
+        if nr_ini.is_file() and _read_ini_key(nr_ini, ("DLSSNR_Proxy",), "ReShadeKey") is not None:
+            _update_ini_key_in_place(
+                nr_ini,
+                primary_section="DLSSNR_Proxy",
+                key="ReShadeKey",
+                value=str(int(vk)),
+            )
+    return ok, err
 
 
 def read_optiscaler_hotkey(target_dir: Union[str, Path]) -> Optional[int]:
@@ -852,10 +988,94 @@ def write_optiscaler_hotkey(target_dir: Union[str, Path], vk: int) -> Tuple[bool
     )
 
 
+def read_dashdogy_hotkey(target_dir: Union[str, Path]) -> Optional[int]:
+    """Read active Mode A (dashdogy) overlay hotkey VK from `RTX40MFG-UI.ini` / `RTXMFG-UI.ini` / `mfg_unlocker.ini`."""
+    td = Path(target_dir) if target_dir else None
+    if not td or not td.is_dir():
+        return None
+    for ini_name, secs in (
+        ("RTX40MFG-UI.ini", ("Overlay",)),
+        ("RTXMFG-UI.ini", ("General",)),
+        ("mfg_unlocker.ini", ("General",)),
+    ):
+        raw = _read_ini_key(td / ini_name, secs, "ToggleKey")
+        if raw is not None:
+            vk = _parse_vk_value(raw, DEFAULT_DASHD0GY_VK)
+            if vk is not None and vk > 0:
+                return vk
+    return None
+
+
+def write_dashdogy_hotkey(target_dir: Union[str, Path], vk: int) -> Tuple[bool, str]:
+    """Write Mode A (dashdogy) overlay hotkey VK into `RTX40MFG-UI.ini` and sync sibling Mode A configs."""
+    td = Path(target_dir) if target_dir else None
+    if not td or not td.is_dir():
+        return False, f"目标目录不存在: {target_dir}"
+    vk_int = int(vk)
+    label = vk_to_label(vk_int, "dashdogy")
+    is_mode_a_dir = (
+        (td / "RTX40MFG-UI.ini").is_file()
+        or (td / "RTXMFG-UI.ini").is_file()
+        or not (td / "OptiScaler.ini").is_file()
+    )
+
+    ok, err = _update_ini_key_in_place(
+        td / "RTX40MFG-UI.ini",
+        primary_section="Overlay",
+        key="ToggleKey",
+        value=str(vk_int),
+    )
+    if not ok:
+        return False, err
+
+    for sib_name in ("RTXMFG-UI.ini", "mfg_unlocker.ini"):
+        sib_path = td / sib_name
+        if sib_path.is_file():
+            sib_ok, sib_err = _update_ini_key_in_place(
+                sib_path,
+                primary_section="General",
+                key="ToggleKey",
+                value=str(vk_int),
+            )
+            if not sib_ok:
+                return False, sib_err
+            _update_ini_key_in_place(
+                sib_path,
+                primary_section="General",
+                key="MenuKey",
+                value=label,
+            )
+
+    univ_json = td / "RTXMFG-Universal.json"
+    if univ_json.is_file() and is_mode_a_dir:
+        try:
+            u_data = json.loads(univ_json.read_text(encoding="utf-8"))
+            if isinstance(u_data, dict):
+                u_data["hotkey"] = vk_int
+                u_data["menuKey"] = label
+                if "xemfgStreamline" in u_data or "xemfgStandalone" in u_data:
+                    u_data["xemfgStreamline"] = 2
+                univ_json.write_text(json.dumps(u_data, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+    return True, ""
+
+
 def vk_to_label(vk: Optional[int], base: str = "reshade") -> str:
+    base_norm = (base or "reshade").strip().lower()
     if vk is None:
-        return "Home" if (base or "").lower() == "reshade" else "Insert"
-    presets = OPTISCALER_HOTKEY_PRESETS if (base or "").lower() == "optiscaler" else RESHADE_HOTKEY_PRESETS
+        if base_norm == "optiscaler":
+            return "Insert"
+        if base_norm == "dashdogy":
+            return "Backspace"
+        return "Home"
+    if base_norm == "optiscaler":
+        presets = OPTISCALER_HOTKEY_PRESETS
+    elif base_norm == "dashdogy":
+        presets = DASHD0GY_HOTKEY_PRESETS
+    else:
+        presets = RESHADE_HOTKEY_PRESETS
     for item in presets:
         if int(item["vk"]) == int(vk):
             return str(item["label"])
@@ -926,24 +1146,35 @@ def save_game_prefs(target_dir: Union[str, Path, None], **kwargs: Any) -> bool:
 
 def resolve_effective_hotkey(target_dir: Union[str, Path, None], base: str = "reshade") -> Tuple[int, str]:
     """
-    Resolve effective hotkey VK for `target_dir` and `base` (`reshade` / `optiscaler`).
+    Resolve effective hotkey VK for `target_dir` and `base` (`reshade` / `optiscaler` / `dashdogy`).
     Priority: live `.ini` -> saved per-game preference -> base default.
     Returns `(vk, source)` where `source` is `'ini' | 'pref' | 'default'`.
     """
     base_norm = (base or "reshade").strip().lower()
-    default_vk = DEFAULT_OPTISCALER_VK if base_norm == "optiscaler" else DEFAULT_RESHADE_VK
+    if base_norm == "optiscaler":
+        default_vk = DEFAULT_OPTISCALER_VK
+    elif base_norm == "dashdogy":
+        default_vk = DEFAULT_DASHD0GY_VK
+    else:
+        default_vk = DEFAULT_RESHADE_VK
 
     if target_dir:
-        live_vk = (
-            read_optiscaler_hotkey(target_dir)
-            if base_norm == "optiscaler"
-            else read_reshade_hotkey(target_dir)
-        )
+        if base_norm == "optiscaler":
+            live_vk = read_optiscaler_hotkey(target_dir)
+        elif base_norm == "dashdogy":
+            live_vk = read_dashdogy_hotkey(target_dir)
+        else:
+            live_vk = read_reshade_hotkey(target_dir)
         if live_vk is not None:
             return live_vk, "ini"
 
         prefs = load_game_prefs(target_dir)
-        pref_key = "optiscaler_vk" if base_norm == "optiscaler" else "reshade_vk"
+        if base_norm == "optiscaler":
+            pref_key = "optiscaler_vk"
+        elif base_norm == "dashdogy":
+            pref_key = "dashdogy_vk"
+        else:
+            pref_key = "reshade_vk"
         if pref_key in prefs:
             try:
                 vk = int(prefs[pref_key])
@@ -968,19 +1199,32 @@ def apply_or_save_hotkey(
     base_norm = (base or "reshade").strip().lower()
     vk_int = int(vk)
     label = vk_to_label(vk_int, base_norm)
-    pref_key = "optiscaler_vk" if base_norm == "optiscaler" else "reshade_vk"
+    if base_norm == "optiscaler":
+        pref_key = "optiscaler_vk"
+    elif base_norm == "dashdogy":
+        pref_key = "dashdogy_vk"
+    else:
+        pref_key = "reshade_vk"
     save_game_prefs(target_dir, **{pref_key: vk_int})
 
     td = Path(target_dir) if target_dir else None
-    ini_name = "OptiScaler.ini" if base_norm == "optiscaler" else "ReShade.ini"
-    ini_path = (td / ini_name) if td else None
+    if base_norm == "optiscaler":
+        ini_name = "OptiScaler.ini"
+        has_live = bool(td and (td / ini_name).is_file())
+    elif base_norm == "dashdogy":
+        ini_name = "RTX40MFG-UI.ini"
+        has_live = bool(td and ((td / "RTX40MFG-UI.ini").is_file() or (td / "RTXMFG-UI.ini").is_file()))
+    else:
+        ini_name = "ReShade.ini"
+        has_live = bool(td and (td / ini_name).is_file())
 
-    if ini_path is not None and ini_path.is_file():
-        ok, err = (
-            write_optiscaler_hotkey(td, vk_int)
-            if base_norm == "optiscaler"
-            else write_reshade_hotkey(td, vk_int)
-        )
+    if has_live and td is not None:
+        if base_norm == "optiscaler":
+            ok, err = write_optiscaler_hotkey(td, vk_int)
+        elif base_norm == "dashdogy":
+            ok, err = write_dashdogy_hotkey(td, vk_int)
+        else:
+            ok, err = write_reshade_hotkey(td, vk_int)
         if not ok:
             return False, False, err
         return True, True, f"已实时写入 {ini_name}：面板快捷键已设为 {label}（免重装，重启游戏生效）"

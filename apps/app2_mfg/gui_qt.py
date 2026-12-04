@@ -2800,6 +2800,12 @@ class ModernMFGGUI(QMainWindow):
         # 0. Reverse sync Mode A (RTXMFG-UI.ini / mfg_unlocker.ini)
         mode_a_data = IniConfigManager.read_mode_a_reverse(target_dir)
         if mode_a_data:
+            if mode_a_data.get("xemfg_standalone"):
+                self._suppress_sync = True
+                try:
+                    IniConfigManager.heal_mode_a_xemfg_streamline(target_dir)
+                finally:
+                    self._suppress_sync = False
             cur_a = load_mode_a_preset()
             diff_a = {k: v for k, v in mode_a_data.items() if cur_a.get(k) != v}
             if diff_a:
@@ -2855,13 +2861,18 @@ class ModernMFGGUI(QMainWindow):
 
     def on_open_preset_config_dialog(self, initial_mode=None):
         dlg = OptiScalerPresetDialog(self, is_dark=self.is_dark_mode, game=self.selected_game, initial_mode=initial_mode)
-        if dlg.exec():
-            # Temporarily suppress reverse sync while forward sync writes settle
-            self._suppress_sync = True
-            QTimer.singleShot(800, lambda: setattr(self, "_suppress_sync", False))
-
-            self._update_preset_summary()
-            self._update_ini_watcher_target()
+        self._suppress_sync = True
+        accepted = False
+        try:
+            if dlg.exec():
+                accepted = True
+                self._update_preset_summary()
+                self._update_ini_watcher_target()
+        finally:
+            if accepted:
+                QTimer.singleShot(800, lambda: setattr(self, "_suppress_sync", False))
+            else:
+                self._suppress_sync = False
 
             game_sync_note = ""
             if self.selected_game:

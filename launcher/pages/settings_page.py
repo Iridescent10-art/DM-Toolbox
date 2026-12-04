@@ -43,6 +43,13 @@ from common.config_manager import (
     get_global_theme_mode,
     reset_all_data,
 )
+from common.launcher_settings import (
+    get_launcher_settings,
+    is_system_autostart_registered,
+    save_launcher_settings,
+    set_auto_start,
+    set_minimize_to_tray_on_close,
+)
 from common.wallpaper_manager import (
     GLOBAL_WALLPAPER_NOTIFIER,
     USER_WALLPAPERS_DIR,
@@ -145,7 +152,7 @@ class SettingsPage(DMModulePage):
         super().__init__(
             page_id="settings_page",
             title="数据与设置",
-            subtitle="管理全局外观主题、AppData 数据中心、智能测速镜像、云端更新与合规声明",
+            subtitle="管理全局外观主题、启动与窗口行为、AppData 数据中心、智能测速镜像、云端更新与合规声明",
             parent=parent,
         )
         self._cleanup_pages_callback = cleanup_pages_callback
@@ -156,6 +163,7 @@ class SettingsPage(DMModulePage):
         self._state_tip: Optional[StateToolTip] = None
         self._syncing_theme_combo = False
         self._syncing_wallpaper_ui = False
+        self._syncing_launcher_prefs = False
         self._signals_connected = False
         self._wallpaper_choices: List[Dict[str, Any]] = []
         self._tint_save_timer = QTimer(self)
@@ -259,6 +267,33 @@ class SettingsPage(DMModulePage):
         self.grp_appearance.addSettingCard(self.card_wallpaper_tint)
 
         self.content_layout.addWidget(self.grp_appearance)
+
+        # =====================================================================
+        # 1.5 启动与窗口行为
+        # =====================================================================
+        self.grp_behavior = SettingCardGroup("启动与窗口行为", self.view)
+
+        self.card_auto_start = SwitchSettingCard(
+            FIF.POWER_BUTTON,
+            "开机自动启动",
+            "默认关闭；开启后将在 Windows 登录时自动启动 DM工具箱（优先通过系统计划任务以管理员权限静默自启）",
+            parent=self.grp_behavior,
+        )
+        self.card_auto_start.setChecked(False)
+        self.card_auto_start.checkedChanged.connect(self._on_auto_start_changed)
+        self.grp_behavior.addSettingCard(self.card_auto_start)
+
+        self.card_minimize_to_tray = SwitchSettingCard(
+            FIF.MINIMIZE,
+            "关闭后最小化软件",
+            "默认关闭；开启后点击右上角关闭按钮将最小化到系统托盘后台运行，可通过托盘图标恢复或右键彻底退出",
+            parent=self.grp_behavior,
+        )
+        self.card_minimize_to_tray.setChecked(False)
+        self.card_minimize_to_tray.checkedChanged.connect(self._on_minimize_to_tray_changed)
+        self.grp_behavior.addSettingCard(self.card_minimize_to_tray)
+
+        self.content_layout.addWidget(self.grp_behavior)
 
         # =====================================================================
         # 2. 数据中心与清理
@@ -412,6 +447,7 @@ class SettingsPage(DMModulePage):
     def init_data(self) -> None:
         self._sync_theme_selection()
         self._load_wallpaper_prefs()
+        self._load_launcher_prefs()
         self._refresh_cache_size()
         self._load_updater_prefs()
 
@@ -419,6 +455,7 @@ class SettingsPage(DMModulePage):
         super().on_page_entered()
         self._sync_theme_selection()
         self._load_wallpaper_prefs()
+        self._load_launcher_prefs()
         self._refresh_cache_size()
         self._load_updater_prefs()
 
@@ -587,6 +624,57 @@ class SettingsPage(DMModulePage):
         save_wallpaper_config(cfg, "launcher")
         GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.emit("launcher")
 
+    def _load_launcher_prefs(self) -> None:
+        if not self.is_initialized or not hasattr(self, "card_auto_start"):
+            return
+        cfg = get_launcher_settings()
+        auto_start = bool(cfg.get("auto_start", False))
+        if auto_start and not is_system_autostart_registered():
+            auto_start = False
+            cfg["auto_start"] = False
+            save_launcher_settings(cfg)
+        minimize_to_tray = bool(cfg.get("minimize_to_tray_on_close", False))
+
+        self._syncing_launcher_prefs = True
+        try:
+            self.card_auto_start.switchButton.blockSignals(True)
+            self.card_auto_start.setChecked(auto_start)
+            self.card_auto_start.switchButton.blockSignals(False)
+
+            self.card_minimize_to_tray.switchButton.blockSignals(True)
+            self.card_minimize_to_tray.setChecked(minimize_to_tray)
+            self.card_minimize_to_tray.switchButton.blockSignals(False)
+        finally:
+            self._syncing_launcher_prefs = False
+
+    def _on_auto_start_changed(self, checked: bool) -> None:
+        if self._syncing_launcher_prefs:
+            return
+        ok, msg = set_auto_start(bool(checked))
+        if ok:
+            self.show_success("开机自启已更新", msg)
+            return
+        self._syncing_launcher_prefs = True
+        try:
+            self.card_auto_start.switchButton.blockSignals(True)
+            self.card_auto_start.setChecked(not bool(checked))
+            self.card_auto_start.switchButton.blockSignals(False)
+        finally:
+            self._syncing_launcher_prefs = False
+        self.show_error("开机自启设置失败", msg)
+
+    def _on_minimize_to_tray_changed(self, checked: bool) -> None:
+        if self._syncing_launcher_prefs:
+            return
+        enabled = bool(checked)
+        set_minimize_to_tray_on_close(enabled)
+        win = self.window()
+        if win is not None and hasattr(win, "set_minimize_to_tray"):
+            try:
+                win.set_minimize_to_tray(enabled)
+            except Exception:
+                pass
+
     def _refresh_cache_size(self) -> None:
         try:
             mb = get_total_cache_size_mb()
@@ -684,9 +772,22 @@ class SettingsPage(DMModulePage):
             self._state_tip.setContent(msg)
             self._state_tip.setState(True)
             self._state_tip = None
+        if ok:
+            try:
+                if is_system_autostart_registered():
+                    set_auto_start(False)
+            except Exception:
+                pass
+            win = self.window()
+            if win is not None and hasattr(win, "set_minimize_to_tray"):
+                try:
+                    win.set_minimize_to_tray(False)
+                except Exception:
+                    pass
         self._refresh_cache_size()
         self._sync_theme_selection()
         self._load_wallpaper_prefs()
+        self._load_launcher_prefs()
         GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.emit("launcher")
         if ok:
             self.show_success("清理与还原成功", f"已释放 {freed_mb:.2f} MB 空间并恢复默认配置。")

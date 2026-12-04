@@ -31,6 +31,8 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from apps.app6_dlss5.engine.graphics_probe import (
+    DASHD0GY_HOTKEY_PRESETS,
+    DEFAULT_DASHD0GY_VK,
     DEFAULT_OPTISCALER_VK,
     DEFAULT_RESHADE_VK,
     OPTISCALER_HOTKEY_PRESETS,
@@ -40,10 +42,14 @@ from apps.app6_dlss5.engine.graphics_probe import (
     detect_game_graphics_profile,
     get_allowed_proxies,
     parse_pe_header_and_imports,
+    qt_key_event_to_vk,
+    read_dashdogy_hotkey,
     read_optiscaler_hotkey,
     read_reshade_hotkey,
     resolve_effective_hotkey,
     validate_proxy_for_base,
+    vk_to_label,
+    write_dashdogy_hotkey,
     write_optiscaler_hotkey,
     write_reshade_hotkey,
 )
@@ -460,8 +466,8 @@ def test_game_detail_dialog_ui_linkage_popup_and_hotkey_sync(tmp_path, isolated_
             (dlg.opti_hk_row_widget, dlg._opti_hotkey_btns),
         ):
             row_btns = [x for x in row_w.findChildren(_QtBtn) if type(x) is _QtBtn and not x.isHidden()]
-            # Must contain only the 5 preset pills + 1 reset button (never accumulated duplicates)
-            assert len(row_btns) == len(expected_btns) + 1
+            # Must contain only the 5 preset pills + 1 custom capture button + 1 reset button (never accumulated duplicates)
+            assert len(row_btns) == len(expected_btns) + 2
             xs = [b.pos().x() for b in expected_btns]
             assert xs == sorted(xs) and len(set(xs)) == len(expected_btns), (
                 f"Hotkey pills overlapped horizontally: {xs}"
@@ -727,6 +733,258 @@ def test_mode_a_explicit_proxy_swap_no_self_delete(tmp_path, monkeypatch):
         manifest = json.loads((game_dir / ".mfg_patch_manifest.json").read_text(encoding="utf-8"))
         assert "version.dll" in manifest["created_files"]
         assert "winmm.dll" not in manifest["created_files"]
+    finally:
+        dlg.close()
+        host.close()
+        app.processEvents()
+
+
+def test_qt_key_event_to_vk_and_labels():
+    from PySide6.QtCore import Qt
+
+    assert qt_key_event_to_vk(int(Qt.Key.Key_F10)) == 121
+    assert qt_key_event_to_vk(int(Qt.Key.Key_F1)) == 112
+    assert qt_key_event_to_vk(int(Qt.Key.Key_F24)) == 135
+    assert qt_key_event_to_vk(int(Qt.Key.Key_K)) == ord("K")
+    assert qt_key_event_to_vk(int(Qt.Key.Key_9)) == ord("9")
+    assert qt_key_event_to_vk(int(Qt.Key.Key_QuoteLeft)) == 192
+    assert qt_key_event_to_vk(int(Qt.Key.Key_ScrollLock)) == 145
+    assert qt_key_event_to_vk(int(Qt.Key.Key_Space)) == 32
+    assert qt_key_event_to_vk(int(Qt.Key.Key_F10), native_vk=121) == 121
+    assert qt_key_event_to_vk(int(Qt.Key.Key_Escape), native_vk=27) is None
+    assert qt_key_event_to_vk(int(Qt.Key.Key_Control), native_vk=17) is None
+    assert qt_key_event_to_vk(int(Qt.Key.Key_Shift), native_vk=16) is None
+    assert qt_key_event_to_vk(int(Qt.Key.Key_Alt), native_vk=18) is None
+    assert qt_key_event_to_vk(int(Qt.Key.Key_Meta), native_vk=91) is None
+
+    assert vk_to_label(121, "reshade") == "F10"
+    assert vk_to_label(192, "optiscaler") == "`"
+    assert vk_to_label(145, "dashdogy") == "ScrollLock"
+    assert vk_to_label(ord("P"), "reshade") == "P"
+
+
+def test_dashdogy_hotkey_read_write_and_mode_b_isolation(tmp_path, isolated_prefs):
+    game_dir = tmp_path / "DashdogyGame"
+    game_dir.mkdir(parents=True, exist_ok=True)
+
+    ok_p, live_p, _ = apply_or_save_hotkey(game_dir, "dashdogy", 121)
+    assert ok_p is True and live_p is False
+    vk_eff, src_eff = resolve_effective_hotkey(game_dir, "dashdogy")
+    assert (vk_eff, src_eff) == (121, "pref")
+
+    rtx40_ini = game_dir / "RTX40MFG-UI.ini"
+    rtx40_ini.write_text("; Keep header\n[Overlay]\nToggleKey=8\nFirstLaunchMenuShown=1\n", encoding="utf-8")
+    rtx_ui = game_dir / "RTXMFG-UI.ini"
+    rtx_ui.write_text("[General]\nMenuKey=Backspace\nToggleKey=8\nMultiplier=3\n", encoding="utf-8")
+    u_json = game_dir / "RTXMFG-Universal.json"
+    u_json.write_text(json.dumps({"hotkey": 8, "menuKey": "Backspace", "multiplier": 3}), encoding="utf-8")
+
+    ok_w, live_w, _ = apply_or_save_hotkey(game_dir, "dashdogy", 192)
+    assert ok_w is True and live_w is True
+    assert "; Keep header" in rtx40_ini.read_text(encoding="utf-8")
+    assert "FirstLaunchMenuShown=1" in rtx40_ini.read_text(encoding="utf-8")
+    assert read_dashdogy_hotkey(game_dir) == 192
+    assert "MenuKey=`" in rtx_ui.read_text(encoding="utf-8")
+    assert json.loads(u_json.read_text(encoding="utf-8"))["hotkey"] == 192
+
+    mode_b_dir = tmp_path / "ModeBDir"
+    mode_b_dir.mkdir(parents=True, exist_ok=True)
+    (mode_b_dir / "OptiScaler.ini").write_text("[Menu]\nShortcutKey=45\n", encoding="utf-8")
+    (mode_b_dir / "RTXMFG-Universal.json").write_text(
+        json.dumps({"followGame": True, "mode": "follow", "multiplier": 3, "dlssSrPreset": 13}),
+        encoding="utf-8",
+    )
+    ok_b, err_b = write_dashdogy_hotkey(mode_b_dir, 121)
+    assert ok_b is True and err_b == ""
+    assert "hotkey" not in json.loads((mode_b_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
+
+
+def test_game_detail_dialog_custom_capture_and_all_mfg_modes(tmp_path, isolated_prefs):
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtWidgets import QApplication, QPushButton as _QtBtn, QWidget
+    from apps.app2_mfg.core.models import BackendType, GameInfo, QualificationStatus
+    from common.game_detail_dialog import GameDetailInjectDialog
+
+    app = QApplication.instance() or QApplication(sys.argv)
+
+    game_dir = tmp_path / "CustomHotkeyGame"
+    game_dir.mkdir(parents=True, exist_ok=True)
+    exe = game_dir / "Game.exe"
+    exe.write_bytes(_build_synthetic_pe(True, ["kernel32.dll", "dxgi.dll"]))
+    (game_dir / "ReShade.ini").write_text("[INPUT]\nKeyOverlay=36,0,0,0\n", encoding="utf-8")
+    (game_dir / "RTX40MFG-UI.ini").write_text("[Overlay]\nToggleKey=8\n", encoding="utf-8")
+
+    game = GameInfo(
+        name="CustomHotkeyGame",
+        source="manual",
+        install_dir=str(game_dir),
+        target_dir=str(game_dir),
+        exe_path=str(exe),
+        exe_name="Game.exe",
+        qualification=QualificationStatus.QUALIFIED,
+    )
+
+    host = QWidget()
+    host.resize(1024, 720)
+    host.show()
+    dlg = GameDetailInjectDialog(game, is_dark=True, parent=host)
+    try:
+        dlg.show()
+        app.processEvents()
+
+        # 1. Under Smart Auto / Mode A (no OptiScaler.ini), dashdogy hotkey row is shown
+        assert dlg.dashdogy_hk_row_widget.isHidden() is False
+        assert dlg.opti_hk_row_widget.isHidden() is True
+        assert dlg.sm86_hk_hint_widget.isHidden() is True
+        assert dlg.reshade_mfg_hk_hint_widget.isHidden() is True
+
+        # 2. Click-to-capture on ReShade custom hotkey button: Esc cancels without closing dialog
+        dlg.btn_hotkey_custom.click()
+        app.processEvents()
+        assert dlg._capturing_hotkey_base == "reshade"
+        assert dlg.btn_hotkey_custom.text() == "请按键..."
+
+        esc_ev = QKeyEvent(QEvent.Type.KeyPress, int(Qt.Key.Key_Escape), Qt.KeyboardModifier.NoModifier)
+        app.sendEvent(dlg, esc_ev)
+        app.processEvents()
+        assert dlg._capturing_hotkey_base is None
+        assert dlg.isVisible() is True
+        assert read_reshade_hotkey(game_dir) == 36
+
+        # 3. Click-to-capture on ReShade custom button + F10 binds VK 121
+        dlg.btn_hotkey_custom.click()
+        app.processEvents()
+        f10_ev = QKeyEvent(QEvent.Type.KeyPress, int(Qt.Key.Key_F10), Qt.KeyboardModifier.NoModifier)
+        app.sendEvent(dlg, f10_ev)
+        app.processEvents()
+        assert dlg._capturing_hotkey_base is None
+        assert read_reshade_hotkey(game_dir) == 121
+        assert dlg.btn_hotkey_custom.isChecked() is True
+        assert dlg.btn_hotkey_custom.text() == "自定义: F10"
+        assert dlg._hotkey_btn_group.checkedId() == -1
+
+        dlg.btn_hotkey_reset.click()
+        app.processEvents()
+        assert read_reshade_hotkey(game_dir) == DEFAULT_RESHADE_VK
+        assert dlg.btn_hotkey_custom.isChecked() is False
+        assert dlg.btn_hotkey_custom.text() == "自定义"
+
+        # 4. Click-to-capture on dashdogy custom button + Backtick (` -> 192)
+        dlg.btn_dashdogy_hotkey_custom.click()
+        app.processEvents()
+        assert dlg._capturing_hotkey_base == "dashdogy"
+        grave_ev = QKeyEvent(QEvent.Type.KeyPress, int(Qt.Key.Key_QuoteLeft), Qt.KeyboardModifier.NoModifier)
+        app.sendEvent(dlg, grave_ev)
+        app.processEvents()
+        assert read_dashdogy_hotkey(game_dir) == 192
+        assert dlg.btn_dashdogy_hotkey_custom.isChecked() is True
+        assert dlg.btn_dashdogy_hotkey_custom.text() == "自定义: `"
+
+        # 5. Switching MFG backends displays the right hotkey row/hint per mode
+        dlg.combo_mfg_backend.setCurrentIndex(dlg.combo_mfg_backend.findData(BackendType.OPTISCALER_FSR))
+        app.processEvents()
+        assert dlg.opti_hk_row_widget.isHidden() is False
+        assert dlg.dashdogy_hk_row_widget.isHidden() is True
+        assert dlg.sm86_hk_hint_widget.isHidden() is True
+        assert dlg.reshade_mfg_hk_hint_widget.isHidden() is True
+
+        dlg.btn_opti_hotkey_custom.click()
+        app.processEvents()
+        f11_ev = QKeyEvent(QEvent.Type.KeyPress, int(Qt.Key.Key_F11), Qt.KeyboardModifier.NoModifier)
+        app.sendEvent(dlg, f11_ev)
+        app.processEvents()
+        assert dlg._opti_hotkey_vk == 122
+        assert dlg.btn_opti_hotkey_custom.text() == "自定义: F11"
+
+        dlg.combo_mfg_backend.setCurrentIndex(dlg.combo_mfg_backend.findData(BackendType.DLSSG_SM86))
+        app.processEvents()
+        assert dlg.sm86_hk_hint_widget.isHidden() is False
+        assert dlg.opti_hk_row_widget.isHidden() is True
+        assert dlg.dashdogy_hk_row_widget.isHidden() is True
+
+        dlg.combo_mfg_backend.setCurrentIndex(dlg.combo_mfg_backend.findData(BackendType.RESHADE_ADDON))
+        app.processEvents()
+        assert dlg.reshade_mfg_hk_hint_widget.isHidden() is False
+        assert "Home" in dlg.lbl_reshade_mfg_hk_desc.text()
+
+        dlg._hotkey_btn_group.button(119).click()
+        app.processEvents()
+        assert "F8" in dlg.lbl_reshade_mfg_hk_desc.text()
+
+        dlg.combo_mfg_backend.setCurrentIndex(dlg.combo_mfg_backend.findData(BackendType.STANDALONE))
+        app.processEvents()
+        dlg.dashdogy_hk_row_widget.layout().activate()
+        app.processEvents()
+        d_btns = [x for x in dlg.dashdogy_hk_row_widget.findChildren(_QtBtn) if type(x) is _QtBtn and not x.isHidden()]
+        assert len(d_btns) == len(DASHD0GY_HOTKEY_PRESETS) + 2
+        assert len(dlg._dashdogy_hotkey_btns) == len(DASHD0GY_HOTKEY_PRESETS)
+    finally:
+        dlg.close()
+        host.close()
+        app.processEvents()
+
+
+def test_game_detail_dialog_warns_mode_a_xemfg_dlss5_conflict(tmp_path, isolated_prefs, monkeypatch):
+    from PySide6.QtWidgets import QApplication, QWidget
+    from apps.app2_mfg.core.models import GameInfo, QualificationStatus
+    import common.game_detail_dialog as gdd
+
+    app = QApplication.instance() or QApplication(sys.argv)
+
+    game_dir = tmp_path / "XemfgConflictGame"
+    game_dir.mkdir(parents=True, exist_ok=True)
+    exe = game_dir / "Game.exe"
+    exe.write_bytes(_build_synthetic_pe(True, ["kernel32.dll", "dxgi.dll"]))
+    (game_dir / "ReShade.ini").write_text("[INPUT]\nKeyOverlay=36,0,0,0\n", encoding="utf-8")
+    univ_json = game_dir / "RTXMFG-Universal.json"
+    univ_json.write_text(
+        json.dumps({"xemfgStandalone": 1, "xemfgStreamline": 2, "xemfgFrames": 3}, indent=2),
+        encoding="utf-8",
+    )
+    rtx_ui = game_dir / "RTXMFG-UI.ini"
+    rtx_ui.write_text("[XeMFG]\nStandalone=1\nStreamline=2\nFrames=3\n", encoding="utf-8")
+
+    game = GameInfo(
+        name="XemfgConflictGame",
+        source="manual",
+        install_dir=str(game_dir),
+        target_dir=str(game_dir),
+        exe_path=str(exe),
+        exe_name="Game.exe",
+        qualification=QualificationStatus.QUALIFIED,
+    )
+
+    host = QWidget()
+    dlg = gdd.GameDetailInjectDialog(game, is_dark=True, parent=host)
+    try:
+        assert not dlg.lbl_dlss5_xemfg_warn.isHidden()
+        assert "独立 XeMFG" in dlg.lbl_dlss5_xemfg_warn.text()
+
+        dlg._on_base_hotkey_clicked("reshade", 0x77)
+        assert read_reshade_hotkey(game_dir) == 119
+        assert "独立 XeMFG" in dlg.lbl_op_feedback.text()
+
+        confirm_calls = []
+
+        def fake_confirm(parent, title, message, *args, **kwargs):
+            confirm_calls.append((title, message))
+            return False
+
+        monkeypatch.setattr(gdd.ModernDialog, "confirm", fake_confirm)
+        monkeypatch.setattr(dlg, "_check_anticheat", lambda _label: True)
+        dlg._inject_dlss5_action()
+        assert len(confirm_calls) == 1
+        assert "独立 XeMFG" in confirm_calls[0][0]
+        assert dlg._op_worker is None
+
+        univ_json.write_text(
+            json.dumps({"xemfgStandalone": 0, "xemfgStreamline": 2, "xemfgFrames": 3}, indent=2),
+            encoding="utf-8",
+        )
+        rtx_ui.write_text("[XeMFG]\nStandalone=0\nStreamline=2\nFrames=3\n", encoding="utf-8")
+        dlg._refresh_game_state()
+        assert dlg.lbl_dlss5_xemfg_warn.isHidden() is True
     finally:
         dlg.close()
         host.close()

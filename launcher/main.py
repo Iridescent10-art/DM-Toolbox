@@ -17,9 +17,9 @@ import sys
 from pathlib import Path
 from typing import Dict, Optional, Tuple, Type
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QWidget
 
 # Ensure repo root is importable
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -35,6 +35,8 @@ from qfluentwidgets import (
     InfoBar,
     InfoBarPosition,
     PushButton,
+    SystemTrayMenu,
+    Action,
     isDarkTheme,
 )
 
@@ -45,6 +47,7 @@ from dm_ui_core import (
     DM_THEME_SIGNAL,
 )
 from common.config_manager import get_global_theme
+from common.launcher_settings import get_launcher_settings
 from common.app_updater import APP_UPDATE_SIGNAL
 from common.win_drop_fix import ensure_uipi_file_drop, handle_wm_dropfiles
 from common.wallpaper_manager import (
@@ -354,6 +357,11 @@ class DMToolboxWindow(FluentWindow):
     _live_tint_override: Optional[float] = None
     _pending_update_tag: str = ""
     _settings_nav_badge: Optional[_NavUpdateDotBadge] = None
+    _minimize_to_tray_enabled: bool = False
+    _force_quit: bool = False
+    _tray_icon: Optional[QSystemTrayIcon] = None
+    _tray_menu: Optional[SystemTrayMenu] = None
+    _tray_notified_once: bool = False
 
     def __init__(self):
         super().__init__()
@@ -369,10 +377,19 @@ class DMToolboxWindow(FluentWindow):
         self._wallpaper_pixmap: Optional[QPixmap] = None
         self._wallpaper_cache_key: Optional[tuple] = None
         self._live_tint_override: Optional[float] = None
+        self._minimize_to_tray_enabled: bool = bool(
+            get_launcher_settings().get("minimize_to_tray_on_close", False)
+        )
+        self._force_quit: bool = False
+        self._tray_icon: Optional[QSystemTrayIcon] = None
+        self._tray_menu: Optional[SystemTrayMenu] = None
+        self._tray_notified_once: bool = False
 
         self._init_window()
         self._init_navigation()
         self._connect_signals()
+        if self._minimize_to_tray_enabled:
+            self.set_minimize_to_tray(True)
         self.reload_wallpaper(force_reload_image=True)
 
         # Enter home_page immediately so landing view is ready
@@ -484,6 +501,10 @@ class DMToolboxWindow(FluentWindow):
         GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed.connect(self._on_wallpaper_changed)
         DM_THEME_SIGNAL.theme_changed.connect(self._on_theme_changed_for_wallpaper)
         APP_UPDATE_SIGNAL.update_status_changed.connect(self.set_update_available_badge)
+        app = QApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._on_app_about_to_quit)
+            app.commitDataRequest.connect(self._on_commit_data_request)
 
     def set_mica_preference(self, enabled: bool) -> None:
         self._mica_enabled_pref = bool(enabled)
@@ -708,12 +729,159 @@ class DMToolboxWindow(FluentWindow):
         except Exception:
             pass
 
+    def _ensure_tray_icon(self) -> Optional[QSystemTrayIcon]:
+        if self._tray_icon is not None:
+            return self._tray_icon
+        tray = QSystemTrayIcon(self._resolve_main_icon(), self)
+        tray.setToolTip(f"{APP_NAME} v{APP_VERSION}")
+        menu = SystemTrayMenu(parent=self)
+        act_show = Action(FIF.HOME, "显示主界面", triggered=self.show_from_tray)
+        act_quit = Action(FIF.POWER_BUTTON, "退出软件", triggered=self.quit_application)
+        menu.addAction(act_show)
+        menu.addSeparator()
+        menu.addAction(act_quit)
+        tray.setContextMenu(menu)
+        tray.activated.connect(self._on_tray_activated)
+        self._tray_menu = menu
+        self._tray_icon = tray
+        return tray
+
+    def _teardown_tray_icon(self) -> None:
+        if self._tray_icon is not None:
+            try:
+                self._tray_icon.hide()
+            except Exception:
+                pass
+            try:
+                self._tray_icon.activated.disconnect(self._on_tray_activated)
+            except Exception:
+                pass
+            try:
+                self._tray_icon.deleteLater()
+            except Exception:
+                pass
+            self._tray_icon = None
+        if self._tray_menu is not None:
+            try:
+                self._tray_menu.close()
+                self._tray_menu.deleteLater()
+            except Exception:
+                pass
+            self._tray_menu = None
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self.show_from_tray()
+
+    def _on_app_about_to_quit(self) -> None:
+        self._force_quit = True
+        self._teardown_tray_icon()
+
+    def _on_commit_data_request(self, _manager) -> None:
+        self._force_quit = True
+        self._teardown_tray_icon()
+
+    def set_minimize_to_tray(self, enabled: bool) -> None:
+        self._minimize_to_tray_enabled = bool(enabled)
+        if self._minimize_to_tray_enabled:
+            if QSystemTrayIcon.isSystemTrayAvailable():
+                tray = self._ensure_tray_icon()
+                if tray is not None:
+                    tray.show()
+        else:
+            if self._tray_icon is not None:
+                try:
+                    self._tray_icon.hide()
+                except Exception:
+                    pass
+            app = QApplication.instance()
+            if app is not None:
+                app.setQuitOnLastWindowClosed(True)
+
+    def event(self, event: QEvent):
+        if (
+            event.type() == QEvent.Type.WindowStateChange
+            and sys.platform == "win32"
+        ):
+            try:
+                hwnd = int(self.winId())
+                if not hwnd or not ctypes.windll.user32.IsWindow(hwnd):
+                    return QWidget.event(self, event)
+            except Exception:
+                return QWidget.event(self, event)
+        return super().event(event)
+
+    def show_from_tray(self) -> None:
+        self.show()
+        if self.isMinimized():
+            self.showNormal()
+            self.setWindowState(
+                (self.windowState() & ~Qt.WindowState.WindowMinimized)
+                | Qt.WindowState.WindowActive
+            )
+        self.raise_()
+        self.activateWindow()
+        if sys.platform == "win32":
+            try:
+                hwnd = int(self.winId())
+                if hwnd and ctypes.windll.user32.IsWindow(hwnd):
+                    ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                    ctypes.windll.user32.SetForegroundWindow(hwnd)
+            except Exception:
+                pass
+
+    def quit_application(self) -> None:
+        self._force_quit = True
+        self._teardown_tray_icon()
+        app = QApplication.instance()
+        if app is not None:
+            app.setQuitOnLastWindowClosed(True)
+        self.close()
+        if app is not None:
+            app.quit()
+
     def closeEvent(self, event):
-        for sig, slot in (
+        if self._minimize_to_tray_enabled and not self._force_quit:
+            event.ignore()
+            app = QApplication.instance()
+            if app is not None:
+                app.setQuitOnLastWindowClosed(False)
+            if QSystemTrayIcon.isSystemTrayAvailable():
+                tray = self._ensure_tray_icon()
+                if tray is not None:
+                    tray.show()
+                self.hide()
+                if tray is not None and not self._tray_notified_once:
+                    self._tray_notified_once = True
+                    try:
+                        tray.showMessage(
+                            APP_NAME,
+                            "已最小化到系统托盘，点击托盘图标可重新打开，右键可彻底退出。",
+                            self._resolve_main_icon(),
+                            3000,
+                        )
+                    except Exception:
+                        pass
+            else:
+                self.showMinimized()
+            return
+
+        self._teardown_tray_icon()
+        app = QApplication.instance()
+        sig_pairs = [
             (GLOBAL_WALLPAPER_NOTIFIER.wallpaper_changed, self._on_wallpaper_changed),
             (DM_THEME_SIGNAL.theme_changed, self._on_theme_changed_for_wallpaper),
             (APP_UPDATE_SIGNAL.update_status_changed, self.set_update_available_badge),
-        ):
+        ]
+        if app is not None:
+            sig_pairs.extend([
+                (app.aboutToQuit, self._on_app_about_to_quit),
+                (app.commitDataRequest, self._on_commit_data_request),
+            ])
+        for sig, slot in sig_pairs:
             try:
                 sig.disconnect(slot)
             except Exception:

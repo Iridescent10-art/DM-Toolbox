@@ -83,6 +83,9 @@ DLSS_PRESET_MAP: Dict[str, int] = {
     "1": 1,
 }
 
+MFG_TRANSFORMER_SR_PRESETS: Dict[str, int] = {"J": 10, "K": 11, "L": 12, "M": 13}
+MFG_TRANSFORMER_SR_PRESET_NAMES: Dict[int, str] = {v: k for k, v in MFG_TRANSFORMER_SR_PRESETS.items()}
+
 VK_KEY_MAP: Dict[str, int] = {
     "Backspace": 8,   # 0x08 VK_BACK
     "F11": 122,       # 0x7A VK_F11
@@ -352,7 +355,7 @@ class IniConfigManager:
             asi_path = plugins_dir / "MFGUnlocker.asi"
             mfg_dll = updater.get_latest_cached_file(BackendType.STANDALONE)
             if not mfg_dll or not os.path.exists(mfg_dll):
-                for v_tag in ["v1.7.0", "v1.6.1"]:
+                for v_tag in ["v1.7.2", "v1.7.1", "v1.7.0", "v1.6.1"]:
                     emb_mfg = Path(__file__).resolve().parent.parent / "embedded_components" / "dashdogy" / v_tag / "MFGUnlocker.dll"
                     if emb_mfg.exists():
                         mfg_dll = str(emb_mfg)
@@ -433,6 +436,35 @@ class IniConfigManager:
                 return False
         except Exception:
             return False
+
+    @staticmethod
+    def _resolve_mfg_dlss_sr_preset(dlss_p: str, has_dlss5: bool, gpu_name: str = "") -> int:
+        """
+        Resolve the Transformer SR preset code (10=J, 11=K, 12=L, 13=M, 0=none)
+        for MFGUnlocker.asi's RTXMFG-Universal.json ``dlssSrPreset`` field.
+        """
+        raw = str(dlss_p or "").strip()
+        is_default = raw.lower() in ("default", "0", "none", "")
+        if not is_default:
+            enum_val = DLSS_PRESET_MAP.get(raw)
+            if enum_val is None:
+                enum_val = DLSS_PRESET_MAP.get(raw.upper())
+            if enum_val in MFG_TRANSFORMER_SR_PRESET_NAMES:
+                return int(enum_val)
+            return 0
+
+        if has_dlss5:
+            try:
+                from core.optiscaler_config import get_adaptive_default_dlss_preset
+            except (ModuleNotFoundError, ImportError):
+                try:
+                    from apps.app2_mfg.core.optiscaler_config import get_adaptive_default_dlss_preset
+                except (ModuleNotFoundError, ImportError):
+                    from .optiscaler_config import get_adaptive_default_dlss_preset
+            adaptive = str(get_adaptive_default_dlss_preset(gpu_name or None)).strip().upper()
+            return MFG_TRANSFORMER_SR_PRESETS.get(adaptive, 11)
+
+        return 0
 
     @classmethod
     def sync_mode_b_forward(
@@ -543,7 +575,7 @@ class IniConfigManager:
             enum_val = str(DLSS_PRESET_MAP.get(dlss_p, 13))
             dlss_sec = {
                 "RenderPresetOverride": "true",
-                "UseGenericAppIdWithDlss": "false",
+                "UseGenericAppIdWithDlss": "true",
                 "RenderPresetForAll": enum_val,
                 "RenderPresetDLAA": enum_val,
                 "RenderPresetUltraQuality": enum_val,
@@ -570,10 +602,15 @@ class IniConfigManager:
         menu_key = str(preset.get("menu_key", "Insert")).strip()
         if menu_key in VK_KEY_MAP:
             vk_code = VK_KEY_MAP[menu_key]
-        elif menu_key.isdigit():
-            vk_code = int(menu_key)
         else:
-            vk_code = 45
+            try:
+                from apps.app6_dlss5.engine.graphics_probe import label_to_vk
+                vk_code = label_to_vk(menu_key, 45)
+            except Exception:
+                try:
+                    vk_code = int(menu_key, 0)
+                except Exception:
+                    vk_code = 45
 
         # 1. Update the ONE legal config file: OptiScaler.ini
         opti_ini = target / OPTISCALER_INI_NAME
@@ -678,8 +715,8 @@ class IniConfigManager:
         else:
             dlss_sec["Enabled"] = "true"
             dlssd_sec = {
-                "RenderPresetOverride": "false" if is_dlss_default else "true",
-                "RenderPresetForAll": "0" if is_dlss_default else str(DLSS_PRESET_MAP.get(dlss_p, 13)),
+                "RenderPresetOverride": "false",
+                "RenderPresetForAll": "0",
             }
             upscalers_sec = {
                 "Dx12Upscaler": dx12_upscaler if dx12_upscaler in ("auto", "dlss", "xess", "fsr31") else "auto"
@@ -833,9 +870,11 @@ class IniConfigManager:
         if has_dlss5:
             cls.sync_dlss5_hook_point(target, hook_point="0")
 
-        # Ensure silenced mfg_unlocker.ini is always synced to OptiScaler/plugins/ so ASI plugin UI never pops up
+        # Ensure silenced mfg_unlocker.ini is always synced to OptiScaler/plugins/ so ASI plugin UI never pops up,
+        # and write companion RTXMFG-Universal.json so MFGUnlocker.asi actually receives dlssSrPreset & optiScalerUi.
         plugins_dir = target / "OptiScaler" / "plugins"
         asi_file = plugins_dir / "MFGUnlocker.asi"
+        mfg_sr_preset = cls._resolve_mfg_dlss_sr_preset(dlss_p, has_dlss5=has_dlss5, gpu_name=gpu_name)
         if asi_file.exists():
             mfg_updates = {
                 "Overlay": {
@@ -859,6 +898,22 @@ class IniConfigManager:
             }
             cls.write_ini_sections(plugins_dir / "mfg_unlocker.ini", mfg_updates)
 
+            companion_json = {
+                "followGame": True,
+                "mode": "follow",
+                "multiplier": max(2, min(6, int(multiplier_num))),
+                "dynamicTargetFrameRate": 0,
+                "dlssgPreset": 0,
+                "dlssgDefaults": 1,
+                "dlssSrPreset": mfg_sr_preset,
+                "optiScalerUi": "optiscaler",
+            }
+            try:
+                with open(target / "RTXMFG-Universal.json", "w", encoding="utf-8") as f:
+                    json.dump(companion_json, f, indent=2, ensure_ascii=False)
+            except Exception:
+                pass
+
         # 2. Strip keys that do not exist in v0.9.4 (written by older DM-Toolbox builds).
         cls.remove_ini_keys(opti_ini, LEGACY_OPTISCALER_KEYS)
         if has_dlss5:
@@ -872,6 +927,11 @@ class IniConfigManager:
         nvngx_purged = cls.purge_legacy_nvngx_ini(target)
 
         warnings: List[str] = []
+        if has_dlss5 and not is_dlss_default and mfg_sr_preset == 0:
+            warnings.append(
+                f"DLSS 5 共存模式下仅支持通过 MFGUnlocker.asi 下发 Transformer 超分预设 (J/K/L/M)，"
+                f"当前所选预设 ({dlss_p}) 无法在共存模式下强制覆盖。"
+            )
         if interpolation_clamped:
             if fg_output == "xefg":
                 warnings.append(
@@ -902,6 +962,7 @@ class IniConfigManager:
             "interpolation_count": effective_interpolation,
             "xefg_max_interpolations": xefg_max,
             "interpolation_clamped": interpolation_clamped,
+            "dlss_sr_preset": mfg_sr_preset,
             "menu_scale": menu_scale,
             "menu_shortcut": vk_code,
             "nvngx_ini_removed": nvngx_purged,
@@ -982,14 +1043,33 @@ class IniConfigManager:
 
         # Parse DLSS preset
         dlss_sec = data.get("DLSS", {})
+        inputs_sec = data.get("Inputs", {})
+        inv_dlss = {13: "M", 12: "L", 11: "K", 10: "J", 6: "F", 5: "E", 4: "D", 3: "C", 2: "B", 1: "A", 0: "Default"}
+        parsed_preset: Optional[str] = None
         if dlss_sec.get("RenderPresetOverride", "").lower() == "true":
             raw_p = dlss_sec.get("RenderPresetForAll", "0")
-            inv_dlss = {13: "M", 12: "L", 11: "K", 10: "J", 6: "F", 5: "E", 4: "D", 3: "C", 2: "B", 1: "A", 0: "Default"}
             try:
-                preset["dlss_preset"] = inv_dlss.get(int(raw_p), "Default")
+                p_int = int(raw_p)
+                if p_int > 0:
+                    parsed_preset = inv_dlss.get(p_int, "Default")
             except Exception:
-                preset["dlss_preset"] = "Default"
-        else:
+                pass
+
+        if parsed_preset is None:
+            univ_json = target / "RTXMFG-Universal.json"
+            if univ_json.exists():
+                try:
+                    with open(univ_json, "r", encoding="utf-8") as f:
+                        u_data = json.load(f)
+                    sr_val = int(u_data.get("dlssSrPreset", 0) or 0)
+                    if sr_val in MFG_TRANSFORMER_SR_PRESET_NAMES:
+                        parsed_preset = MFG_TRANSFORMER_SR_PRESET_NAMES[sr_val]
+                except Exception:
+                    pass
+
+        if parsed_preset is not None:
+            preset["dlss_preset"] = parsed_preset
+        elif inputs_sec.get("EnableDlssInputs", "").strip().lower() != "false":
             preset["dlss_preset"] = "Default"
 
         # Parse Menu shortcut key + menu scale
@@ -1001,6 +1081,12 @@ class IniConfigManager:
                 vk_int = int(raw_key, 0)
                 if vk_int in inv_keys:
                     preset["menu_key"] = inv_keys[vk_int]
+                elif vk_int > 0:
+                    try:
+                        from apps.app6_dlss5.engine.graphics_probe import vk_to_label
+                        preset["menu_key"] = vk_to_label(vk_int, "optiscaler")
+                    except Exception:
+                        preset["menu_key"] = str(vk_int)
             except Exception:
                 pass
 
@@ -1366,7 +1452,17 @@ class IniConfigManager:
         preset_str = str(preset).strip()
         is_default = preset_str.lower() in ["default", "0", "none", ""]
 
-        vk_code = VK_KEY_MAP.get(menu_key, 8)
+        if menu_key in VK_KEY_MAP:
+            vk_code = VK_KEY_MAP[menu_key]
+        else:
+            try:
+                from apps.app6_dlss5.engine.graphics_probe import label_to_vk
+                vk_code = label_to_vk(menu_key, 8)
+            except Exception:
+                try:
+                    vk_code = int(menu_key, 0)
+                except Exception:
+                    vk_code = 8
 
         render_preset_val = "0"
         if not is_default:
@@ -1441,10 +1537,11 @@ class IniConfigManager:
                 clean_dlssg_name = "Auto"
             multiplier_val = max(1, min(6, int(multiplier)))
             xemfg_frames = max(2, min(6, multiplier_val))
-            # upstream MFG-Unlocker v1.7.2 默认 xemfgStreamline=0 (Auto) 会走 BehindStreamline
-            # 路线并跳过接管交换链，导致独立 XeMFG 在部分流线型游戏中被锁定在 2x (count=1)。
-            # 设为 2 (Off) 可按官方 docs/xemfg.md 强制直接走交换链接管，使 xemfgFrames 2..6 生效。
-            xemfg_streamline = 2 if xemfg_standalone else 0
+            # MFG-Unlocker v1.7.2 中 g_xemfgStreamline 仅在 g_xemfgStandalone != 0 时生效，
+            # 对原生 DLSS-G 路径完全惰性；而游戏内悬浮面板可随时切换独立 XeMFG 却无法修改
+            # xemfgStreamline，若未提前固定为 2 (Off/DirectSwapchain)，用户在游戏内开启独立
+            # XeMFG 时会命中 BehindStreamline 并触发 d3d12_takeover_declined，锁死 2x (count=1)。
+            xemfg_streamline = 2
             universal_data = {
                 "version": 41,
                 "followGame": True,
@@ -1498,7 +1595,7 @@ class IniConfigManager:
             },
             "XeMFG": {
                 "Standalone": "1" if xemfg_standalone else "0",
-                "Streamline": "2" if xemfg_standalone else "0",
+                "Streamline": "2",
                 "Frames": str(xemfg_frames),
                 "Allow1X": "0",
                 "Dynamic": "0"
@@ -1528,11 +1625,92 @@ class IniConfigManager:
         return ok1 or ok2 or ok3
 
     @classmethod
+    def heal_mode_a_xemfg_streamline(cls, target_dir: Union[str, Path]) -> bool:
+        """
+        Repair legacy Mode A configs where ``xemfgStreamline`` remained 0 so
+        standalone XeMFG uses direct swapchain takeover (allowing 2x..6x).
+        Strictly skips OptiScaler (Mode B) directories.
+        """
+        target = Path(target_dir)
+        if not target.is_dir():
+            return False
+
+        manifest_p = target / ".mfg_patch_manifest.json"
+        if manifest_p.is_file():
+            try:
+                mf_data = json.loads(manifest_p.read_text(encoding="utf-8"))
+                if isinstance(mf_data, dict):
+                    ab = str(mf_data.get("active_backend", "")).strip().lower()
+                    if ab in ("optiscaler", "optiscaler_fsr"):
+                        return False
+            except Exception:
+                pass
+
+        if (target / "OptiScaler.ini").exists() and not (
+            (target / "RTXMFG-UI.ini").exists() or (target / "mfg_unlocker.ini").exists()
+        ):
+            return False
+
+        healed = False
+        univ_json = target / "RTXMFG-Universal.json"
+        if univ_json.is_file():
+            try:
+                u_data = json.loads(univ_json.read_text(encoding="utf-8"))
+                if (
+                    isinstance(u_data, dict)
+                    and u_data.get("xemfgStreamline") != 2
+                    and (
+                        u_data.get("xemfgStandalone") in (1, True, "1", "true", "True")
+                        or "xemfgStreamline" in u_data
+                    )
+                ):
+                    u_data["xemfgStreamline"] = 2
+                    if "xemfgFrames" in u_data and not isinstance(u_data["xemfgFrames"], bool):
+                        try:
+                            u_data["xemfgFrames"] = max(2, min(6, int(u_data["xemfgFrames"])))
+                        except (TypeError, ValueError):
+                            pass
+                    with open(univ_json, "w", encoding="utf-8") as f:
+                        json.dump(u_data, f, indent=2, ensure_ascii=False)
+                    healed = True
+            except Exception:
+                pass
+
+        for ini_path in (target / "RTXMFG-UI.ini", target / "mfg_unlocker.ini"):
+            if not ini_path.is_file():
+                continue
+            try:
+                sections = cls.read_ini_sections(ini_path)
+                xemfg_sec = sections.get("XeMFG")
+                if isinstance(xemfg_sec, dict) and xemfg_sec.get("Streamline", "").strip() != "2":
+                    if cls.write_ini_sections(ini_path, {"XeMFG": {"Streamline": "2"}}):
+                        healed = True
+            except Exception:
+                pass
+
+        return healed
+
+    @classmethod
     def read_mode_a_reverse(cls, target_dir: Union[str, Path]) -> Optional[Dict[str, Any]]:
         """
         Reverse sync: read parameters from TargetExeDir/RTXMFG-UI.ini, mfg_unlocker.ini, or RTX40MFG-UI.ini.
         """
         target = Path(target_dir)
+        manifest_p = target / ".mfg_patch_manifest.json"
+        if manifest_p.is_file():
+            try:
+                mf_data = json.loads(manifest_p.read_text(encoding="utf-8"))
+                if isinstance(mf_data, dict):
+                    ab = str(mf_data.get("active_backend", "")).strip().lower()
+                    if ab in ("optiscaler", "optiscaler_fsr"):
+                        return None
+            except Exception:
+                pass
+        if (target / "OptiScaler.ini").exists() and not (
+            (target / "RTXMFG-UI.ini").exists() or (target / "mfg_unlocker.ini").exists()
+        ):
+            return None
+
         ini1 = target / "RTXMFG-UI.ini"
         ini2 = target / "mfg_unlocker.ini"
         ini3 = target / "RTX40MFG-UI.ini"
@@ -1555,9 +1733,16 @@ class IniConfigManager:
             config["menu_key"] = sec["MenuKey"]
         elif "ToggleKey" in sec:
             try:
-                vk_code = int(sec["ToggleKey"])
+                vk_code = int(sec["ToggleKey"], 0)
                 vk_inv = {8: "Backspace", 122: "F11", 45: "Insert", 36: "Home", 35: "End", 46: "Delete"}
-                config["menu_key"] = vk_inv.get(vk_code, "Backspace")
+                if vk_code in vk_inv:
+                    config["menu_key"] = vk_inv[vk_code]
+                elif vk_code > 0:
+                    try:
+                        from apps.app6_dlss5.engine.graphics_probe import vk_to_label
+                        config["menu_key"] = vk_to_label(vk_code, "dashdogy")
+                    except Exception:
+                        config["menu_key"] = str(vk_code)
             except Exception:
                 config["menu_key"] = "Backspace"
 
@@ -1567,10 +1752,16 @@ class IniConfigManager:
             sec3 = data3.get("Overlay", {})
             if "ToggleKey" in sec3:
                 try:
-                    vk_code = int(sec3["ToggleKey"])
+                    vk_code = int(sec3["ToggleKey"], 0)
                     vk_inv = {8: "Backspace", 122: "F11", 45: "Insert", 36: "Home", 35: "End", 46: "Delete"}
                     if vk_code in vk_inv:
                         config["menu_key"] = vk_inv[vk_code]
+                    elif vk_code > 0:
+                        try:
+                            from apps.app6_dlss5.engine.graphics_probe import vk_to_label
+                            config["menu_key"] = vk_to_label(vk_code, "dashdogy")
+                        except Exception:
+                            config["menu_key"] = str(vk_code)
                 except Exception:
                     pass
 

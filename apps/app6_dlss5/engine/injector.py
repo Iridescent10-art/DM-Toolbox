@@ -142,8 +142,10 @@ try:
         OPTISCALER_SUPPORTED_APIS,
         RESHADE_HOTKEY_PRESETS,
         OPTISCALER_HOTKEY_PRESETS,
+        DASHD0GY_HOTKEY_PRESETS,
         DEFAULT_RESHADE_VK,
         DEFAULT_OPTISCALER_VK,
+        DEFAULT_DASHD0GY_VK,
         parse_pe_header_and_imports,
         detect_game_graphics_profile,
         get_allowed_proxies,
@@ -153,6 +155,10 @@ try:
         write_reshade_hotkey,
         read_optiscaler_hotkey,
         write_optiscaler_hotkey,
+        read_dashdogy_hotkey,
+        write_dashdogy_hotkey,
+        qt_key_event_to_vk,
+        label_to_vk,
         resolve_effective_hotkey,
         apply_or_save_hotkey,
         load_game_prefs,
@@ -168,8 +174,10 @@ except Exception:
         OPTISCALER_SUPPORTED_APIS,
         RESHADE_HOTKEY_PRESETS,
         OPTISCALER_HOTKEY_PRESETS,
+        DASHD0GY_HOTKEY_PRESETS,
         DEFAULT_RESHADE_VK,
         DEFAULT_OPTISCALER_VK,
+        DEFAULT_DASHD0GY_VK,
         parse_pe_header_and_imports,
         detect_game_graphics_profile,
         get_allowed_proxies,
@@ -179,6 +187,10 @@ except Exception:
         write_reshade_hotkey,
         read_optiscaler_hotkey,
         write_optiscaler_hotkey,
+        read_dashdogy_hotkey,
+        write_dashdogy_hotkey,
+        qt_key_event_to_vk,
+        label_to_vk,
         resolve_effective_hotkey,
         apply_or_save_hotkey,
         load_game_prefs,
@@ -1733,7 +1745,7 @@ class DLSS5Injector:
 
         # Mode B is OptiScaler; libxess_fg alone must NEVER trigger Mode B!
         has_mode_b = (not has_mode_d) and ((td / "OptiScaler.ini").exists() or (td / "OptiScaler.dll").exists())
-        has_mode_a = (not has_mode_d) and (
+        has_mode_a = (not has_mode_d) and (not has_mode_b) and (
             (td / "RTXMFG-Universal.json").exists()
             or (td / "mfg_unlocker.ini").exists()
             or (td / "MFGUnlocker.dll").exists()

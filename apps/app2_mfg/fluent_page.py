@@ -746,6 +746,12 @@ class MFGModulePage(DMModulePage):
         changed = []
         mode_a = IniConfigManager.read_mode_a_reverse(target_dir)
         if mode_a:
+            if mode_a.get("xemfg_standalone"):
+                self._suppress_sync = True
+                try:
+                    IniConfigManager.heal_mode_a_xemfg_streamline(target_dir)
+                finally:
+                    self._suppress_sync = False
             cur_a = load_mode_a_preset()
             diff_a = {k: v for k, v in mode_a.items() if cur_a.get(k) != v}
             if diff_a:
@@ -873,12 +879,19 @@ class MFGModulePage(DMModulePage):
     def _open_preset_dialog(self) -> None:
         from apps.app2_mfg.gui_qt import OptiScalerPresetDialog
         dlg = OptiScalerPresetDialog(self, is_dark=isDarkTheme(), game=self.selected_game)
-        if dlg.exec():
-            self._suppress_sync = True
-            QTimer.singleShot(800, lambda: setattr(self, "_suppress_sync", False))
-            self._refresh_preset_summary()
-            self._update_ini_watcher_target()
-            self.show_success("预设已保存", "已更新多帧生成预设并同步写入游戏目录 INI。")
+        self._suppress_sync = True
+        accepted = False
+        try:
+            if dlg.exec():
+                accepted = True
+                self._refresh_preset_summary()
+                self._update_ini_watcher_target()
+                self.show_success("预设已保存", "已更新多帧生成预设并同步写入游戏目录 INI。")
+        finally:
+            if accepted:
+                QTimer.singleShot(800, lambda: setattr(self, "_suppress_sync", False))
+            else:
+                self._suppress_sync = False
 
     def _open_rhi_guide(self) -> None:
         from apps.app2_mfg.gui_qt import ModernRHIGuideDialog

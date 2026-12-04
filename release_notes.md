@@ -1,3 +1,23 @@
+# DM-Toolbox (DM工具箱) v4.1.0 · 开机自启与关闭最小化托盘、独立快捷键自定义与模式 B 预设同步加固
+
+**在「数据与设置」新增默认关闭的「开机自动启动」与「关闭后最小化软件」开关并接入 Fluent 系统托盘，同时为游戏详情页补齐独立快捷键自定义捕获与 XeMFG 冲突提示，并加固模式 B（OptiScaler）DLSS 预设同步与 DLSS 5 共存还原；本版本与 `v4.0.5` / `v4.0.6` 共享同一运行时，已安装用户可直接增量极速升级。**
+
+---
+
+### 本次更新内容
+
+1. **开机自启与关闭最小化到系统托盘 (`common/launcher_settings.py` / `launcher/main.py` / `launcher/pages/settings_page.py` / `build_installer.py`)**
+   - 在「数据与设置 → 启动与窗口行为」新增 **「开机自动启动」** 与 **「关闭后最小化软件」**（默认均关闭），配置独立保存于 `%APPDATA%/ToolboxMaster/config/launcher_settings.json`。
+   - **开机自启**：优先通过 Windows 任务计划程序（`DM-Toolbox-AutoStart`，`HighestAvailable`）以管理员权限静默开机自启 `DMBOX.exe`，非提权环境自动回退至 `HKCU\...\Run`（`pythonw.exe`），并在软件卸载与「还原与清理」时同步清除自启项。
+   - **最小化托盘**：开启后关闭主窗口将保留已加载模块状态并隐藏至系统托盘（`QSystemTrayIcon` + Fluent `SystemTrayMenu`），支持点击托盘图标恢复主界面或右键菜单彻底退出；托盘不可用时降级为最小化窗口。
+2. **独立快捷键自定义捕获与 XeMFG 冲突提示 (`apps/app6_dlss5/engine/graphics_probe.py` / `common/game_detail_dialog.py` / `apps/app2_mfg/fluent_dialogs.py` / `apps/app2_mfg/gui_qt.py`)**
+   - 游戏详情页支持模式 A（Dashd0gy）、模式 B（OptiScaler）与 ReShade / DLSS 5 的独立呼出快捷键点击捕获与自定义键值回显。
+   - 模式 A 启用独立 XeMFG 时新增与 DLSS 5 的共存冲突提示横幅，并支持 `heal_mode_a_xemfg_streamline()` 自动修复 Streamline 环境。
+3. **模式 B（OptiScaler）DLSS 预设同步与共存还原加固 (`apps/app2_mfg/core/` / `apps/app2_mfg/fluent_page.py` / `apps/app6_dlss5/engine/injector.py`)**
+   - 模式 B 注入优先采用新版 `MFGUnlocker.asi`（v1.7.2+）并同步伴生 `RTXMFG-Universal.json`，修复与 DLSS 5 共存卸载时的后端识别与 `OptiScaler.ini` 预设回写逻辑，并消除预设编辑窗口关闭瞬间的文件监听双向竞态。
+
+---
+
 # DM-Toolbox (DM工具箱) v4.0.6 · DLSS 5 纯净默认注入（移除全部内置与硬编码预设）
 
 **移除 DLSS 5 全部内置与硬编码画质预设，模式 A（SF PLUS 4.2.0）、模式 B（DLSS5 NR v15.3.0）与模式 C（GITC Uplift 2.1.0）统一按插件原生出厂默认参数注入，同时完整保留 ReShade 简体中文界面、自定义呼出快捷键、SF PLUS `EnableNR=1` 总闸、离线挂钩排查控制台与多帧生成共存安全避让；本版本与 `v4.0.5` 共享同一运行时，已安装 `v4.0.5` 用户可直接增量极速升级。**

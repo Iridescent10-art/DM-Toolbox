@@ -1151,9 +1151,14 @@ class PatchEngine:
         os.makedirs(plugins_dir, exist_ok=True)
         dst_asi = os.path.join(plugins_dir, "MFGUnlocker.asi")
 
-        # Prioritize v1.6.1 for OptiScaler ASI plugin to guarantee zero DLSS 5 UI pollution
-        v161_path = ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "dashdogy" / "v1.6.1" / "MFGUnlocker.dll"
-        mfg_dll_path = str(v161_path) if v161_path.exists() else self.updater.get_latest_cached_file(BackendType.STANDALONE)
+        # Prefer the latest cached MFGUnlocker.dll (v1.7.2+), falling back to embedded v1.7.2 / v1.6.1
+        mfg_dll_path = self.updater.get_latest_cached_file(BackendType.STANDALONE)
+        if not mfg_dll_path or not os.path.exists(mfg_dll_path):
+            for _v_tag in ("v1.7.2", "v1.6.1"):
+                _emb_mfg = ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "dashdogy" / _v_tag / "MFGUnlocker.dll"
+                if _emb_mfg.exists():
+                    mfg_dll_path = str(_emb_mfg)
+                    break
 
         if mfg_dll_path and os.path.exists(mfg_dll_path):
             # Remove a stale late-load copy so only one injection path exists.
@@ -1207,6 +1212,8 @@ class PatchEngine:
                 preset = load_optiscaler_preset()
             IniConfigManager.purge_legacy_nvngx_ini(target_dir)
             IniConfigManager.sync_mode_b_forward(target_dir, preset, exe_name=game.exe_name)
+            if os.path.exists(os.path.join(target_dir, "RTXMFG-Universal.json")) and "RTXMFG-Universal.json" not in manifest.created_files:
+                manifest.created_files.append("RTXMFG-Universal.json")
             report = IniConfigManager.last_report or {}
             if report.get("nvngx_ini_removed"):
                 manifest.ini_modifications.append({

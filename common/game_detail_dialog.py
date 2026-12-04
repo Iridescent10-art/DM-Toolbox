@@ -16,7 +16,7 @@ import subprocess
 from pathlib import Path
 from typing import Callable, Optional, Tuple
 
-from PySide6.QtCore import QPoint, QRectF, QSize, QThread, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRectF, QSize, QThread, Qt, Signal
 from PySide6.QtGui import QColor, QCursor, QGuiApplication, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QFileDialog, QFrame, QGridLayout, QHBoxLayout,
@@ -48,6 +48,8 @@ except ModuleNotFoundError:
 
 try:
     from apps.app6_dlss5.engine.graphics_probe import (
+        DASHD0GY_HOTKEY_PRESETS,
+        DEFAULT_DASHD0GY_VK,
         DEFAULT_OPTISCALER_VK,
         DEFAULT_RESHADE_VK,
         GRAPHICS_API_SPECS,
@@ -57,12 +59,18 @@ try:
         detect_game_graphics_profile,
         get_allowed_proxies,
         load_game_prefs,
+        qt_key_event_to_vk,
         resolve_effective_hotkey,
         save_game_prefs,
+        vk_to_label,
+        write_dashdogy_hotkey,
         write_optiscaler_hotkey,
+        write_reshade_hotkey,
     )
 except Exception:
     from apps.app6_dlss5.engine.injector import (
+        DASHD0GY_HOTKEY_PRESETS,
+        DEFAULT_DASHD0GY_VK,
         DEFAULT_OPTISCALER_VK,
         DEFAULT_RESHADE_VK,
         GRAPHICS_API_SPECS,
@@ -72,9 +80,13 @@ except Exception:
         detect_game_graphics_profile,
         get_allowed_proxies,
         load_game_prefs,
+        qt_key_event_to_vk,
         resolve_effective_hotkey,
         save_game_prefs,
+        vk_to_label,
+        write_dashdogy_hotkey,
         write_optiscaler_hotkey,
+        write_reshade_hotkey,
     )
 
 
@@ -218,6 +230,7 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
                 host = owned_host
         else:
             host = parent.window() if hasattr(parent, "window") else parent
+        self._capturing_hotkey_base: Optional[str] = None
         super().__init__(host)
         self._owned_host = owned_host
         self.game = game
@@ -233,8 +246,12 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
         self._detected_bitness = 64
         self._reshade_hotkey_vk = DEFAULT_RESHADE_VK
         self._opti_hotkey_vk = DEFAULT_OPTISCALER_VK
+        self._dashdogy_hotkey_vk = DEFAULT_DASHD0GY_VK
         self._hotkey_btns: list[QPushButton] = []
         self._opti_hotkey_btns: list[QPushButton] = []
+        self._dashdogy_hotkey_btns: list[QPushButton] = []
+        self._capturing_hotkey_base: Optional[str] = None
+        self._capture_prev_feedback: str = ""
         self._proxy_popup: Optional[_ProxyGuidePopup] = None
         self._op_worker: Optional[_DialogOpWorker] = None
 
@@ -397,6 +414,7 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
             self.lbl_opti_hk_tag,
             self._opti_hotkey_btn_group,
             self._opti_hotkey_btns,
+            self.btn_opti_hotkey_custom,
             self.btn_opti_hotkey_reset,
         ) = self._build_hotkey_row(
             self.mfg_card,
@@ -404,9 +422,50 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
             OPTISCALER_HOTKEY_PRESETS,
             DEFAULT_OPTISCALER_VK,
             lambda vk: self._on_base_hotkey_clicked("optiscaler", vk),
+            lambda: self._start_hotkey_capture("optiscaler"),
             lambda: self._reset_base_hotkey("optiscaler"),
         )
         mfg_card_lay.addWidget(self.opti_hk_row_widget)
+
+        (
+            self.dashdogy_hk_row_widget,
+            self.lbl_dashdogy_hk_tag,
+            self._dashdogy_hotkey_btn_group,
+            self._dashdogy_hotkey_btns,
+            self.btn_dashdogy_hotkey_custom,
+            self.btn_dashdogy_hotkey_reset,
+        ) = self._build_hotkey_row(
+            self.mfg_card,
+            "dashdogy",
+            DASHD0GY_HOTKEY_PRESETS,
+            DEFAULT_DASHD0GY_VK,
+            lambda vk: self._on_base_hotkey_clicked("dashdogy", vk),
+            lambda: self._start_hotkey_capture("dashdogy"),
+            lambda: self._reset_base_hotkey("dashdogy"),
+        )
+        mfg_card_lay.addWidget(self.dashdogy_hk_row_widget)
+
+        (
+            self.sm86_hk_hint_widget,
+            self.lbl_sm86_hk_tag,
+            self.lbl_sm86_hk_desc,
+        ) = self._build_hotkey_hint_row(
+            self.mfg_card,
+            "dlssg_sm86",
+            "纯底层原生内核，无游戏内菜单面板",
+        )
+        mfg_card_lay.addWidget(self.sm86_hk_hint_widget)
+
+        (
+            self.reshade_mfg_hk_hint_widget,
+            self.lbl_reshade_mfg_hk_tag,
+            self.lbl_reshade_mfg_hk_desc,
+        ) = self._build_hotkey_hint_row(
+            self.mfg_card,
+            "ReShade",
+            "与下方 ReShade 面板共用呼出键（当前: Home）",
+        )
+        mfg_card_lay.addWidget(self.reshade_mfg_hk_hint_widget)
 
         mfg_act = QHBoxLayout()
         mfg_act.setSpacing(10)
@@ -525,6 +584,7 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
             self.lbl_reshade_hk_tag,
             self._hotkey_btn_group,
             self._hotkey_btns,
+            self.btn_hotkey_custom,
             self.btn_hotkey_reset,
         ) = self._build_hotkey_row(
             self.d5_card,
@@ -532,9 +592,15 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
             RESHADE_HOTKEY_PRESETS,
             DEFAULT_RESHADE_VK,
             lambda vk: self._on_base_hotkey_clicked("reshade", vk),
+            lambda: self._start_hotkey_capture("reshade"),
             lambda: self._reset_base_hotkey("reshade"),
         )
         d5_card_lay.addWidget(self.reshade_hk_row_widget)
+
+        self.lbl_dlss5_xemfg_warn = QLabel("", self.d5_card)
+        self.lbl_dlss5_xemfg_warn.setWordWrap(True)
+        self.lbl_dlss5_xemfg_warn.setVisible(False)
+        d5_card_lay.addWidget(self.lbl_dlss5_xemfg_warn)
 
         d5_act = QHBoxLayout()
         d5_act.setSpacing(10)
@@ -674,9 +740,15 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
         )
         self.lbl_reshade_hk_tag.setStyleSheet(tag_qss)
         self.lbl_opti_hk_tag.setStyleSheet(tag_qss)
+        self.lbl_dashdogy_hk_tag.setStyleSheet(tag_qss)
+        self.lbl_sm86_hk_tag.setStyleSheet(tag_qss)
+        self.lbl_reshade_mfg_hk_tag.setStyleSheet(tag_qss)
         self.btn_hotkey_reset.setStyleSheet(reset_qss)
         self.btn_opti_hotkey_reset.setStyleSheet(reset_qss)
+        self.btn_dashdogy_hotkey_reset.setStyleSheet(reset_qss)
         self._apply_hotkey_pill_styles()
+        if hasattr(self, "lbl_dlss5_xemfg_warn"):
+            self._refresh_xemfg_dlss5_conflict_banner()
         if self._proxy_popup is not None:
             self._proxy_popup.set_theme(dark)
 
@@ -733,13 +805,31 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
             chk_fg = "#1E40AF"
         qss = (
             f"QPushButton {{ background-color: {bg}; border: 1px solid {border}; "
-            f"border-radius: 13px; padding: 0 10px; font-size: 12px; color: {fg}; }}"
+            f"border-radius: 13px; padding: 0 9px; font-size: 12px; color: {fg}; }}"
             f"QPushButton:hover {{ border-color: {hover_b}; }}"
             f"QPushButton:checked {{ background-color: {chk_bg}; border: 1px solid {chk_border}; "
             f"color: {chk_fg}; font-weight: 600; }}"
         )
-        for btn in (*self._hotkey_btns, *self._opti_hotkey_btns):
+        if dark:
+            cap_qss = (
+                "QPushButton { background-color: rgba(245, 158, 11, 0.24); "
+                "border: 1px solid rgba(251, 191, 36, 0.90); border-radius: 13px; "
+                "padding: 0 9px; font-size: 12px; color: #FDE68A; font-weight: 600; }"
+            )
+        else:
+            cap_qss = (
+                "QPushButton { background-color: rgba(245, 158, 11, 0.16); "
+                "border: 1px solid rgba(217, 119, 6, 0.85); border-radius: 13px; "
+                "padding: 0 9px; font-size: 12px; color: #92400E; font-weight: 600; }"
+            )
+        for btn in (*self._hotkey_btns, *self._opti_hotkey_btns, *self._dashdogy_hotkey_btns):
             btn.setStyleSheet(qss)
+        for base_name, c_btn in (
+            ("reshade", self.btn_hotkey_custom),
+            ("optiscaler", self.btn_opti_hotkey_custom),
+            ("dashdogy", self.btn_dashdogy_hotkey_custom),
+        ):
+            c_btn.setStyleSheet(cap_qss if self._capturing_hotkey_base == base_name else qss)
 
     def _build_hotkey_row(
         self,
@@ -748,6 +838,7 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
         presets: list[dict],
         default_vk: int,
         on_pick: Callable[[int], None],
+        on_custom: Callable[[], None],
         on_reset: Callable[[], None],
     ):
         row_widget = QWidget(parent)
@@ -780,13 +871,40 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
             hk_row.addWidget(btn)
             btns.append(btn)
 
+        custom_btn = QPushButton("自定义", row_widget)
+        custom_btn.setCheckable(True)
+        custom_btn.setFixedHeight(26)
+        custom_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        custom_btn.setProperty("role", "custom_hotkey")
+        custom_btn.setToolTip("点击后按下键盘任意键设为面板快捷键（按 Esc 取消）")
+        custom_btn.clicked.connect(lambda _checked=False, cb=on_custom: cb())
+        hk_row.addWidget(custom_btn)
+
         hk_row.addStretch(1)
         reset_btn = QPushButton("恢复默认", row_widget)
         reset_btn.setFixedHeight(26)
         reset_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         reset_btn.clicked.connect(on_reset)
         hk_row.addWidget(reset_btn)
-        return row_widget, tag_lbl, btn_group, btns, reset_btn
+        return row_widget, tag_lbl, btn_group, btns, custom_btn, reset_btn
+
+    def _build_hotkey_hint_row(self, parent: QWidget, tag_text: str, desc_text: str):
+        row_widget = QWidget(parent)
+        row_widget.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        row_widget.setStyleSheet("background: transparent;")
+        hk_row = QHBoxLayout(row_widget)
+        hk_row.setContentsMargins(0, 2, 0, 2)
+        hk_row.setSpacing(6)
+        hk_row.addWidget(CaptionLabel("面板快捷键", row_widget))
+
+        tag_lbl = QLabel(tag_text, row_widget)
+        tag_lbl.setFixedHeight(22)
+        tag_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hk_row.addWidget(tag_lbl)
+
+        desc_lbl = CaptionLabel(desc_text, row_widget)
+        hk_row.addWidget(desc_lbl, 1)
+        return row_widget, tag_lbl, desc_lbl
 
     def _show_proxy_guide_popup(self) -> None:
         if self._proxy_popup is None:
@@ -813,57 +931,233 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
         finally:
             self._updating_ui = prev_guard
 
-    def _sync_hotkey_row(self, base: str) -> None:
-        base_norm = "optiscaler" if (base or "").lower() == "optiscaler" else "reshade"
-        default_vk = DEFAULT_OPTISCALER_VK if base_norm == "optiscaler" else DEFAULT_RESHADE_VK
-        group = self._opti_hotkey_btn_group if base_norm == "optiscaler" else self._hotkey_btn_group
-        reset_btn = self.btn_opti_hotkey_reset if base_norm == "optiscaler" else self.btn_hotkey_reset
+    @staticmethod
+    def _normalize_hk_base(base: str) -> str:
+        b = (base or "").strip().lower()
+        if b == "optiscaler":
+            return "optiscaler"
+        if b == "dashdogy":
+            return "dashdogy"
+        return "reshade"
 
-        vk, _ = resolve_effective_hotkey(self.game.target_dir, base_norm)
+    def _hotkey_row_refs(self, base: str):
+        base_norm = self._normalize_hk_base(base)
         if base_norm == "optiscaler":
-            self._opti_hotkey_vk = vk
-        else:
-            self._reshade_hotkey_vk = vk
+            return (
+                DEFAULT_OPTISCALER_VK,
+                self._opti_hotkey_btn_group,
+                self.btn_opti_hotkey_custom,
+                self.btn_opti_hotkey_reset,
+                self._opti_hotkey_vk,
+            )
+        if base_norm == "dashdogy":
+            return (
+                DEFAULT_DASHD0GY_VK,
+                self._dashdogy_hotkey_btn_group,
+                self.btn_dashdogy_hotkey_custom,
+                self.btn_dashdogy_hotkey_reset,
+                self._dashdogy_hotkey_vk,
+            )
+        return (
+            DEFAULT_RESHADE_VK,
+            self._hotkey_btn_group,
+            self.btn_hotkey_custom,
+            self.btn_hotkey_reset,
+            self._reshade_hotkey_vk,
+        )
 
-        btn = group.button(int(vk))
+    def _update_hotkey_row_selection(self, base: str, vk: int) -> None:
+        base_norm = self._normalize_hk_base(base)
+        default_vk, group, custom_btn, reset_btn, _ = self._hotkey_row_refs(base_norm)
+        vk_int = int(vk)
+        if base_norm == "optiscaler":
+            self._opti_hotkey_vk = vk_int
+        elif base_norm == "dashdogy":
+            self._dashdogy_hotkey_vk = vk_int
+        else:
+            self._reshade_hotkey_vk = vk_int
+
+        btn = group.button(vk_int)
         if btn is not None:
             btn.setChecked(True)
+            custom_btn.setChecked(False)
+            custom_btn.setText("自定义")
+            custom_btn.setToolTip("点击后按下键盘任意键设为面板快捷键（按 Esc 取消）")
         else:
             prev_excl = group.exclusive()
             group.setExclusive(False)
             for b in group.buttons():
                 b.setChecked(False)
             group.setExclusive(prev_excl)
-        reset_btn.setEnabled(int(vk) != default_vk)
+            lbl = vk_to_label(vk_int, base_norm)
+            custom_btn.setChecked(True)
+            custom_btn.setText(f"自定义: {lbl}")
+            custom_btn.setToolTip(f"当前已绑定自定义键: {lbl}（点击可重新按键绑定）")
+
+        reset_btn.setEnabled(vk_int != default_vk)
+        if base_norm == "reshade" and hasattr(self, "lbl_reshade_mfg_hk_desc"):
+            self.lbl_reshade_mfg_hk_desc.setText(
+                f"与下方 ReShade 面板共用呼出键（当前: {vk_to_label(vk_int, 'reshade')}）"
+            )
+
+    def _sync_hotkey_row(self, base: str) -> None:
+        base_norm = self._normalize_hk_base(base)
+        vk, _ = resolve_effective_hotkey(self.game.target_dir, base_norm)
+        self._update_hotkey_row_selection(base_norm, vk)
+
+    def _start_hotkey_capture(self, base: str) -> None:
+        base_norm = self._normalize_hk_base(base)
+        if self._capturing_hotkey_base == base_norm:
+            self._cancel_hotkey_capture(restore_feedback=True)
+            return
+        if self._capturing_hotkey_base is not None:
+            self._cancel_hotkey_capture(restore_feedback=False)
+
+        self._capturing_hotkey_base = base_norm
+        self._capture_prev_feedback = self.lbl_op_feedback.text()
+        _, _, custom_btn, _, _ = self._hotkey_row_refs(base_norm)
+        custom_btn.setChecked(False)
+        custom_btn.setText("请按键...")
+        self._apply_hotkey_pill_styles()
+        custom_btn.setFocus(Qt.FocusReason.OtherFocusReason)
+
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+        self.lbl_op_feedback.setText("正在等待键盘输入：请按下要绑定的快捷键（按 Esc 取消）")
+
+    def _cancel_hotkey_capture(self, restore_feedback: bool = False) -> None:
+        app = QApplication.instance()
+        if app is not None:
+            try:
+                app.removeEventFilter(self)
+            except Exception:
+                pass
+        prev_base = self._capturing_hotkey_base
+        self._capturing_hotkey_base = None
+        if prev_base is not None:
+            _, _, _, _, cur_vk = self._hotkey_row_refs(prev_base)
+            self._update_hotkey_row_selection(prev_base, cur_vk)
+            self._apply_hotkey_pill_styles()
+            if restore_feedback and self._capture_prev_feedback:
+                self.lbl_op_feedback.setText(self._capture_prev_feedback)
+
+    def eventFilter(self, obj, event):
+        cap_base = getattr(self, "_capturing_hotkey_base", None)
+        if cap_base is not None:
+            etype = event.type()
+            if etype == QEvent.Type.KeyPress:
+                if event.isAutoRepeat():
+                    return True
+                if event.key() == int(Qt.Key.Key_Escape):
+                    self._cancel_hotkey_capture(restore_feedback=True)
+                    return True
+                vk = qt_key_event_to_vk(int(event.key()), int(event.nativeVirtualKey()))
+                if vk is None:
+                    return True
+                self._cancel_hotkey_capture(restore_feedback=False)
+                self._on_base_hotkey_clicked(cap_base, vk)
+                return True
+            if etype == QEvent.Type.MouseButtonPress:
+                _, _, custom_btn, _, _ = self._hotkey_row_refs(cap_base)
+                if obj is not custom_btn:
+                    self._cancel_hotkey_capture(restore_feedback=True)
+                return False
+            if etype == QEvent.Type.WindowDeactivate:
+                self._cancel_hotkey_capture(restore_feedback=True)
+                return False
+        return super().eventFilter(obj, event)
 
     def _update_opti_hotkey_row_visibility(self) -> None:
         td = Path(self.game.target_dir) if self.game.target_dir else None
         has_opti_ini = bool(td and (td / "OptiScaler.ini").is_file())
-        show_opti = (self.combo_mfg_backend.currentData() == BackendType.OPTISCALER_FSR) or has_opti_ini
+        backend = self.combo_mfg_backend.currentData()
+        show_opti = (backend == BackendType.OPTISCALER_FSR) or has_opti_ini
+        show_dashdogy = (not show_opti) and (backend in (BackendType.STANDALONE, BackendType.SMART_AUTO))
+        show_sm86 = (not show_opti) and (backend == BackendType.DLSSG_SM86)
+        show_reshade_mfg = (not show_opti) and (backend == BackendType.RESHADE_ADDON)
         self.opti_hk_row_widget.setVisible(show_opti)
+        self.dashdogy_hk_row_widget.setVisible(show_dashdogy)
+        self.sm86_hk_hint_widget.setVisible(show_sm86)
+        self.reshade_mfg_hk_hint_widget.setVisible(show_reshade_mfg)
+        if show_reshade_mfg:
+            self.lbl_reshade_mfg_hk_desc.setText(
+                f"与下方 ReShade 面板共用呼出键（当前: {vk_to_label(self._reshade_hotkey_vk, 'reshade')}）"
+            )
+
+    def _is_mode_a_xemfg_standalone_active(self) -> bool:
+        td = self.game.target_dir if getattr(self, "game", None) else None
+        if not td:
+            return False
+        try:
+            try:
+                from apps.app2_mfg.core.ini_sync import IniConfigManager
+            except ModuleNotFoundError:
+                from core.ini_sync import IniConfigManager
+            rev = IniConfigManager.read_mode_a_reverse(td)
+            return bool(rev and rev.get("xemfg_standalone"))
+        except Exception:
+            return False
+
+    def _refresh_xemfg_dlss5_conflict_banner(self) -> None:
+        active = self._is_mode_a_xemfg_standalone_active()
+        self._mode_a_xemfg_conflict = active
+        if not hasattr(self, "lbl_dlss5_xemfg_warn"):
+            return
+        dark = self._effective_is_dark()
+        if dark:
+            self.lbl_dlss5_xemfg_warn.setStyleSheet(
+                "QLabel { background-color: rgba(245, 158, 11, 0.14); "
+                "border: 1px solid rgba(251, 191, 36, 0.45); border-radius: 6px; "
+                "padding: 6px 10px; font-size: 12px; color: #FDE68A; }"
+            )
+        else:
+            self.lbl_dlss5_xemfg_warn.setStyleSheet(
+                "QLabel { background-color: rgba(245, 158, 11, 0.12); "
+                "border: 1px solid rgba(217, 119, 6, 0.45); border-radius: 6px; "
+                "padding: 6px 10px; font-size: 12px; color: #92400E; }"
+            )
+        if active:
+            self.lbl_dlss5_xemfg_warn.setText(
+                "⚠ 当前目录已开启「模式 A 独立 XeMFG」，其交换链直接接管会拦截 ReShade 呈现，"
+                "导致 DLSS 5 面板快捷键无法弹出。如需打开 DLSS 5 面板，请在模式 A 预设中切回原生 DLSS-G，或改用模式 B 共存。"
+            )
+            self.lbl_dlss5_xemfg_warn.setVisible(True)
+        else:
+            self.lbl_dlss5_xemfg_warn.setText("")
+            self.lbl_dlss5_xemfg_warn.setVisible(False)
 
     def _on_base_hotkey_clicked(self, base: str, vk: int) -> None:
         if self._updating_ui:
             return
-        base_norm = "optiscaler" if (base or "").lower() == "optiscaler" else "reshade"
+        if self._capturing_hotkey_base is not None:
+            self._cancel_hotkey_capture(restore_feedback=False)
+        base_norm = self._normalize_hk_base(base)
         vk_int = int(vk)
-        default_vk = DEFAULT_OPTISCALER_VK if base_norm == "optiscaler" else DEFAULT_RESHADE_VK
-        if base_norm == "optiscaler":
-            self._opti_hotkey_vk = vk_int
-            self.btn_opti_hotkey_reset.setEnabled(vk_int != default_vk)
-        else:
-            self._reshade_hotkey_vk = vk_int
-            self.btn_hotkey_reset.setEnabled(vk_int != default_vk)
+        self._update_hotkey_row_selection(base_norm, vk_int)
 
         ok, wrote_live, msg = apply_or_save_hotkey(self.game.target_dir, base_norm, vk_int)
-        if ok and (not self.opti_hk_row_widget.isHidden()) and self._opti_hotkey_vk == self._reshade_hotkey_vk:
-            msg = f"{msg}（提示：OptiScaler 与 ReShade 当前快捷键相同，共存建议错开键位）"
+        xemfg_conflict = (base_norm == "reshade") and self._is_mode_a_xemfg_standalone_active()
+        self._refresh_xemfg_dlss5_conflict_banner()
+        if ok:
+            if xemfg_conflict:
+                msg = (
+                    f"{msg}（注意：当前目录已开启模式 A 独立 XeMFG，会拦截 ReShade "
+                    f"导致 DLSS 5 面板无法弹出，请先在模式 A 切回原生 DLSS-G）"
+                )
+            elif (not self.opti_hk_row_widget.isHidden()) and self._opti_hotkey_vk == self._reshade_hotkey_vk:
+                msg = f"{msg}（提示：OptiScaler 与 ReShade 当前快捷键相同，共存建议错开键位）"
+            elif (not self.dashdogy_hk_row_widget.isHidden()) and self._dashdogy_hotkey_vk == self._reshade_hotkey_vk:
+                msg = f"{msg}（提示：dashdogy 与 ReShade 当前快捷键相同，共存建议错开键位）"
         self.lbl_op_feedback.setText(msg)
         if self.isVisible():
             try:
                 if not ok:
                     InfoBar.warning("快捷键修改失败", msg, orient=Qt.Orientation.Horizontal,
                                     position=InfoBarPosition.TOP_RIGHT, duration=3000, parent=self)
+                elif xemfg_conflict:
+                    InfoBar.warning("DLSS 5 面板与独立 XeMFG 冲突", msg, orient=Qt.Orientation.Horizontal,
+                                    position=InfoBarPosition.TOP_RIGHT, duration=5000, parent=self)
                 elif wrote_live:
                     InfoBar.success("快捷键已实时更新", msg, orient=Qt.Orientation.Horizontal,
                                     position=InfoBarPosition.TOP_RIGHT, duration=2600, parent=self)
@@ -874,12 +1168,10 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
                 pass
 
     def _reset_base_hotkey(self, base: str) -> None:
-        base_norm = "optiscaler" if (base or "").lower() == "optiscaler" else "reshade"
-        default_vk = DEFAULT_OPTISCALER_VK if base_norm == "optiscaler" else DEFAULT_RESHADE_VK
-        group = self._opti_hotkey_btn_group if base_norm == "optiscaler" else self._hotkey_btn_group
-        btn = group.button(default_vk)
-        if btn is not None:
-            btn.setChecked(True)
+        if self._capturing_hotkey_base is not None:
+            self._cancel_hotkey_capture(restore_feedback=False)
+        base_norm = self._normalize_hk_base(base)
+        default_vk, _, _, _, _ = self._hotkey_row_refs(base_norm)
         self._on_base_hotkey_clicked(base_norm, default_vk)
 
     def _on_graphics_api_changed(self, *_args) -> None:
@@ -975,10 +1267,12 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
             )
             self._rebuild_proxy_combo(api_to_use, preferred=preferred_proxy)
 
-            # Sync both independent Hotkey rows from live .ini or saved preferences
-            self._update_opti_hotkey_row_visibility()
+            # Sync all independent Hotkey rows from live .ini or saved preferences
             self._sync_hotkey_row("optiscaler")
+            self._sync_hotkey_row("dashdogy")
             self._sync_hotkey_row("reshade")
+            self._update_opti_hotkey_row_visibility()
+            self._refresh_xemfg_dlss5_conflict_banner()
 
             self.btn_restore_mfg.setEnabled(bool(self.game.is_patched))
             self.btn_restore_dlss5.setEnabled(bool(dual["dlss5_injected"]))
@@ -1027,6 +1321,7 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
                 initial_mode=initial_mode,
             )
             dlg.exec()
+            self._refresh_game_state()
         except Exception as exc:
             ModernDialog.warning(self, "无法打开预设面板", str(exc), self.is_dark)
 
@@ -1074,18 +1369,21 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
         worker.start()
 
     def accept(self):
+        self._cancel_hotkey_capture(restore_feedback=False)
         if self._op_worker is not None and self._op_worker.isRunning():
             self.lbl_op_feedback.setText("正在执行注入/还原操作，请稍候完成后再关闭...")
             return
         super().accept()
 
     def reject(self):
+        self._cancel_hotkey_capture(restore_feedback=False)
         if self._op_worker is not None and self._op_worker.isRunning():
             self.lbl_op_feedback.setText("正在执行注入/还原操作，请稍候完成后再关闭...")
             return
         super().reject()
 
     def closeEvent(self, event):
+        self._cancel_hotkey_capture(restore_feedback=False)
         if self._op_worker is not None and self._op_worker.isRunning():
             self._op_worker.wait(3000)
         super().closeEvent(event)
@@ -1095,6 +1393,8 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
             return
         backend = self.combo_mfg_backend.currentData() or BackendType.SMART_AUTO
         opti_vk = self._opti_hotkey_vk
+        dashdogy_vk = self._dashdogy_hotkey_vk
+        reshade_vk = self._reshade_hotkey_vk
 
         def _work() -> Tuple[bool, str]:
             try:
@@ -1105,11 +1405,21 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
                 from core.updater import ComponentUpdater
             engine = PatchEngine(ComponentUpdater())
             ok, msg = engine.patch_game(self.game, requested_backend=backend)
-            if ok and self.game.target_dir and (Path(self.game.target_dir) / "OptiScaler.ini").is_file():
+            if ok and self.game.target_dir:
+                td = Path(self.game.target_dir)
                 prefs = load_game_prefs(self.game.target_dir)
-                target_vk = prefs.get("optiscaler_vk") or opti_vk
-                if target_vk:
-                    write_optiscaler_hotkey(self.game.target_dir, int(target_vk))
+                if (td / "OptiScaler.ini").is_file():
+                    target_vk = prefs.get("optiscaler_vk") or opti_vk
+                    if target_vk:
+                        write_optiscaler_hotkey(self.game.target_dir, int(target_vk))
+                elif (td / "RTX40MFG-UI.ini").is_file() or (td / "RTXMFG-UI.ini").is_file():
+                    target_vk = prefs.get("dashdogy_vk") or dashdogy_vk
+                    if target_vk:
+                        write_dashdogy_hotkey(self.game.target_dir, int(target_vk))
+                elif (td / "renodx-mfgunlock.addon64").is_file() and (td / "ReShade.ini").is_file():
+                    target_vk = prefs.get("reshade_vk") or reshade_vk
+                    if target_vk:
+                        write_reshade_hotkey(self.game.target_dir, int(target_vk))
             return ok, msg
 
         def _done(ok: bool, msg: str) -> None:
@@ -1172,6 +1482,19 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
     def _inject_dlss5_action(self):
         if not self._check_anticheat("DLSS 5 注入"):
             return
+        if self._is_mode_a_xemfg_standalone_active():
+            if not ModernDialog.confirm(
+                self,
+                "模式 A 独立 XeMFG 与 DLSS 5 冲突",
+                "检测到当前游戏目录已开启「模式 A 独立 XeMFG」。\n"
+                "独立 XeMFG 直接接管 DXGI 交换链后会绕过 ReShade，导致游戏内无法按快捷键打开 DLSS 5 面板。\n\n"
+                "建议先在「配置倍率与超分预设」中将模式 A 切回原生 DLSS-G，或改用模式 B 共存。\n"
+                "是否仍要继续注入 DLSS 5？",
+                self.is_dark,
+                ok_text="仍要继续注入",
+                cancel_text="取消",
+            ):
+                return
         mode = self.combo_dlss5_mode.currentData() or "MODE_B"
         gfx_api = self.combo_graphics_api.currentData() or "dxgi"
         proxy = self.combo_dlss5_proxy.currentData() or "auto"
