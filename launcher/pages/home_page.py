@@ -141,6 +141,14 @@ HOME_MODULES: List[Dict[str, Any]] = [
         "icon": FIF.PHOTO,
         "badge": "原生工作台",
     },
+    {
+        "page_id": "gputaskman_page",
+        "title": "GPU 任务管理器",
+        "tag": "多卡显存 · 进程与 LLM 透视",
+        "desc": "实时监控显卡显存、3D/编解码引擎与温控功耗，支持进程管理、LLM 权重/KV 缓存拆解与录制对比。",
+        "icon": FIF.PIE_SINGLE,
+        "badge": "实时监控",
+    },
 ]
 
 
@@ -324,10 +332,14 @@ class HomePage(DMModulePage):
         mod_grid.setVerticalSpacing(16)
 
         self._module_cards: Dict[str, _ModuleQuickCard] = {}
+        total_mods = len(HOME_MODULES)
         for idx, meta in enumerate(HOME_MODULES):
             card = _ModuleQuickCard(meta, on_open=self._open_module, parent=self.view)
             self._module_cards[meta["page_id"]] = card
-            mod_grid.addWidget(card, idx // 2, idx % 2)
+            if total_mods % 2 == 1 and idx == total_mods - 1:
+                mod_grid.addWidget(card, idx // 2, 0, 1, 2)
+            else:
+                mod_grid.addWidget(card, idx // 2, idx % 2)
         mod_grid.setColumnStretch(0, 1)
         mod_grid.setColumnStretch(1, 1)
         self.content_layout.addLayout(mod_grid)

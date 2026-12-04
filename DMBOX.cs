@@ -14,18 +14,64 @@ using System.Runtime.InteropServices;
 [assembly: AssemblyTrademark("DM-Toolbox")]
 [assembly: AssemblyCulture("")]
 [assembly: ComVisible(false)]
-[assembly: AssemblyVersion("4.1.0.0")]
-[assembly: AssemblyFileVersion("4.1.0.0")]
+[assembly: AssemblyVersion("4.2.0.0")]
+[assembly: AssemblyFileVersion("4.2.0.0")]
 
 namespace DMBOX
 {
     static class Program
     {
+        private const uint EVENT_MODIFY_STATE = 0x0002;
+        private const uint ASFW_ANY = 0xFFFFFFFF;
+        private const string WAKE_EVENT_NAME = @"Local\DMToolbox_SingleInstance_WakeEvent";
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr OpenEventW(uint dwDesiredAccess, bool bInheritHandle, string lpName);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetEvent(IntPtr hEvent);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("user32.dll")]
+        private static extern bool AllowSetForegroundWindow(uint dwProcessId);
+
+        private static bool TryWakeExistingInstance()
+        {
+            try
+            {
+                AllowSetForegroundWindow(ASFW_ANY);
+                IntPtr hEvent = OpenEventW(EVENT_MODIFY_STATE, false, WAKE_EVENT_NAME);
+                if (hEvent != IntPtr.Zero)
+                {
+                    try
+                    {
+                        SetEvent(hEvent);
+                    }
+                    finally
+                    {
+                        CloseHandle(hEvent);
+                    }
+                    return true;
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
         [STAThread]
         static void Main(string[] args)
         {
             try
             {
+                if (TryWakeExistingInstance())
+                {
+                    return;
+                }
+
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
                 string runtimePyw = Path.Combine(baseDir, "runtime", "pythonw.exe");
                 string pyExe = File.Exists(runtimePyw) ? runtimePyw : "pythonw.exe";

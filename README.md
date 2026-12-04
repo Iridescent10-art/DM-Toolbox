@@ -15,7 +15,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-blue.svg)](https://microsoft.com)
 [![Python](https://img.shields.io/badge/Python-3.14+-green.svg)](https://python.org)
 [![Qt](https://img.shields.io/badge/GUI-PySide6%20%2F%20Fluent%20Design%20(Win11)-orange.svg)](https://www.qt.io)
-[![Release](https://img.shields.io/badge/Release-v4.1.0-brightgreen.svg)](https://github.com/Iridescent10-art/DM-Toolbox/releases)
+[![Release](https://img.shields.io/badge/Release-v4.2.0-brightgreen.svg)](https://github.com/Iridescent10-art/DM-Toolbox/releases)
 
 </div>
 
@@ -109,6 +109,12 @@
   - 详情弹窗内提供独立胶囊单选行，保留原配置与注释实时写回 `ReShade.ini` (`[INPUT] KeyOverlay=<VK>,0,0,0`) 与 `OptiScaler.ini` (`[Menu] ShortcutKey=<VK>`)，未注入前保存偏好，打开弹窗自动反向回显生效键位。
 - **架构自适应运行库与与多帧生成平滑共存**：自动匹配 RTX 20/30/40 与 RTX 50 `nvngx_dlssnr.dll` 运行库；完善《极限竞速：地平线 6》等游戏的双注入共存保护与无损还原自愈引擎。
 
+### 7. 📊 GPU 任务管理器 (`app7_gputaskman`)
+- **汉化集成自开源项目 [`shanselman/gputaskman`](https://github.com/shanselman/gputaskman) (MIT License)**：基于 PySide6-Fluent-Widgets 原生重构，在工具箱内提供完整的 Windows 多卡显存与进程诊断面板。
+- **多显卡实时遥测与 60 秒趋势图**：融合 DXGI、Windows WDDM (PDH)、NVIDIA NVML 与 AMD ADL/SMI，实时监控 GPU 占用、核心/显存/视频频率、温度、功耗、PCIe 带宽及降频状态。
+- **进程级显存拆解与本地 LLM 透视**：展示每个进程的专用显存、共享系统内存 (RAM)、分页估算、3D/复制/视频引擎负载；自动识别 GGUF 模型权重、KV 缓存占用及 Ollama / llama.cpp / LM Studio / vLLM / Foundry Local 本地推理服务速率。
+- **快照导出、连续录制与 A/B 对比**：支持导出兼容上游格式的 JSON 快照与中文 TXT 报告、后台录制 `.jsonl` 时序数据并生成中文汇总、前后一键 Diff 对比与双录制 A/B 对比。
+
 ---
 
 ## 💾 存储规范与绿色便携架构
@@ -136,7 +142,7 @@
    ```
 2. 安装依赖库：
    ```bash
-   pip install PySide6 PySide6-Fluent-Widgets pillow pefile
+   pip install PySide6 PySide6-Fluent-Widgets pillow pefile psutil nvidia-ml-py
    ```
 3. 启动工具箱：
    - 双击根目录下的 `一键启动DM工具箱.bat`，或在终端执行：
@@ -165,6 +171,7 @@ DM-Toolbox 的诞生与演进离不开全球开源社区与图形学极客们的
 - **[Intel® XeSS / XeFG](https://github.com/intel/xess)** - 高品质 AI 超分与帧生成 SDK。
 - **[AMD FidelityFX™ SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK)** - 开放的 FSR 空间放大与帧生成套件。
 - **[GITC-Uplift](https://github.com/ghostinthecamera/GITC-Uplift)** (by ghostinthecamera) - 支持多图形 API 的神经网络超分/重构插件架构与实用助手组件。
+- **[gputaskman](https://github.com/shanselman/gputaskman)** (by Scott Hanselman, MIT License) - 卓越的跨平台 GPU 任务管理器与本地 LLM 显存/KV 缓存剖析引擎（已汉化并原生重构集成于 App 7）。
 - **[Qt / PySide6](https://www.qt.io)** & **PySide6-Fluent-Widgets** - 现代 Windows 11 原生 Fluent Design GUI 设计系统与无边框组件底座。
 
 ---

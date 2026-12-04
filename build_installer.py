@@ -63,11 +63,57 @@ namespace DMBOX
 {
     static class Program
     {
+        private const uint EVENT_MODIFY_STATE = 0x0002;
+        private const uint ASFW_ANY = 0xFFFFFFFF;
+        private const string WAKE_EVENT_NAME = @"Local\\DMToolbox_SingleInstance_WakeEvent";
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr OpenEventW(uint dwDesiredAccess, bool bInheritHandle, string lpName);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetEvent(IntPtr hEvent);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("user32.dll")]
+        private static extern bool AllowSetForegroundWindow(uint dwProcessId);
+
+        private static bool TryWakeExistingInstance()
+        {
+            try
+            {
+                AllowSetForegroundWindow(ASFW_ANY);
+                IntPtr hEvent = OpenEventW(EVENT_MODIFY_STATE, false, WAKE_EVENT_NAME);
+                if (hEvent != IntPtr.Zero)
+                {
+                    try
+                    {
+                        SetEvent(hEvent);
+                    }
+                    finally
+                    {
+                        CloseHandle(hEvent);
+                    }
+                    return true;
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
         [STAThread]
         static void Main(string[] args)
         {
             try
             {
+                if (TryWakeExistingInstance())
+                {
+                    return;
+                }
+
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
                 string runtimePyw = Path.Combine(baseDir, "runtime", "pythonw.exe");
                 string pyExe = File.Exists(runtimePyw) ? runtimePyw : "pythonw.exe";
@@ -230,6 +276,17 @@ def step2_assemble_staging_tree():
     if ordlookup_src.exists():
         shutil.copytree(ordlookup_src, sp_dest / "ordlookup", ignore=ignore_pycache)
 
+    # psutil & pynvml (用于 app7_gputaskman GPU 任务管理器与系统内存/CPU 实时采集)
+    psutil_src = PYTHON_SYS_DIR / "Lib" / "site-packages" / "psutil"
+    if psutil_src.exists():
+        shutil.copytree(psutil_src, sp_dest / "psutil", ignore=ignore_pycache)
+    pynvml_file = PYTHON_SYS_DIR / "Lib" / "site-packages" / "pynvml.py"
+    if pynvml_file.exists():
+        shutil.copy2(pynvml_file, sp_dest / "pynvml.py")
+    pynvml_dir = PYTHON_SYS_DIR / "Lib" / "site-packages" / "pynvml"
+    if pynvml_dir.exists():
+        shutil.copytree(pynvml_dir, sp_dest / "pynvml", ignore=ignore_pycache)
+
     # PySide6-Fluent-Widgets 基础版及其最小依赖 (qfluentwidgets / qframelesswindow / darkdetect / pywin32 核心)
     sp_src = PYTHON_SYS_DIR / "Lib" / "site-packages"
     for pkg_name in ["qfluentwidgets", "qframelesswindow", "darkdetect", "win32", "pywin32_system32"]:
@@ -293,20 +350,22 @@ def step3_validate_runtime():
             "import dm_ui_core;"
             "import common.ui_theme;"
             "import common.config_manager;"
+            "import common.single_instance;"
             "import launcher.main; import launcher.pages.home_page; import launcher.pages.settings_page;"
             "import apps.app1_hardware.fluent_page; import apps.app2_mfg.fluent_page; import apps.app3_autohdr.fluent_page;"
-            "import apps.app4_dlss.fluent_page; import apps.app5_jxr.fluent_page; import apps.app6_dlss5.fluent_page;"
+            "import apps.app4_dlss.fluent_page; import apps.app5_jxr.fluent_page; import apps.app6_dlss5.fluent_page; import apps.app7_gputaskman.fluent_page;"
+            "import apps.app7_gputaskman.engine.collector; import apps.app7_gputaskman.engine.host;"
             "import apps.app5_jxr.engine as _jxr_engine; assert _jxr_engine.native_available(); _jxr_engine.load_native();"
             "import common.fluent_dialogs; import apps.app2_mfg.fluent_dialogs;"
             "import common.wallpaper_manager; import apps.app2_mfg.gui_qt;"
             "import common.addon_updater_core; import common.incremental_updater; import common.app_updater; import common.game_detail_dialog; import apps.app6_dlss5.engine.updater; import apps.app6_dlss5.engine.patches; import apps.app6_dlss5.engine.graphics_probe; import apps.app6_dlss5.app;"
-            "import pefile; import ordlookup; import numpy;"
+            "import pefile; import ordlookup; import numpy; import psutil; import pynvml;"
             "print('VERIFIED_OK');"
         )
         res = subprocess.run([str(test_rt_py), "-c", test_code], capture_output=True, text=True, env=clean_env)
         if "VERIFIED_OK" not in res.stdout:
             raise RuntimeError(f"独立运行时验证失败:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}")
-        print(" -> 运行时与六大应用及启动器模块验证通过，无任何外部依赖问题！")
+        print(" -> 运行时与七大应用及启动器模块验证通过，无任何外部依赖问题！")
     finally:
         if temp_validate.exists():
             shutil.rmtree(temp_validate, ignore_errors=True)

@@ -17,7 +17,7 @@ import sys
 from pathlib import Path
 from typing import Dict, Optional, Tuple, Type
 
-from PySide6.QtCore import QEvent, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QSystemTrayIcon, QWidget
 
@@ -58,6 +58,7 @@ from common.wallpaper_manager import (
     resolve_cached_image_path,
 )
 from common.version import APP_NAME, APP_VERSION
+from common.single_instance import SingleInstanceGuard, signal_existing_instance
 from launcher.pages.home_page import HomePage
 from launcher.pages.settings_page import SettingsPage
 
@@ -77,6 +78,7 @@ APP_EXACT_TITLES = {
     "app4_dlss": "DM工具箱 - 全架构超分与插帧水印指示器 (DLSS / XeSS / FSR / MFG)",
     "app5_jxr": "JXR HDR 转换器 - 转 Ultra HDR / PNG",
     "app6_dlss5": "DM工具箱 - DLSS 5 插件一键注入",
+    "app7_gputaskman": "DM工具箱 - GPU 任务管理器",
 }
 
 ALLOWED_SUBPROCESS_EXECUTABLES = {"python.exe", "pythonw.exe", "dmbox.exe", "jxrconverter.exe"}
@@ -166,6 +168,16 @@ APPS_METADATA = [
         "icon": "dlss5_icon.png",
         "script_rel": "apps/app6_dlss5/app.py",
         "work_dir": "apps/app6_dlss5",
+    },
+    {
+        "id": "app7_gputaskman",
+        "page_id": "gputaskman_page",
+        "name": "GPU 任务管理器",
+        "tag": "显存透视 · 进程与 AI 监控",
+        "desc": "实时监控多显卡显存分布、引擎负载、温控功耗与进程级资源占用，深度拆解本地 LLM 模型权重与 KV 缓存，支持 JSONL 录制与前后对比。",
+        "icon": "app_icon.png",
+        "script_rel": "apps/app7_gputaskman/app.py",
+        "work_dir": "apps/app7_gputaskman",
     },
 ]
 
@@ -321,6 +333,14 @@ MODULE_NAV_SPECS: Tuple[Tuple[str, str, object, str, str, str], ...] = (
         "apps.app5_jxr.fluent_page",
         "JXRModulePage",
         "JXR→Ultra HDR 转换 · 内嵌 libultrahdr 1.5.1 + libjpeg-turbo 3.2.0 原生批量工作台",
+    ),
+    (
+        "gputaskman_page",
+        "GPU 任务管理器",
+        FIF.PIE_SINGLE,
+        "apps.app7_gputaskman.fluent_page",
+        "GpuTaskManagerPage",
+        "多显卡实时显存监控 · 进程引擎负载 · LLM 权重与 KV 缓存透视",
     ),
 )
 
@@ -815,21 +835,33 @@ class DMToolboxWindow(FluentWindow):
         return super().event(event)
 
     def show_from_tray(self) -> None:
-        self.show()
+        was_max = bool(self.windowState() & Qt.WindowState.WindowMaximized)
         if self.isMinimized():
-            self.showNormal()
             self.setWindowState(
                 (self.windowState() & ~Qt.WindowState.WindowMinimized)
                 | Qt.WindowState.WindowActive
             )
+            if was_max:
+                self.showMaximized()
+            else:
+                self.showNormal()
+        self.show()
         self.raise_()
         self.activateWindow()
         if sys.platform == "win32":
             try:
                 hwnd = int(self.winId())
-                if hwnd and ctypes.windll.user32.IsWindow(hwnd):
-                    ctypes.windll.user32.ShowWindow(hwnd, 9)  # SW_RESTORE
-                    ctypes.windll.user32.SetForegroundWindow(hwnd)
+                user32 = ctypes.windll.user32
+                if hwnd and user32.IsWindow(hwnd):
+                    if user32.IsIconic(hwnd):
+                        user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+                    elif not user32.IsWindowVisible(hwnd):
+                        user32.ShowWindow(hwnd, 5)  # SW_SHOW
+                    swp_flags = 0x0002 | 0x0001 | 0x0040  # SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
+                    user32.SetWindowPos(hwnd, -1, 0, 0, 0, 0, swp_flags)  # HWND_TOPMOST
+                    user32.SetWindowPos(hwnd, -2, 0, 0, 0, 0, swp_flags)  # HWND_NOTOPMOST
+                    user32.BringWindowToTop(hwnd)
+                    user32.SetForegroundWindow(hwnd)
             except Exception:
                 pass
 
@@ -900,7 +932,20 @@ class DMToolboxWindow(FluentWindow):
 ToolboxLauncher = DMToolboxWindow
 
 
+class _WakeBridge(QObject):
+    """Thread-safe signal bridge forwarding Win32 wake events to the Qt GUI thread."""
+
+    wake_requested = Signal()
+
+
 def main():
+    guard: Optional[SingleInstanceGuard] = None
+    if os.environ.get("DM_ALLOW_MULTI_INSTANCE") != "1":
+        guard = SingleInstanceGuard()
+        if not guard.acquire():
+            signal_existing_instance()
+            return
+
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     try:
         ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Toolbox.Master.Launcher.1.0")
@@ -920,6 +965,12 @@ def main():
     app.setFont(app_font)
 
     window = DMToolboxWindow()
+    wake_bridge = _WakeBridge(window)
+    if guard is not None:
+        wake_bridge.wake_requested.connect(window.show_from_tray, Qt.ConnectionType.QueuedConnection)
+        app.aboutToQuit.connect(guard.release)
+        guard.start_listening(wake_bridge.wake_requested.emit)
+
     window.show()
     window.showNormal()
     window.raise_()
@@ -931,7 +982,12 @@ def main():
                 ctypes.windll.user32.ShowWindow(hwnd, 1)  # SW_SHOWNORMAL
         except Exception:
             pass
-    sys.exit(app.exec())
+    try:
+        exit_code = app.exec()
+    finally:
+        if guard is not None:
+            guard.release()
+    sys.exit(exit_code)
 
 
 if __name__ == "__main__":

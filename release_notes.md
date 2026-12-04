@@ -1,3 +1,22 @@
+# DM-Toolbox (DM工具箱) v4.2.0 · GPU 任务管理器汉化并入、全局单例防多开与托盘秒级唤醒
+
+**汉化并原生重构开源项目 `shanselman/gputaskman` (v0.5.0, MIT) 作为第七大功能模块「GPU 任务管理器」接入工具箱，同时补齐全局单例防多开与系统托盘/后台窗口跨进程唤醒机制；本版本在独立 Python 运行时新增内置 `psutil` 与 `nvidia-ml-py` (`pynvml`)，从 `v4.1.0` 及更早版本升级将自动通过完整包安装一次（后续 `v4.2.x+` 恢复小体积增量热更新）。**
+
+---
+
+### 本次更新内容
+
+1. **新增模块 App 7：GPU 任务管理器 (`apps/app7_gputaskman/`)**
+   - **原生 Win11 Fluent 界面与全量简体汉化**：基于 `PySide6-Fluent-Widgets` 与 `DMModulePage` 原生重构，完整接入侧边导航栏、概览主页与全球化壁纸/明暗主题联动。
+   - **多显卡实时遥测与 60 秒趋势图**：融合 DXGI、Windows WDDM (PDH)、NVIDIA NVML 与 AMD ADL/SMI，实时监控 GPU 占用、核心/显存/视频频率、温度、功耗、PCIe 带宽、降频原因及 60 秒自绘渐变折线图，支持「精简模式 / 完整模式」一键切换。
+   - **进程级显存拆解与本地 LLM 权重 / KV 缓存透视**：展示每个进程的专用显存、共享系统内存 (RAM)、分页估算与 3D/复制/视频引擎负载，支持右键结束进程/打开目录/脱敏复制命令行；深度解析 GGUF 模型头、weights / KV cache 分段及 Ollama / llama.cpp / LM Studio / vLLM / Foundry Local 本地推理服务速率。
+   - **系统内存/CPU 视图与快照录制对比**：提供物理内存、逻辑线程热力条与 Top 15 排行；支持导出兼容上游 CLI 的 JSON 快照与中文 TXT 报告、后台持续录制 `.jsonl` 并生成中文汇总、一键前后快照 Diff 与双录制 A/B 对比。
+2. **全局单例防多开与后台/托盘秒级唤醒 (`common/single_instance.py` / `launcher/main.py` / `DMBOX.cs`)**
+   - 基于 Win32 命名互斥体 (`Local\DMToolbox_SingleInstance_Mutex`) 与跨权限 SDDL 唤醒事件 (`Local\DMToolbox_SingleInstance_WakeEvent`) 实现零额外依赖的单例守护。
+   - 当工具箱已在运行（含最小化或隐藏至系统托盘）时，再次点击 `DMBOX.exe`、桌面快捷方式或一键启动脚本将毫秒级唤醒并置顶恢复原窗口，杜绝重复多开。
+
+---
+
 # DM-Toolbox (DM工具箱) v4.1.0 · 开机自启与关闭最小化托盘、独立快捷键自定义与模式 B 预设同步加固
 
 **在「数据与设置」新增默认关闭的「开机自动启动」与「关闭后最小化软件」开关并接入 Fluent 系统托盘，同时为游戏详情页补齐独立快捷键自定义捕获与 XeMFG 冲突提示，并加固模式 B（OptiScaler）DLSS 预设同步与 DLSS 5 共存还原；本版本与 `v4.0.5` / `v4.0.6` 共享同一运行时，已安装用户可直接增量极速升级。**
