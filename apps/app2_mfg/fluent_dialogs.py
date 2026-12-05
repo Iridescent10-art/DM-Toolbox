@@ -1057,6 +1057,22 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
         self.preset_a["user_customized_dlss_preset"] = True
         self.preset_a["dlssg_preset"] = self.combo_a_dlssg_preset.currentData()
         want_xemfg = self.combo_a_fg_engine.currentData() == "xemfg"
+        if want_xemfg and self.game and getattr(self.game, "target_dir", None):
+            try:
+                from apps.app2_mfg.core.state_cleaner import is_dlss5_present
+                if is_dlss5_present(Path(self.game.target_dir)):
+                    ModernDialog.warning(
+                        self,
+                        "XeSS 与 DLSS 5 不能同时注入",
+                        "检测到当前游戏目录已部署 DLSS 5 神经重构。\n\n"
+                        "模式 A 的 XeSS / XeMFG 会直接接管 DXGI 交换链，与 DLSS 5 底座互斥且同时启用会直接闪退。\n"
+                        "已为您自动切换回 DLSS-G；若需使用 XeMFG，请先卸载 DLSS 5 或改用模式 B（OptiScaler）。",
+                        self.is_dark_mode,
+                    )
+                    self._set_combo(self.combo_a_fg_engine, "dlssg")
+                    want_xemfg = False
+            except Exception:
+                pass
         if want_xemfg:
             try:
                 is_amd = is_amd_gpu(getattr(self, "detected_gpu_name", None) or get_system_gpu_name())
@@ -1066,7 +1082,11 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
                 keep = ModernDialog.confirm(
                     self,
                     "XeSS / XeMFG 独立插帧提示",
-                    "XeMFG 在 NVIDIA 显卡上属于实验性功能，需游戏内开启 DLSS 帧生成。仍要使用吗？",
+                    "XeMFG 独立插帧（Intel XeSS Frame Generation）在 NVIDIA 显卡上属于实验性功能：\n\n"
+                    "• 必须在游戏设置中开启【DLSS 帧生成】提供输入（未开启会因无输入直接闪退）；\n"
+                    "• 必须关闭游戏自带的【XeSS 帧生成 / FSR 帧生成】（同时开启会争夺交换链导致闪退）；\n"
+                    "• 工具箱会自动部署 RTXMFG-XeSS 运行库到游戏目录。\n\n"
+                    "确定继续使用 XeSS / XeMFG 内核吗？",
                     self.is_dark_mode,
                     ok_text="仍要使用",
                     cancel_text="改用 DLSS-G",
@@ -1078,7 +1098,6 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
         self.preset_a["menu_key"] = self.combo_a_key.currentData()
         self.preset_a["proxy_dll"] = self.combo_a_proxy.currentData()
         save_mode_a_preset(self.preset_a)
-        self._warn_xess_dlss5_conflict()
 
         self.preset_b["fg_output"] = self.combo_fg_out.currentData()
         self.preset_b["interpolation_count"] = self.combo_mult.currentData()
@@ -1128,6 +1147,12 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
                 IniConfigManager.sync_dlssg_sm86_forward(td, self.preset_c, exe_name=self.game.exe_name)
                 self._swap_dlssg_sm86_proxy(str(td), self.combo_sm86_proxy.currentData())
             elif active_b in ("dashdogy", "standalone") or (not active_b and ((td / "RTXMFG-Universal.json").exists() or (td / "RTXMFG-UI.ini").exists())):
+                if self.preset_a.get("xemfg_standalone"):
+                    try:
+                        from apps.app2_mfg.core.patcher import ensure_mode_a_xess_runtimes
+                        ensure_mode_a_xess_runtimes(str(td))
+                    except Exception:
+                        pass
                 IniConfigManager.sync_mode_a_forward(td, self.preset_a)
                 self._swap_mode_a_proxy(str(td), self.combo_a_proxy.currentData())
 

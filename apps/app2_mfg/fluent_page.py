@@ -746,12 +746,11 @@ class MFGModulePage(DMModulePage):
         changed = []
         mode_a = IniConfigManager.read_mode_a_reverse(target_dir)
         if mode_a:
-            if mode_a.get("xemfg_standalone"):
-                self._suppress_sync = True
-                try:
-                    IniConfigManager.heal_mode_a_xemfg_streamline(target_dir)
-                finally:
-                    self._suppress_sync = False
+            self._suppress_sync = True
+            try:
+                IniConfigManager.heal_mode_a_xemfg_streamline(target_dir)
+            finally:
+                self._suppress_sync = False
             cur_a = load_mode_a_preset()
             diff_a = {k: v for k, v in mode_a.items() if cur_a.get(k) != v}
             if diff_a:

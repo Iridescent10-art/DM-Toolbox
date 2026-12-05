@@ -29,7 +29,7 @@ def test_mode_a_xemfg_writes_standalone_without_dlss_overrides(tmp_path):
 
     data = json.loads((tmp_path / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
     assert data["xemfgStandalone"] == 1
-    assert data["xemfgStreamline"] == 2
+    assert data["xemfgStreamline"] == 0
     assert data["xemfgFrames"] == 3
     # 切到 XeSS 时不再向 DLSS 特性下发 SR / DLSS-G 预设
     assert data["overrideDlssPreset"] is False
@@ -39,13 +39,22 @@ def test_mode_a_xemfg_writes_standalone_without_dlss_overrides(tmp_path):
 
     ini = (tmp_path / "mfg_unlocker.ini").read_text(encoding="utf-8")
     assert "Standalone=1" in ini
-    assert "Streamline=2" in ini
+    assert "Streamline=0" in ini
     assert "Frames=3" in ini
     assert "DLSSGPreset=Auto" in ini
+    assert "OverrideDlssPreset=0" in ini
+    assert "RenderPreset=0" in ini
+    assert "DlssSrPreset=0" in ini
+    assert "Preset=Default" in ini
+    assert "DLSSPreset=Default" in ini
+
+    ui_ini = (tmp_path / "RTXMFG-UI.ini").read_text(encoding="utf-8")
+    assert "OverrideDlssPreset=0" in ui_ini
+    assert "DlssSrPreset=0" in ui_ini
 
 
 def test_mode_a_xemfg_multiplier_2_to_6_and_reverse_sync(tmp_path):
-    """独立 XeMFG 需固定 xemfgStreamline=2 且保留 2x~6x 倍数，反向同步优先读取 xemfgFrames。"""
+    """独立 XeMFG 需保持 xemfgStreamline=0 (Auto) 且保留 2x~6x 倍数，反向同步优先读取 xemfgFrames。"""
     for mult in (2, 3, 4, 5, 6):
         case_dir = tmp_path / f"mult_{mult}"
         case_dir.mkdir(parents=True, exist_ok=True)
@@ -63,7 +72,7 @@ def test_mode_a_xemfg_multiplier_2_to_6_and_reverse_sync(tmp_path):
         assert ok is True
         data = json.loads((case_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
         assert data["xemfgStandalone"] == 1
-        assert data["xemfgStreamline"] == 2
+        assert data["xemfgStreamline"] == 0
         assert data["xemfgFrames"] == mult
         assert data["multiplier"] == mult
 
@@ -73,7 +82,7 @@ def test_mode_a_xemfg_multiplier_2_to_6_and_reverse_sync(tmp_path):
     IniConfigManager.sync_mode_a_forward(clamp_dir, {"multiplier": 1, "xemfg_standalone": True})
     clamp_data = json.loads((clamp_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
     assert clamp_data["xemfgFrames"] == 2
-    assert clamp_data["xemfgStreamline"] == 2
+    assert clamp_data["xemfgStreamline"] == 0
 
     # 模拟游戏内菜单改了 xemfgFrames=5 但 [General] Multiplier/multiplier 仍为 2 的情况
     rev_dir = tmp_path / "reverse_xemfg"
@@ -83,7 +92,7 @@ def test_mode_a_xemfg_multiplier_2_to_6_and_reverse_sync(tmp_path):
         {"General": {"Multiplier": "2"}, "XeMFG": {"Standalone": "1", "Frames": "2"}},
     )
     (rev_dir / "RTXMFG-Universal.json").write_text(
-        json.dumps({"multiplier": 2, "xemfgStandalone": 1, "xemfgStreamline": 2, "xemfgFrames": 5}),
+        json.dumps({"multiplier": 2, "xemfgStandalone": 1, "xemfgStreamline": 0, "xemfgFrames": 5}),
         encoding="utf-8",
     )
     rev = IniConfigManager.read_mode_a_reverse(rev_dir)
@@ -113,23 +122,23 @@ def test_mode_a_dlssg_keeps_preset_overrides(tmp_path):
     assert IniConfigManager.sync_mode_a_forward(tmp_path, config) is True
     data = json.loads((tmp_path / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
     assert data["xemfgStandalone"] == 0
-    assert data["xemfgStreamline"] == 2
+    assert data["xemfgStreamline"] == 0
     assert data["overrideDlssPreset"] is True
     assert data["dlssSrPreset"] == 13
     assert data["dlssgPreset"] == 3
     ini = (tmp_path / "mfg_unlocker.ini").read_text(encoding="utf-8")
-    assert "Streamline=2" in ini
+    assert "Streamline=0" in ini
 
 
-def test_mode_a_ingame_toggle_xemfg_preserves_direct_swapchain(tmp_path):
-    """默认 DLSS-G 注入后即使在游戏内面板切换为独立 XeMFG，xemfgStreamline 仍保持 2 避免锁 2x。"""
+def test_mode_a_ingame_toggle_xemfg_preserves_streamline_auto(tmp_path):
+    """默认 DLSS-G 注入后在游戏内面板切换为独立 XeMFG 时，xemfgStreamline 保持 0 (Auto) 避免触发 live move 闪退。"""
     assert IniConfigManager.sync_mode_a_forward(
         tmp_path,
         {"multiplier": 3, "xemfg_standalone": False},
     ) is True
     univ_path = tmp_path / "RTXMFG-Universal.json"
     u_data = json.loads(univ_path.read_text(encoding="utf-8"))
-    assert u_data["xemfgStreamline"] == 2
+    assert u_data["xemfgStreamline"] == 0
 
     # 模拟游戏内 MFG-Unlocker 悬浮窗直接改写 xemfgStandalone=1 和 xemfgFrames=4
     u_data["xemfgStandalone"] = 1
@@ -137,7 +146,7 @@ def test_mode_a_ingame_toggle_xemfg_preserves_direct_swapchain(tmp_path):
     univ_path.write_text(json.dumps(u_data, indent=2, ensure_ascii=False), encoding="utf-8")
 
     after = json.loads(univ_path.read_text(encoding="utf-8"))
-    assert after["xemfgStreamline"] == 2
+    assert after["xemfgStreamline"] == 0
     assert after["xemfgFrames"] == 4
 
     rev = IniConfigManager.read_mode_a_reverse(tmp_path)
@@ -147,7 +156,7 @@ def test_mode_a_ingame_toggle_xemfg_preserves_direct_swapchain(tmp_path):
 
 
 def test_heal_mode_a_xemfg_streamline_repairs_legacy_and_skips_mode_b(tmp_path):
-    """heal_mode_a_xemfg_streamline 自动修复旧注入残留的 xemfgStreamline=0，且跳过模式 B 目录。"""
+    """heal_mode_a_xemfg_streamline 将遗留 xemfgStreamline=2 修复为 0 (Auto)，且跳过模式 B 目录。"""
     legacy_dir = tmp_path / "legacy_mode_a"
     legacy_dir.mkdir(parents=True, exist_ok=True)
     univ_p = legacy_dir / "RTXMFG-Universal.json"
@@ -155,8 +164,8 @@ def test_heal_mode_a_xemfg_streamline_repairs_legacy_and_skips_mode_b(tmp_path):
         json.dumps(
             {
                 "multiplier": 3,
-                "xemfgStandalone": 1,
-                "xemfgStreamline": 0,
+                "xemfgStandalone": 0,
+                "xemfgStreamline": 2,
                 "xemfgFrames": 4,
             },
             indent=2,
@@ -166,15 +175,15 @@ def test_heal_mode_a_xemfg_streamline_repairs_legacy_and_skips_mode_b(tmp_path):
     ini_p = legacy_dir / "mfg_unlocker.ini"
     IniConfigManager.write_ini_sections(
         ini_p,
-        {"XeMFG": {"Standalone": "1", "Streamline": "0", "Frames": "4"}},
+        {"XeMFG": {"Standalone": "0", "Streamline": "2", "Frames": "4"}},
     )
 
     assert IniConfigManager.heal_mode_a_xemfg_streamline(legacy_dir) is True
     repaired_json = json.loads(univ_p.read_text(encoding="utf-8"))
-    assert repaired_json["xemfgStreamline"] == 2
+    assert repaired_json["xemfgStreamline"] == 0
     assert repaired_json["xemfgFrames"] == 4
     repaired_ini = IniConfigManager.read_ini_sections(ini_p)
-    assert repaired_ini["XeMFG"]["Streamline"] == "2"
+    assert repaired_ini["XeMFG"]["Streamline"] == "0"
 
     # 幂等：再次调用返回 False
     assert IniConfigManager.heal_mode_a_xemfg_streamline(legacy_dir) is False
@@ -188,7 +197,7 @@ def test_heal_mode_a_xemfg_streamline_repairs_legacy_and_skips_mode_b(tmp_path):
         encoding="utf-8",
     )
     mode_b_json = mode_b_dir / "RTXMFG-Universal.json"
-    orig_mode_b = json.dumps({"followGame": True, "xemfgStreamline": 0}, indent=2)
+    orig_mode_b = json.dumps({"followGame": True, "xemfgStreamline": 2}, indent=2)
     mode_b_json.write_text(orig_mode_b, encoding="utf-8")
 
     assert IniConfigManager.heal_mode_a_xemfg_streamline(mode_b_dir) is False
@@ -244,3 +253,118 @@ def test_full_restore_removes_mfg_dxgi_and_reshade_leftovers(tmp_path):
     assert not (game_dir / ".dlss5_backup").exists()
     assert not (game_dir / ".mfg_coex_backup.json").exists()
     assert not (game_dir / "old.addon64.bak").exists()
+
+
+def test_mode_a_xemfg_blocked_under_dlss5_coexistence(tmp_path):
+    """DLSS 5 存在时，sync_mode_a_forward 与 adapt_mode_a_for_dlss5 必须强制关闭互斥的 XeMFG。"""
+    from core.coexistence import adapt_mode_a_for_dlss5
+
+    # 1. sync_mode_a_forward 检测到 DLSS 5 时强制关闭 xemfgStandalone
+    dlss5_dir = tmp_path / "with_dlss5"
+    dlss5_dir.mkdir(parents=True, exist_ok=True)
+    (dlss5_dir / ".dlss5_manifest.json").write_text("{}", encoding="utf-8")
+
+    ok = IniConfigManager.sync_mode_a_forward(
+        dlss5_dir,
+        {
+            "multiplier": 3,
+            "dlss_preset": "M",
+            "dlssg_preset": "C",
+            "xemfg_standalone": True,
+            "gpu_name": "NVIDIA GeForce RTX 4070",
+        },
+    )
+    assert ok is True
+    u_data = json.loads((dlss5_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
+    assert u_data["xemfgStandalone"] == 0
+    assert u_data["overrideDlssPreset"] is True
+    assert u_data["dlssSrPreset"] == 13
+    ini_text = (dlss5_dir / "mfg_unlocker.ini").read_text(encoding="utf-8")
+    assert "Standalone=0" in ini_text
+
+    # 2. 先装模式 A (xemfgStandalone=1)，后装 DLSS 5 时 adapt_mode_a_for_dlss5 必须关闭它
+    after_dir = tmp_path / "mode_a_then_dlss5"
+    after_dir.mkdir(parents=True, exist_ok=True)
+    (after_dir / "Game.exe").write_bytes(b"MZ" + b"\x00" * 64)
+    (after_dir / "dxgi.dll").write_bytes(b"MFGUnlocker proxy" + b"\x00" * 32)
+    IniConfigManager.sync_mode_a_forward(
+        after_dir,
+        {"multiplier": 3, "dlss_preset": "K", "dlssg_preset": "C", "xemfg_standalone": True},
+    )
+    assert json.loads((after_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))["xemfgStandalone"] == 1
+
+    adapt_ok, _ = adapt_mode_a_for_dlss5(after_dir, after_dir / "Game.exe")
+    assert adapt_ok is True
+    adapted_u = json.loads((after_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
+    assert adapted_u["xemfgStandalone"] == 0
+
+
+def test_fluent_preset_dialog_xemfg_dlss5_guard_and_runtime_deploy(tmp_path, monkeypatch):
+    """预设面板：存在 DLSS 5 时阻断保存 XeMFG；无 DLSS 5 切到 XeMFG 时自动补齐 RTXMFG-XeSS 运行库。"""
+    from PySide6.QtWidgets import QApplication, QWidget
+    from core.models import GameInfo, QualificationStatus
+    import apps.app2_mfg.fluent_dialogs as fd
+    import apps.app2_mfg.core.optiscaler_config as oc
+
+    app = QApplication.instance() or QApplication(sys.argv)
+    monkeypatch.setattr(oc, "get_preset_config_file", lambda name="optiscaler_preset.json": tmp_path / "cfg" / name)
+    monkeypatch.setattr(fd.ModernDialog, "warning", lambda *a, **kw: None)
+    monkeypatch.setattr(fd.ModernDialog, "confirm", lambda *a, **kw: True)
+
+    # Case 1: DLSS 5 存在时选择 XeMFG 保存，必须被阻断并切回 DLSS-G
+    d5_dir = tmp_path / "d5_game"
+    d5_dir.mkdir(parents=True, exist_ok=True)
+    (d5_dir / "Game.exe").write_bytes(b"MZ" + b"\x00" * 64)
+    (d5_dir / ".dlss5_manifest.json").write_text("{}", encoding="utf-8")
+    (d5_dir / ".mfg_patch_manifest.json").write_text(json.dumps({"active_backend": "dashdogy"}), encoding="utf-8")
+    (d5_dir / "RTXMFG-Universal.json").write_text("{}", encoding="utf-8")
+
+    game_d5 = GameInfo(
+        name="D5Game",
+        source="custom",
+        install_dir=str(d5_dir),
+        target_dir=str(d5_dir),
+        exe_path=str(d5_dir / "Game.exe"),
+        exe_name="Game.exe",
+        qualification=QualificationStatus.QUALIFIED,
+    )
+    host = QWidget()
+    dlg1 = fd.OptiScalerPresetDialog(host, is_dark=True, game=game_d5, initial_mode="A")
+    try:
+        dlg1._set_combo(dlg1.combo_a_fg_engine, "xemfg")
+        dlg1._save_and_accept()
+        assert dlg1.preset_a["xemfg_standalone"] is False
+        u1 = json.loads((d5_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
+        assert u1["xemfgStandalone"] == 0
+    finally:
+        dlg1.close()
+
+    # Case 2: 纯模式 A 目录原地切换 XeMFG，自动补齐 RTXMFG-XeSS 运行库
+    pure_dir = tmp_path / "pure_game"
+    pure_dir.mkdir(parents=True, exist_ok=True)
+    (pure_dir / "Game.exe").write_bytes(b"MZ" + b"\x00" * 64)
+    (pure_dir / ".mfg_patch_manifest.json").write_text(json.dumps({"active_backend": "dashdogy"}), encoding="utf-8")
+    (pure_dir / "RTXMFG-Universal.json").write_text("{}", encoding="utf-8")
+
+    game_pure = GameInfo(
+        name="PureGame",
+        source="custom",
+        install_dir=str(pure_dir),
+        target_dir=str(pure_dir),
+        exe_path=str(pure_dir / "Game.exe"),
+        exe_name="Game.exe",
+        qualification=QualificationStatus.QUALIFIED,
+    )
+    dlg2 = fd.OptiScalerPresetDialog(host, is_dark=True, game=game_pure, initial_mode="A")
+    try:
+        dlg2._set_combo(dlg2.combo_a_fg_engine, "xemfg")
+        dlg2._save_and_accept()
+        assert dlg2.preset_a["xemfg_standalone"] is True
+        assert (pure_dir / "RTXMFG-XeSS" / "libxess_fg.dll").is_file()
+        assert (pure_dir / "RTXMFG-XeSS" / "libxell.dll").is_file()
+        u2 = json.loads((pure_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
+        assert u2["xemfgStandalone"] == 1
+    finally:
+        dlg2.close()
+        host.close()
+        app.processEvents()

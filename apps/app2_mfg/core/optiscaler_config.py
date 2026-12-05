@@ -134,6 +134,8 @@ def get_mode_a_preset_summary(config: Optional[Dict[str, Any]] = None) -> str:
     key = config.get("menu_key", "Backspace")
     proxy = config.get("proxy_dll", "auto")
     proxy_str = f" | 代理: {proxy}" if proxy != "auto" else ""
+    if config.get("xemfg_standalone"):
+        return f"dashdogy [{mult}X 倍率] | XeSS (XeMFG) 内核 | 快捷键: {key}{proxy_str}"
     return f"dashdogy [{mult}X 倍率] | DLSS {preset} 档 | FG {dlssg_p} 模型 | 快捷键: {key}{proxy_str}"
 
 # ----------------- Mode B / OptiScaler Preset -----------------

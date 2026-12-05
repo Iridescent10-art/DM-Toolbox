@@ -24,6 +24,56 @@ ROOT_DIR = Path(__file__).resolve().parent.parent.parent.parent
 
 PROXY_PRIORITY = ["version.dll", "winmm.dll", "dinput8.dll", "wininet.dll", "dxgi.dll"]
 
+
+def ensure_mode_a_xess_runtimes(
+    target_dir: str,
+    updater: Optional[ComponentUpdater] = None,
+    manifest: Optional[PatchManifest] = None,
+) -> bool:
+    """
+    Deploy Intel XeSS Frame Generation runtimes into TargetExeDir/RTXMFG-XeSS/
+    so dashdogy standalone XeMFG can locate libxess_fg.dll and libxell.dll together.
+    """
+    if not target_dir or not os.path.isdir(target_dir):
+        return False
+
+    upd = updater or ComponentUpdater()
+    cached_opti_dir = upd.get_latest_cached_dir(BackendType.OPTISCALER_FSR)
+    xess_src_dir = None
+    if cached_opti_dir:
+        for cand in (Path(cached_opti_dir) / "OptiScaler", Path(cached_opti_dir)):
+            if (cand / "libxess_fg.dll").exists() and (cand / "libxell.dll").exists():
+                xess_src_dir = cand
+                break
+    if xess_src_dir is None:
+        opti_emb_root = ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "optiscaler"
+        cand_optis = sorted(opti_emb_root.glob("*/OptiScaler"), reverse=True) if opti_emb_root.is_dir() else []
+        for cand in cand_optis:
+            if (cand / "libxess_fg.dll").exists() and (cand / "libxell.dll").exists():
+                xess_src_dir = cand
+                break
+        if xess_src_dir is None:
+            xess_src_dir = opti_emb_root / "nightly-20261129" / "OptiScaler"
+
+    if not xess_src_dir.exists():
+        return False
+
+    xemfg_sub = os.path.join(target_dir, "RTXMFG-XeSS")
+    os.makedirs(xemfg_sub, exist_ok=True)
+    if manifest is not None and "RTXMFG-XeSS" not in manifest.created_files:
+        manifest.created_files.append("RTXMFG-XeSS")
+
+    copied = False
+    for lib_name in ["libxess_fg.dll", "libxell.dll", "libxess.dll", "libxess_dx11.dll"]:
+        lib_src = xess_src_dir / lib_name
+        if lib_src.exists():
+            dst_sub = os.path.join(xemfg_sub, lib_name)
+            safe_force_remove(dst_sub)
+            shutil.copy2(str(lib_src), dst_sub)
+            copied = True
+    return copied
+
+
 class PatchEngine:
     def __init__(self, updater: Optional[ComponentUpdater] = None):
         if updater is None or not hasattr(updater, "get_latest_cached_dir"):
@@ -283,7 +333,11 @@ class PatchEngine:
                 try:
                     from core.optiscaler_config import load_mode_a_preset, get_mode_a_preset_summary
                     from core.ini_sync import IniConfigManager
-                    preset_a = load_mode_a_preset()
+                    preset_a = dict(load_mode_a_preset())
+                    xemfg_disabled_for_dlss5 = False
+                    if has_dlss5 and preset_a.get("xemfg_standalone"):
+                        preset_a["xemfg_standalone"] = False
+                        xemfg_disabled_for_dlss5 = True
                     summary_a = get_mode_a_preset_summary(preset_a)
                     IniConfigManager.sync_mode_a_forward(game.target_dir, preset_a)
                     callout = (
@@ -292,6 +346,13 @@ class PatchEngine:
                         f"✨ 核心插帧代理已挂载至【{target_proxy}】\n"
                         f"✨ 已自动写入模式 A 预设: {summary_a}"
                     )
+                    if xemfg_disabled_for_dlss5:
+                        callout += "\n⚠️ 检测到当前目录已安装 DLSS 5，已自动关闭互斥的 XeSS/XeMFG 独立插帧以防止闪退。"
+                    elif preset_a.get("xemfg_standalone"):
+                        callout += (
+                            "\n⚠️ 已启用 XeSS/XeMFG 内核：进游戏请开启【DLSS 帧生成】并提供输入，"
+                            "同时务必关闭游戏自带的【XeSS / FSR 帧生成】，否则会因无输入或交换链冲突闪退！"
+                        )
                 except Exception:
                     callout = "在游戏画质设置中开启【DLSS 帧生成】(进游戏按【Backspace】呼出菜单)"
                 display_mode = "模式 A (dashdogy 原生多帧解锁器)"
@@ -452,40 +513,15 @@ class PatchEngine:
                 pass
 
         # Deploy Intel XeSS Frame Generation runtimes for dashdogy standalone XeMFG support
-        # dashdogy 1.7.0 checks TargetExeDir / "RTXMFG-XeSS" folder first for libxess_fg.dll and libxell.dll,
-        # or beside the game's executable in target_dir.
-        cached_opti_dir = self.updater.get_latest_cached_dir(BackendType.OPTISCALER_FSR)
-        xess_src_dir = None
-        if cached_opti_dir:
-            cand_sub = Path(cached_opti_dir) / "OptiScaler"
-            if cand_sub.exists() and (cand_sub / "libxess_fg.dll").exists():
-                xess_src_dir = cand_sub
-            elif (Path(cached_opti_dir) / "libxess_fg.dll").exists():
-                xess_src_dir = Path(cached_opti_dir)
-        if xess_src_dir is None:
-            opti_emb_root = ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "optiscaler"
-            cand_optis = sorted(opti_emb_root.glob("*/OptiScaler"), reverse=True) if opti_emb_root.is_dir() else []
-            xess_src_dir = cand_optis[0] if cand_optis else (opti_emb_root / "nightly-20261129" / "OptiScaler")
-        if xess_src_dir.exists():
-            xemfg_sub = os.path.join(target_dir, "RTXMFG-XeSS")
-            os.makedirs(xemfg_sub, exist_ok=True)
-            if "RTXMFG-XeSS" not in manifest.created_files:
-                manifest.created_files.append("RTXMFG-XeSS")
-
-            for lib_name in ["libxess_fg.dll", "libxell.dll", "libxess.dll", "libxess_dx11.dll"]:
-                lib_src = xess_src_dir / lib_name
-                if lib_src.exists():
-                    dst_sub = os.path.join(xemfg_sub, lib_name)
-                    safe_force_remove(dst_sub)
-                    shutil.copy2(str(lib_src), dst_sub)
-                    # Runtimes reside strictly in RTXMFG-XeSS/ to avoid polluting target_dir or triggering false Mode B detection
-                    pass
+        ensure_mode_a_xess_runtimes(target_dir, updater=self.updater, manifest=manifest)
 
         # Forward sync Mode A INI configs
         try:
             from core.optiscaler_config import load_mode_a_preset
             from core.ini_sync import IniConfigManager
-            preset_a = load_mode_a_preset()
+            preset_a = dict(load_mode_a_preset())
+            if has_dlss5 and preset_a.get("xemfg_standalone"):
+                preset_a["xemfg_standalone"] = False
             IniConfigManager.sync_mode_a_forward(target_dir, preset_a)
             for ini_file in ["RTX40MFG-UI.ini", "RTXMFG-UI.ini", "mfg_unlocker.ini", "RTXMFG-Universal.json"]:
                 if os.path.exists(os.path.join(target_dir, ini_file)) and ini_file not in manifest.created_files:

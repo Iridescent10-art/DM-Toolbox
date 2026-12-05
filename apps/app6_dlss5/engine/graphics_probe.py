@@ -1054,7 +1054,7 @@ def write_dashdogy_hotkey(target_dir: Union[str, Path], vk: int) -> Tuple[bool, 
                 u_data["hotkey"] = vk_int
                 u_data["menuKey"] = label
                 if "xemfgStreamline" in u_data or "xemfgStandalone" in u_data:
-                    u_data["xemfgStreamline"] = 2
+                    u_data["xemfgStreamline"] = 0
                 univ_json.write_text(json.dumps(u_data, indent=2, ensure_ascii=False), encoding="utf-8")
         except Exception:
             pass

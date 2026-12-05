@@ -1521,9 +1521,14 @@ class IniConfigManager:
         flip_metering_flag = "on" if unlocked_bool else "off"
 
         # Write RTXMFG-Universal.json (dashdogy primary config)
+        has_dlss5_a = is_dlss5_present(target)
+        # Mode A standalone XeMFG uses direct DXGI swapchain takeover, which collides with
+        # DLSS 5's ReShade dxgi.dll and NGX hooks; force DLSS-G when DLSS 5 is present.
+        if has_dlss5_a and xemfg_standalone:
+            xemfg_standalone = False
+
         universal_json_path = target / "RTXMFG-Universal.json"
         try:
-            has_dlss5_a = is_dlss5_present(target)
             # 共存态仍然把用户选的 DLSS 超分预编写进配置：它是在特性创建时随 NGX
             # 参数下发的（游戏内实时切换才会被 DLSS 5 拒绝）。共存时只关掉面板
             # （enableImGui / overlayMenu），避免用户在游戏内做无效的实时切换。
@@ -1537,11 +1542,11 @@ class IniConfigManager:
                 clean_dlssg_name = "Auto"
             multiplier_val = max(1, min(6, int(multiplier)))
             xemfg_frames = max(2, min(6, multiplier_val))
-            # MFG-Unlocker v1.7.2 中 g_xemfgStreamline 仅在 g_xemfgStandalone != 0 时生效，
-            # 对原生 DLSS-G 路径完全惰性；而游戏内悬浮面板可随时切换独立 XeMFG 却无法修改
-            # xemfgStreamline，若未提前固定为 2 (Off/DirectSwapchain)，用户在游戏内开启独立
-            # XeMFG 时会命中 BehindStreamline 并触发 d3d12_takeover_declined，锁死 2x (count=1)。
-            xemfg_streamline = 2
+            # MFG-Unlocker v1.7.2 原生支持 Streamline Provider 路由 (slprov.1/genswap.1)，
+            # 在保留 Streamline 2 交换链的同时即可直接支持最高 6x XeMFG；若强制设为 2 (Off)，
+            # 游戏内切换独立 XeMFG 会触发 d3d12_live_move 强拆交换链导致部分 DX12 游戏 (如燕云十六声) 闪退。
+            # 设为 0 (Auto) 可优先走 Streamline Provider，不可用时再由 v1.7.2 自动回退到接管模式。
+            xemfg_streamline = 0
             universal_data = {
                 "version": 41,
                 "followGame": True,
@@ -1569,8 +1574,8 @@ class IniConfigManager:
         except Exception:
             pass
 
-        has_dlss5_a = is_dlss5_present(target)
-        sr_override_ini = not is_default
+        sr_override_ini = (not is_default) and (not xemfg_standalone)
+        ini_preset_name = "Default" if (is_default or xemfg_standalone) else clean_preset_name
         multiplier_val = max(1, min(6, int(multiplier)))
         xemfg_frames = max(2, min(6, multiplier_val))
         updates = {
@@ -1578,8 +1583,8 @@ class IniConfigManager:
                 "MenuKey": menu_key,
                 "ToggleKey": str(vk_code),
                 "Multiplier": str(multiplier_val),
-                "Preset": clean_preset_name,
-                "DLSSPreset": clean_preset_name,
+                "Preset": ini_preset_name,
+                "DLSSPreset": ini_preset_name,
                 "DLSSGPreset": clean_dlssg_name,
                 "RenderPreset": render_preset_val if sr_override_ini else "0",
                 "OverrideDlssPreset": "1" if sr_override_ini else "0",
@@ -1595,7 +1600,7 @@ class IniConfigManager:
             },
             "XeMFG": {
                 "Standalone": "1" if xemfg_standalone else "0",
-                "Streamline": "2",
+                "Streamline": "0",
                 "Frames": str(xemfg_frames),
                 "Allow1X": "0",
                 "Dynamic": "0"
@@ -1627,8 +1632,9 @@ class IniConfigManager:
     @classmethod
     def heal_mode_a_xemfg_streamline(cls, target_dir: Union[str, Path]) -> bool:
         """
-        Repair legacy Mode A configs where ``xemfgStreamline`` remained 0 so
-        standalone XeMFG uses direct swapchain takeover (allowing 2x..6x).
+        Repair Mode A configs stuck on ``xemfgStreamline=2`` back to ``0`` (Auto)
+        so MFG-Unlocker v1.7.2 uses its Streamline Provider route (up to 6x without
+        tearing down the game's DX12 swapchain via ``d3d12_live_move``).
         Strictly skips OptiScaler (Mode B) directories.
         """
         target = Path(target_dir)
@@ -1658,13 +1664,13 @@ class IniConfigManager:
                 u_data = json.loads(univ_json.read_text(encoding="utf-8"))
                 if (
                     isinstance(u_data, dict)
-                    and u_data.get("xemfgStreamline") != 2
+                    and u_data.get("xemfgStreamline") != 0
                     and (
                         u_data.get("xemfgStandalone") in (1, True, "1", "true", "True")
                         or "xemfgStreamline" in u_data
                     )
                 ):
-                    u_data["xemfgStreamline"] = 2
+                    u_data["xemfgStreamline"] = 0
                     if "xemfgFrames" in u_data and not isinstance(u_data["xemfgFrames"], bool):
                         try:
                             u_data["xemfgFrames"] = max(2, min(6, int(u_data["xemfgFrames"])))
@@ -1682,8 +1688,8 @@ class IniConfigManager:
             try:
                 sections = cls.read_ini_sections(ini_path)
                 xemfg_sec = sections.get("XeMFG")
-                if isinstance(xemfg_sec, dict) and xemfg_sec.get("Streamline", "").strip() != "2":
-                    if cls.write_ini_sections(ini_path, {"XeMFG": {"Streamline": "2"}}):
+                if isinstance(xemfg_sec, dict) and xemfg_sec.get("Streamline", "").strip() != "0":
+                    if cls.write_ini_sections(ini_path, {"XeMFG": {"Streamline": "0"}}):
                         healed = True
             except Exception:
                 pass

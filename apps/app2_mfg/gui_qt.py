@@ -2800,12 +2800,11 @@ class ModernMFGGUI(QMainWindow):
         # 0. Reverse sync Mode A (RTXMFG-UI.ini / mfg_unlocker.ini)
         mode_a_data = IniConfigManager.read_mode_a_reverse(target_dir)
         if mode_a_data:
-            if mode_a_data.get("xemfg_standalone"):
-                self._suppress_sync = True
-                try:
-                    IniConfigManager.heal_mode_a_xemfg_streamline(target_dir)
-                finally:
-                    self._suppress_sync = False
+            self._suppress_sync = True
+            try:
+                IniConfigManager.heal_mode_a_xemfg_streamline(target_dir)
+            finally:
+                self._suppress_sync = False
             cur_a = load_mode_a_preset()
             diff_a = {k: v for k, v in mode_a_data.items() if cur_a.get(k) != v}
             if diff_a:

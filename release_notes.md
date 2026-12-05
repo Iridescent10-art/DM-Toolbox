@@ -1,3 +1,22 @@
+# DM-Toolbox (DM工具箱) v4.2.1 · 修复模式 A 切换 XeSS (XeMFG) 闪退与 DLSS 5 共存防护
+
+**修复《燕云十六声》等 Streamline 2 + DX12 游戏在多帧生成模式 A（MFG-Unlocker v1.7.2）下切换 XeSS 帧生成（独立 XeMFG）立即闪退的问题，同步补全独立 XeMFG 模式下的 DLSS 预设覆盖隔离、核心运行库自动补齐及 DLSS 5 共存互斥防护；本版本与 `v4.2.0` 共享同一运行时，已安装 `v4.2.0` 用户可直接增量极速更新。**
+
+---
+
+### 本次更新内容
+
+1. **修复模式 A（`MFG-Unlocker v1.7.2`）切换 XeSS / 独立 XeMFG 闪退 (`apps/app2_mfg/core/ini_sync.py` / `apps/app6_dlss5/engine/graphics_probe.py` / `apps/app2_mfg/fluent_page.py` / `apps/app2_mfg/gui_qt.py`)**
+   - 将模式 A 默认及热更新写入的 `xemfgStreamline` / `[XeMFG] Streamline` 由强制直接接管（`2`）调整为自动模式（`0`），优先走 `MFG-Unlocker v1.7.2` 原生 `streamline_provider_route` 路由保留游戏 Streamline 2 交换链（支持最高 6x），避免触发 `d3d12_live_move` 强拆 DX12 交换链导致 `DXGI_ERROR_DEVICE_REMOVED` / `0xC0000005` 闪退。
+   - 反转 `heal_mode_a_xemfg_streamline()` 修复方向，自动将已有配置中遗留的 `xemfgStreamline=2`（无论是否已开启 `xemfgStandalone=1`）修复回 `0`（同时严格跳过模式 B `OptiScaler` 目录）。
+2. **XeSS (XeMFG) 预设隔离与运行库兜底 (`apps/app2_mfg/core/ini_sync.py` / `apps/app2_mfg/core/patcher.py` / `apps/app2_mfg/core/optiscaler_config.py` / `apps/app2_mfg/fluent_dialogs.py`)**
+   - 启用独立 XeMFG 时自动屏蔽 NVIDIA DLSS SR / DLSS-G 预设覆盖（`OverrideDlssPreset=0`、`RenderPreset=0`、`DlssSrPreset=0`、`Preset=Default`、`DLSSPreset=Default`、`DLSSGPreset=Auto`）。
+   - 抽取 `ensure_mode_a_xess_runtimes()` 校验并部署 `RTXMFG-XeSS/libxess_fg.dll` 与 `libxell.dll`，在预设弹窗切换至 XeMFG 内核时自动补齐缺失的 XeSS 运行库。
+3. **模式 A 独立 XeMFG 与 DLSS 5 共存互斥防护 (`apps/app2_mfg/core/coexistence.py` / `apps/app2_mfg/core/patcher.py` / `apps/app2_mfg/fluent_dialogs.py`)**
+   - 检测到游戏已接入 DLSS 5 共存时自动禁用/拦截模式 A `xemfg_standalone`，并在 `adapt_mode_a_for_dlss5()` 中同步关闭独立 XeMFG，防止双接管链冲突。
+
+---
+
 # DM-Toolbox (DM工具箱) v4.2.0 · GPU 任务管理器汉化并入、全局单例防多开与托盘秒级唤醒
 
 **汉化并原生重构开源项目 `shanselman/gputaskman` (v0.5.0, MIT) 作为第七大功能模块「GPU 任务管理器」接入工具箱，同时补齐全局单例防多开与系统托盘/后台窗口跨进程唤醒机制；本版本在独立 Python 运行时新增内置 `psutil` 与 `nvidia-ml-py` (`pynvml`)，从 `v4.1.0` 及更早版本升级将自动通过完整包安装一次（后续 `v4.2.x+` 恢复小体积增量热更新）。**

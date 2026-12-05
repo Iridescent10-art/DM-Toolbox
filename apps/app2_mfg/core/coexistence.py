@@ -1056,6 +1056,8 @@ def adapt_mode_a_for_dlss5(
         cfg_a = IniConfigManager.read_mode_a_reverse(td) or load_mode_a_preset()
         if hasattr(cfg_a, "get"):
             cfg_a["sr_preset_managed_by"] = "dlss5"
+            # Standalone XeMFG collides with DLSS 5's ReShade dxgi.dll and NGX hooks.
+            cfg_a["xemfg_standalone"] = False
         IniConfigManager.sync_mode_a_forward(td, cfg_a)
     except Exception:
         pass
