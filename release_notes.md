@@ -1,3 +1,24 @@
+# DM-Toolbox (DM工具箱) v4.2.2 · 模式 A 独立 XeMFG 与 DLSS 5 共存 3x~6x 实机修复 & 地平线 6 共存优化
+
+**打通《燕云十六声》等 Streamline 2 + DX12 游戏中模式 A 独立 XeMFG 与 DLSS 5 的双轨共存并彻底解决 2x 倍率锁死问题（实机验证 3x~6x 生效且工具箱后台常驻可实时热切换倍率），同步为《极限竞速：地平线 6》接入智能优选模式 D 与 DLSS 5 同底座共存，并修复 `ReShade.ini` 后台空行膨胀问题；本版本与 `v4.2.0` / `v4.2.1` 共享同一运行时，已安装用户可直接增量极速更新。**
+
+---
+
+### 本次更新内容
+
+1. **模式 A 独立 XeMFG + DLSS 5 双轨共存与 3x~6x 倍率解锁 (`apps/app2_mfg/core/coexistence.py` / `apps/app2_mfg/core/ini_sync.py` / `apps/app6_dlss5/engine/injector.py` / `apps/app6_dlss5/engine/graphics_probe.py`)**
+   - 放开模式 A 独立 XeMFG 与 DLSS 5 的共存限制：检测到独立 XeMFG + DLSS 5 时自动将 ReShade 挂载至 `d3d12.dll`（`HookStreamline=0`），避开 `dxgi.dll` 与 `winmm.dll` 抢占 `sl.interposer.dll` 导致的 8 秒崩溃；同时保持 `xemfgStreamline=0`（`streamline_provider_route`）规避首帧 `0x887A002B` 闪退。
+   - 绕过 `MFGUnlocker.dll` v1.7.2.19 上游配置快照漏拷贝 `xemfgFrames` 导致 `followGame=true` 时锁死 2x 的缺陷：独立 XeMFG 模式下自动写入 `followGame: false`、`mode: "fixed"` 并同步 `multiplier` / `forcedMaximumMultiplier` = `xemfgFrames`（2x~6x），并通过工具箱 400ms 文件监听实现游戏内悬浮窗实时热切倍率。
+   - 在预设面板、主页实时预设摘要、补丁成功提示及游戏详情页补充「模式 A 使用 XeSS / XeMFG 实时切换倍率需保持工具箱常驻后台」的明确提示。
+   - 同步补齐完整卸载 / 还原时对 `d3d12.dll` ReShade 宿主的清理与保留逻辑 (`apps/app2_mfg/core/rollback.py` / `apps/app2_mfg/core/state_cleaner.py`)。
+2. **《极限竞速：地平线 6》智能共存优化 (`apps/app2_mfg/core/patcher.py` / `apps/app2_mfg/core/ini_sync.py`)**
+   - 实机排查确认 `MFGUnlocker.dll` 改写 `forzahorizon6.exe` 主程序 IAT 会触发反篡改静默退出；`SMART_AUTO` 检测到《地平线 6》（NVIDIA 显卡）时自动优选模式 D (`renodx-mfgunlock.addon64`) 与 DLSS 5 (`dlss5-nr.addon64`) 共用 `dxgi.dll` 渲染底座，支持 DLSS-G 与 XeMFG 多帧生成稳定共存。
+   - 从模式 A 切换至模式 D 时自动还原原版 `bink2w64.dll` 并将 `d3d12.dll` ReShade 平滑迁回 `dxgi.dll`；《地平线 6》下自动采用常规 Addon 加载（不写 `LoadFromDllMain`）、精简配置并保留用户原有 ReShade 呼出快捷键。
+3. **修复 `ReShade.ini` 后台重复写入空行膨胀 (`apps/app6_dlss5/engine/injector.py`)**
+   - `update_ini_file_sections()` 增加变更检测与段尾空行去重，无实际键值变更时不再触发磁盘写，彻底消除与 400ms 文件监听叠加导致的空行无限增长。
+
+---
+
 # DM-Toolbox (DM工具箱) v4.2.1 · 修复模式 A 切换 XeSS (XeMFG) 闪退与 DLSS 5 共存防护
 
 **修复《燕云十六声》等 Streamline 2 + DX12 游戏在多帧生成模式 A（MFG-Unlocker v1.7.2）下切换 XeSS 帧生成（独立 XeMFG）立即闪退的问题，同步补全独立 XeMFG 模式下的 DLSS 预设覆盖隔离、核心运行库自动补齐及 DLSS 5 共存互斥防护；本版本与 `v4.2.0` 共享同一运行时，已安装 `v4.2.0` 用户可直接增量极速更新。**

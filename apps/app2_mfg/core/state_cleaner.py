@@ -570,6 +570,11 @@ def CleanGameDirectoryState(
                     safe_remove_file(dxgi_path)
                     actions_taken.append("完全卸载清理 dxgi.dll (ReShade)")
 
+    d3d12_path = td / "d3d12.dll"
+    if mode == "" and not preserve_dlss5 and d3d12_path.exists() and is_reshade_dll_file(str(d3d12_path)):
+        safe_remove_file(d3d12_path)
+        actions_taken.append("完全卸载清理 d3d12.dll (ReShade)")
+
     # Clean any stale trash files
 
     for trash in td.glob("*.trash_*"):

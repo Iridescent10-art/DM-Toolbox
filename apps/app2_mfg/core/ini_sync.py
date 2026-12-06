@@ -1298,15 +1298,28 @@ class IniConfigManager:
         }
 
         addon_name = "renodx-mfgunlock.addon64"
-        addon_list = [addon_name]
+        is_fh6_dir = False
+        try:
+            from core.coexistence import is_fh6_environment
+            is_fh6_dir = is_fh6_environment(target)
+        except Exception:
+            pass
+
+        addon_list = [] if is_fh6_dir else [addon_name]
         addon_updates = {}
+        existing_key_overlay = ""
         if reshade_ini.exists():
             existing_sections = cls.read_ini_sections(reshade_ini)
+            existing_overlay = existing_sections.get("OVERLAY", {})
+            existing_key_overlay = str(existing_overlay.get("KeyOverlay", "")).strip()
             existing_addon = existing_sections.get("ADDON", {})
             if "LoadFromDllMain" in existing_addon:
                 raw_addons = [x.strip() for x in existing_addon["LoadFromDllMain"].split(",") if x.strip()]
                 clean_addons = [x for x in raw_addons if x != "1" and "dlss" not in x.lower() and "shortfuse" not in x.lower()]
-                if addon_name.lower() not in [x.lower() for x in clean_addons]:
+                if is_fh6_dir:
+                    # Forza Horizon 6 下 DllMain 早期加载会导致 ~41s 异常退出；使用普通 Addon 加载稳定且同样完整挂载内核与 Streamline 钩子
+                    clean_addons = [x for x in clean_addons if "mfgunlock" not in x.lower()]
+                elif addon_name.lower() not in [x.lower() for x in clean_addons]:
                     clean_addons.append(addon_name)
                 addon_list = clean_addons
             if "DisabledAddons" in existing_addon:
@@ -1315,19 +1328,34 @@ class IniConfigManager:
                 addon_updates["DisabledAddons"] = ",".join(clean_disabled)
         addon_updates["LoadFromDllMain"] = ",".join(addon_list)
 
+        overlay_updates = {
+            "Language": "zh-CN",
+            "Font": r"C:\Windows\Fonts\msyh.ttc",
+            "FontSize": "18",
+            "EditorFont": r"C:\Windows\Fonts\msyh.ttc",
+            "EditorFontSize": "16",
+            "TutorialProgress": "4",
+        }
+        if not existing_key_overlay:
+            overlay_updates["KeyOverlay"] = "36,0,0,0"
+
+        if is_fh6_dir:
+            # Forza Horizon 6 + DLSS 5 (v15.3.0) + 模式 D (renodx-mfgunlock v1.12.1) 实机验证：
+            # 写入旧版 [DLSS5]/[DLSS5-NR] EnableHooks=2 / NRPresentNonBlocking=1 及强制覆写项
+            # 会导致加载阶段异常退出；保持精简 [RenoDX.MFGUnlock] ForceMultiplier + 常规 Addon 加载最稳定。
+            fh6_updates: Dict[str, Dict[str, str]] = {
+                "GENERAL": {"TutorialProgress": "4"},
+                "OVERLAY": overlay_updates,
+                "ADDON": addon_updates,
+                "RenoDX.MFGUnlock": {"ForceMultiplier": str(force_mult)},
+            }
+            return cls.write_ini_sections(reshade_ini, fh6_updates)
+
         updates = {
             "GENERAL": {
                 "TutorialProgress": "4"
             },
-            "OVERLAY": {
-                "Language": "zh-CN",
-                "Font": r"C:\Windows\Fonts\msyh.ttc",
-                "FontSize": "18",
-                "EditorFont": r"C:\Windows\Fonts\msyh.ttc",
-                "EditorFontSize": "16",
-                "KeyOverlay": "36,0,0,0",
-                "TutorialProgress": "4"
-            },
+            "OVERLAY": overlay_updates,
             "ADDON": addon_updates,
             "RenoDX.MFG": mfg_keys,
             "RenoDX.DLSS5": dlss5_hooks,
@@ -1522,10 +1550,6 @@ class IniConfigManager:
 
         # Write RTXMFG-Universal.json (dashdogy primary config)
         has_dlss5_a = is_dlss5_present(target)
-        # Mode A standalone XeMFG uses direct DXGI swapchain takeover, which collides with
-        # DLSS 5's ReShade dxgi.dll and NGX hooks; force DLSS-G when DLSS 5 is present.
-        if has_dlss5_a and xemfg_standalone:
-            xemfg_standalone = False
 
         universal_json_path = target / "RTXMFG-Universal.json"
         try:
@@ -1542,17 +1566,26 @@ class IniConfigManager:
                 clean_dlssg_name = "Auto"
             multiplier_val = max(1, min(6, int(multiplier)))
             xemfg_frames = max(2, min(6, multiplier_val))
-            # MFG-Unlocker v1.7.2 原生支持 Streamline Provider 路由 (slprov.1/genswap.1)，
-            # 在保留 Streamline 2 交换链的同时即可直接支持最高 6x XeMFG；若强制设为 2 (Off)，
-            # 游戏内切换独立 XeMFG 会触发 d3d12_live_move 强拆交换链导致部分 DX12 游戏 (如燕云十六声) 闪退。
-            # 设为 0 (Auto) 可优先走 Streamline Provider，不可用时再由 v1.7.2 自动回退到接管模式。
+            # MFG-Unlocker v1.7.2:
+            # 1. 必须保持 xemfgStreamline=0 (Auto)，优先走原生 streamline_provider_route 路由，
+            #    保留游戏 Streamline 2 交换链（如《燕云十六声》支持最高 6x）。实测强制写入
+            #    xemfgStreamline=2 (d3d12_takeover) 即使不装 DLSS 5 也会在首帧触发
+            #    DXGI_ERROR_DEVICE_REMOVED (0x887A002B / 0xC0000005) 闪退。
+            # 2. 在独立 XeMFG + streamline_provider_route 下，MFGUnlocker v1.7.2.19 的配置快照
+            #    (0x32ce0) 未拷贝 xemfgFrames (+0xF4)，导致 slDLSSGSetOptions 改写器 (0x15430)
+            #    读到 0 并回退到 (followGame ? 2x : multiplier)。若保留 followGame=True/mode="follow"，
+            #    即使 xemfgFrames=3/4 也会被硬编码锁死在 2x (count=1)。写入 followGame=False、
+            #    mode="fixed" 并同步 multiplier=xemfg_frames 后，3x~6x 才会实际生效。
             xemfg_streamline = 0
+            follow_game_val = False if xemfg_standalone else True
+            mode_val = "fixed" if xemfg_standalone else "follow"
+            effective_multiplier = xemfg_frames if xemfg_standalone else multiplier_val
             universal_data = {
                 "version": 41,
-                "followGame": True,
-                "mode": "follow",
-                "multiplier": multiplier_val,
-                "forcedMaximumMultiplier": multiplier_val,
+                "followGame": follow_game_val,
+                "mode": mode_val,
+                "multiplier": effective_multiplier,
+                "forcedMaximumMultiplier": effective_multiplier,
                 "hotkey": vk_code,
                 "menuKey": menu_key,
                 "overrideDlssPreset": sr_override,
@@ -1626,15 +1659,24 @@ class IniConfigManager:
 
         if has_dlss5_a:
             cls.sync_dlss5_hook_point(target, hook_point="0")
+            if bool(config.get("xemfg_standalone", False)):
+                try:
+                    from apps.app2_mfg.core.coexistence import ensure_reshade_d3d12_for_mode_a_xemfg
+                    ensure_reshade_d3d12_for_mode_a_xemfg(target)
+                except Exception:
+                    pass
 
         return ok1 or ok2 or ok3
 
     @classmethod
     def heal_mode_a_xemfg_streamline(cls, target_dir: Union[str, Path]) -> bool:
         """
-        Repair Mode A configs stuck on ``xemfgStreamline=2`` back to ``0`` (Auto)
-        so MFG-Unlocker v1.7.2 uses its Streamline Provider route (up to 6x without
-        tearing down the game's DX12 swapchain via ``d3d12_live_move``).
+        Keep Mode A ``xemfgStreamline`` at ``0`` (Auto / ``streamline_provider_route``):
+        live verification on Streamline 2 + DX12 games (e.g. Where Winds Meet) showed
+        ``xemfgStreamline=2`` (``d3d12_takeover``) causes immediate frame-1
+        ``DXGI_ERROR_DEVICE_REMOVED`` (``0x887A002B``) even without DLSS 5.
+        When standalone XeMFG coexists with DLSS 5, also ensures ReShade is hosted at
+        ``d3d12.dll`` (avoiding the ``dxgi.dll`` + ``winmm.dll`` Streamline hook crash).
         Strictly skips OptiScaler (Mode B) directories.
         """
         target = Path(target_dir)
@@ -1658,38 +1700,89 @@ class IniConfigManager:
             return False
 
         healed = False
+        json_standalone: Optional[bool] = None
         univ_json = target / "RTXMFG-Universal.json"
         if univ_json.is_file():
             try:
                 u_data = json.loads(univ_json.read_text(encoding="utf-8"))
-                if (
-                    isinstance(u_data, dict)
-                    and u_data.get("xemfgStreamline") != 0
-                    and (
-                        u_data.get("xemfgStandalone") in (1, True, "1", "true", "True")
-                        or "xemfgStreamline" in u_data
-                    )
+                if isinstance(u_data, dict) and (
+                    "xemfgStandalone" in u_data or "xemfgStreamline" in u_data
                 ):
-                    u_data["xemfgStreamline"] = 0
-                    if "xemfgFrames" in u_data and not isinstance(u_data["xemfgFrames"], bool):
+                    is_standalone = u_data.get("xemfgStandalone") in (1, True, "1", "true", "True")
+                    if "xemfgStandalone" in u_data:
+                        json_standalone = is_standalone
+                    json_dirty = False
+                    if u_data.get("xemfgStreamline") != 0:
+                        u_data["xemfgStreamline"] = 0
+                        json_dirty = True
+                    if is_standalone:
+                        target_frames = None
+                        if "xemfgFrames" in u_data and not isinstance(u_data["xemfgFrames"], bool):
+                            try:
+                                target_frames = max(2, min(6, int(u_data["xemfgFrames"])))
+                            except (TypeError, ValueError):
+                                target_frames = None
+                        if target_frames is None and "multiplier" in u_data and not isinstance(u_data["multiplier"], bool):
+                            try:
+                                target_frames = max(2, min(6, int(u_data["multiplier"])))
+                            except (TypeError, ValueError):
+                                target_frames = None
+                        if target_frames is not None:
+                            if u_data.get("xemfgFrames") != target_frames:
+                                u_data["xemfgFrames"] = target_frames
+                                json_dirty = True
+                            if u_data.get("multiplier") != target_frames:
+                                u_data["multiplier"] = target_frames
+                                json_dirty = True
+                            if u_data.get("forcedMaximumMultiplier") != target_frames:
+                                u_data["forcedMaximumMultiplier"] = target_frames
+                                json_dirty = True
+                        # MFGUnlocker v1.7.2.19 streamline_provider_route 改写器 (0x15430)
+                        # 在 followGame=True 时会锁死 2x，必须修复为 followGame=False + mode="fixed"
+                        if u_data.get("followGame") is not False:
+                            u_data["followGame"] = False
+                            json_dirty = True
+                        if u_data.get("mode") != "fixed":
+                            u_data["mode"] = "fixed"
+                            json_dirty = True
+                    elif json_dirty and "xemfgFrames" in u_data and not isinstance(u_data["xemfgFrames"], bool):
                         try:
                             u_data["xemfgFrames"] = max(2, min(6, int(u_data["xemfgFrames"])))
                         except (TypeError, ValueError):
                             pass
-                    with open(univ_json, "w", encoding="utf-8") as f:
-                        json.dump(u_data, f, indent=2, ensure_ascii=False)
-                    healed = True
+                    if json_dirty:
+                        with open(univ_json, "w", encoding="utf-8") as f:
+                            json.dump(u_data, f, indent=2, ensure_ascii=False)
+                        healed = True
             except Exception:
                 pass
 
+        effective_standalone = bool(json_standalone)
         for ini_path in (target / "RTXMFG-UI.ini", target / "mfg_unlocker.ini"):
             if not ini_path.is_file():
                 continue
             try:
                 sections = cls.read_ini_sections(ini_path)
                 xemfg_sec = sections.get("XeMFG")
-                if isinstance(xemfg_sec, dict) and xemfg_sec.get("Streamline", "").strip() != "0":
-                    if cls.write_ini_sections(ini_path, {"XeMFG": {"Streamline": "0"}}):
+                if isinstance(xemfg_sec, dict):
+                    if json_standalone is not None:
+                        ini_standalone = json_standalone
+                    else:
+                        ini_standalone = xemfg_sec.get("Standalone", "").strip() in ("1", "true", "True")
+                    if ini_standalone:
+                        effective_standalone = True
+                    if xemfg_sec.get("Streamline", "").strip() != "0":
+                        if cls.write_ini_sections(ini_path, {"XeMFG": {"Streamline": "0"}}):
+                            healed = True
+            except Exception:
+                pass
+
+        if effective_standalone:
+            try:
+                from apps.app2_mfg.core.state_cleaner import is_dlss5_present
+                if is_dlss5_present(target):
+                    from apps.app2_mfg.core.coexistence import ensure_reshade_d3d12_for_mode_a_xemfg
+                    if ensure_reshade_d3d12_for_mode_a_xemfg(target):
                         healed = True
             except Exception:
                 pass

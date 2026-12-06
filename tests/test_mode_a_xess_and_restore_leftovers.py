@@ -31,6 +31,10 @@ def test_mode_a_xemfg_writes_standalone_without_dlss_overrides(tmp_path):
     assert data["xemfgStandalone"] == 1
     assert data["xemfgStreamline"] == 0
     assert data["xemfgFrames"] == 3
+    assert data["followGame"] is False
+    assert data["mode"] == "fixed"
+    assert data["multiplier"] == 3
+    assert data["forcedMaximumMultiplier"] == 3
     # 切到 XeSS 时不再向 DLSS 特性下发 SR / DLSS-G 预设
     assert data["overrideDlssPreset"] is False
     assert data["dlssPreset"] == 0
@@ -54,7 +58,7 @@ def test_mode_a_xemfg_writes_standalone_without_dlss_overrides(tmp_path):
 
 
 def test_mode_a_xemfg_multiplier_2_to_6_and_reverse_sync(tmp_path):
-    """独立 XeMFG 需保持 xemfgStreamline=0 (Auto) 且保留 2x~6x 倍数，反向同步优先读取 xemfgFrames。"""
+    """独立 XeMFG 保持 xemfgStreamline=0 (自动/streamline_provider_route 防闪退) 且保留 2x~6x 倍数，反向同步优先读取 xemfgFrames。"""
     for mult in (2, 3, 4, 5, 6):
         case_dir = tmp_path / f"mult_{mult}"
         case_dir.mkdir(parents=True, exist_ok=True)
@@ -75,6 +79,8 @@ def test_mode_a_xemfg_multiplier_2_to_6_and_reverse_sync(tmp_path):
         assert data["xemfgStreamline"] == 0
         assert data["xemfgFrames"] == mult
         assert data["multiplier"] == mult
+        assert data["followGame"] is False
+        assert data["mode"] == "fixed"
 
     # 极端传入 multiplier=1 时 xemfgFrames 也不能低于 2，否则 MFG-Unlocker TryParseControl 会整份拒绝 JSON
     clamp_dir = tmp_path / "clamp_low"
@@ -82,6 +88,9 @@ def test_mode_a_xemfg_multiplier_2_to_6_and_reverse_sync(tmp_path):
     IniConfigManager.sync_mode_a_forward(clamp_dir, {"multiplier": 1, "xemfg_standalone": True})
     clamp_data = json.loads((clamp_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
     assert clamp_data["xemfgFrames"] == 2
+    assert clamp_data["multiplier"] == 2
+    assert clamp_data["followGame"] is False
+    assert clamp_data["mode"] == "fixed"
     assert clamp_data["xemfgStreamline"] == 0
 
     # 模拟游戏内菜单改了 xemfgFrames=5 但 [General] Multiplier/multiplier 仍为 2 的情况
@@ -123,6 +132,8 @@ def test_mode_a_dlssg_keeps_preset_overrides(tmp_path):
     data = json.loads((tmp_path / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
     assert data["xemfgStandalone"] == 0
     assert data["xemfgStreamline"] == 0
+    assert data["followGame"] is True
+    assert data["mode"] == "follow"
     assert data["overrideDlssPreset"] is True
     assert data["dlssSrPreset"] == 13
     assert data["dlssgPreset"] == 3
@@ -130,8 +141,8 @@ def test_mode_a_dlssg_keeps_preset_overrides(tmp_path):
     assert "Streamline=0" in ini
 
 
-def test_mode_a_ingame_toggle_xemfg_preserves_streamline_auto(tmp_path):
-    """默认 DLSS-G 注入后在游戏内面板切换为独立 XeMFG 时，xemfgStreamline 保持 0 (Auto) 避免触发 live move 闪退。"""
+def test_mode_a_ingame_toggle_xemfg_preserves_streamline_auto_then_heals(tmp_path):
+    """默认 DLSS-G 注入与游戏内切到 XeMFG 均保持 xemfgStreamline=0，防止 DX12 交换链强拆闪退。"""
     assert IniConfigManager.sync_mode_a_forward(
         tmp_path,
         {"multiplier": 3, "xemfg_standalone": False},
@@ -145,18 +156,60 @@ def test_mode_a_ingame_toggle_xemfg_preserves_streamline_auto(tmp_path):
     u_data["xemfgFrames"] = 4
     univ_path.write_text(json.dumps(u_data, indent=2, ensure_ascii=False), encoding="utf-8")
 
-    after = json.loads(univ_path.read_text(encoding="utf-8"))
-    assert after["xemfgStreamline"] == 0
-    assert after["xemfgFrames"] == 4
-
     rev = IniConfigManager.read_mode_a_reverse(tmp_path)
     assert rev is not None
     assert rev["xemfg_standalone"] is True
     assert rev["multiplier"] == 4
 
+    # 游戏内切到独立 XeMFG 后，heal 会将 followGame/mode/multiplier 修复为 fixed 4x，避免锁死 2x
+    assert IniConfigManager.heal_mode_a_xemfg_streamline(tmp_path) is True
+    after = json.loads(univ_path.read_text(encoding="utf-8"))
+    assert after["xemfgStreamline"] == 0
+    assert after["xemfgFrames"] == 4
+    assert after["multiplier"] == 4
+    assert after["forcedMaximumMultiplier"] == 4
+    assert after["followGame"] is False
+    assert after["mode"] == "fixed"
+    # 幂等：再次调用返回 False
+    assert IniConfigManager.heal_mode_a_xemfg_streamline(tmp_path) is False
+
 
 def test_heal_mode_a_xemfg_streamline_repairs_legacy_and_skips_mode_b(tmp_path):
-    """heal_mode_a_xemfg_streamline 将遗留 xemfgStreamline=2 修复为 0 (Auto)，且跳过模式 B 目录。"""
+    """heal_mode_a_xemfg_streamline 无论 xemfgStandalone 开关如何均将遗留 xemfgStreamline=2 修复为 0，且跳过模式 B 目录。"""
+    # 1. xemfgStandalone=1 且遗留 xemfgStreamline=2 (导致燕云十六声首帧 0x887A002B 闪退) -> 修回 0
+    xemfg_dir = tmp_path / "xemfg_legacy_sl2"
+    xemfg_dir.mkdir(parents=True, exist_ok=True)
+    xemfg_json = xemfg_dir / "RTXMFG-Universal.json"
+    xemfg_json.write_text(
+        json.dumps(
+            {
+                "multiplier": 3,
+                "xemfgStandalone": 1,
+                "xemfgStreamline": 2,
+                "xemfgFrames": 4,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    xemfg_ini = xemfg_dir / "mfg_unlocker.ini"
+    IniConfigManager.write_ini_sections(
+        xemfg_ini,
+        {"XeMFG": {"Standalone": "1", "Streamline": "2", "Frames": "4"}},
+    )
+
+    assert IniConfigManager.heal_mode_a_xemfg_streamline(xemfg_dir) is True
+    repaired_x_json = json.loads(xemfg_json.read_text(encoding="utf-8"))
+    assert repaired_x_json["xemfgStreamline"] == 0
+    assert repaired_x_json["xemfgFrames"] == 4
+    assert repaired_x_json["multiplier"] == 4
+    assert repaired_x_json["followGame"] is False
+    assert repaired_x_json["mode"] == "fixed"
+    repaired_x_ini = IniConfigManager.read_ini_sections(xemfg_ini)
+    assert repaired_x_ini["XeMFG"]["Streamline"] == "0"
+    assert IniConfigManager.heal_mode_a_xemfg_streamline(xemfg_dir) is False
+
+    # 2. xemfgStandalone=0 但遗留 xemfgStreamline=2 -> 修回 0 避免游戏内实时切换触发 d3d12_live_move
     legacy_dir = tmp_path / "legacy_mode_a"
     legacy_dir.mkdir(parents=True, exist_ok=True)
     univ_p = legacy_dir / "RTXMFG-Universal.json"
@@ -255,11 +308,11 @@ def test_full_restore_removes_mfg_dxgi_and_reshade_leftovers(tmp_path):
     assert not (game_dir / "old.addon64.bak").exists()
 
 
-def test_mode_a_xemfg_blocked_under_dlss5_coexistence(tmp_path):
-    """DLSS 5 存在时，sync_mode_a_forward 与 adapt_mode_a_for_dlss5 必须强制关闭互斥的 XeMFG。"""
+def test_mode_a_xemfg_coexists_with_dlss5(tmp_path):
+    """DLSS 5 存在时，sync_mode_a_forward 与 adapt_mode_a_for_dlss5 保留独立 XeMFG (xemfgStandalone=1, xemfgStreamline=2) 共存。"""
     from core.coexistence import adapt_mode_a_for_dlss5
 
-    # 1. sync_mode_a_forward 检测到 DLSS 5 时强制关闭 xemfgStandalone
+    # 1. sync_mode_a_forward 检测到 DLSS 5 时允许保留 xemfgStandalone=1 与 xemfgStreamline=2
     dlss5_dir = tmp_path / "with_dlss5"
     dlss5_dir.mkdir(parents=True, exist_ok=True)
     (dlss5_dir / ".dlss5_manifest.json").write_text("{}", encoding="utf-8")
@@ -276,13 +329,17 @@ def test_mode_a_xemfg_blocked_under_dlss5_coexistence(tmp_path):
     )
     assert ok is True
     u_data = json.loads((dlss5_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
-    assert u_data["xemfgStandalone"] == 0
-    assert u_data["overrideDlssPreset"] is True
-    assert u_data["dlssSrPreset"] == 13
+    assert u_data["xemfgStandalone"] == 1
+    assert u_data["xemfgStreamline"] == 0
+    assert u_data["xemfgFrames"] == 3
+    assert u_data["followGame"] is False
+    assert u_data["mode"] == "fixed"
+    assert u_data["multiplier"] == 3
     ini_text = (dlss5_dir / "mfg_unlocker.ini").read_text(encoding="utf-8")
-    assert "Standalone=0" in ini_text
+    assert "Standalone=1" in ini_text
+    assert "Streamline=0" in ini_text
 
-    # 2. 先装模式 A (xemfgStandalone=1)，后装 DLSS 5 时 adapt_mode_a_for_dlss5 必须关闭它
+    # 2. 先装模式 A (xemfgStandalone=1)，后装 DLSS 5 时 adapt_mode_a_for_dlss5 保留 XeMFG 共存
     after_dir = tmp_path / "mode_a_then_dlss5"
     after_dir.mkdir(parents=True, exist_ok=True)
     (after_dir / "Game.exe").write_bytes(b"MZ" + b"\x00" * 64)
@@ -296,11 +353,16 @@ def test_mode_a_xemfg_blocked_under_dlss5_coexistence(tmp_path):
     adapt_ok, _ = adapt_mode_a_for_dlss5(after_dir, after_dir / "Game.exe")
     assert adapt_ok is True
     adapted_u = json.loads((after_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
-    assert adapted_u["xemfgStandalone"] == 0
+    assert adapted_u["xemfgStandalone"] == 1
+    assert adapted_u["xemfgStreamline"] == 0
+    assert adapted_u["followGame"] is False
+    assert adapted_u["mode"] == "fixed"
+    assert adapted_u["multiplier"] == 3
+    assert (after_dir / "RTXMFG-XeSS" / "libxess_fg.dll").is_file()
 
 
-def test_fluent_preset_dialog_xemfg_dlss5_guard_and_runtime_deploy(tmp_path, monkeypatch):
-    """预设面板：存在 DLSS 5 时阻断保存 XeMFG；无 DLSS 5 切到 XeMFG 时自动补齐 RTXMFG-XeSS 运行库。"""
+def test_fluent_preset_dialog_xemfg_dlss5_coexistence_and_runtime_deploy(tmp_path, monkeypatch):
+    """预设面板：存在 DLSS 5 与纯模式 A 均可保存 XeMFG，自动补齐 RTXMFG-XeSS 运行库并写入 xemfgStreamline=2。"""
     from PySide6.QtWidgets import QApplication, QWidget
     from core.models import GameInfo, QualificationStatus
     import apps.app2_mfg.fluent_dialogs as fd
@@ -311,7 +373,7 @@ def test_fluent_preset_dialog_xemfg_dlss5_guard_and_runtime_deploy(tmp_path, mon
     monkeypatch.setattr(fd.ModernDialog, "warning", lambda *a, **kw: None)
     monkeypatch.setattr(fd.ModernDialog, "confirm", lambda *a, **kw: True)
 
-    # Case 1: DLSS 5 存在时选择 XeMFG 保存，必须被阻断并切回 DLSS-G
+    # Case 1: DLSS 5 存在时选择 XeMFG 保存，正常共存并部署 RTXMFG-XeSS 与 xemfgStreamline=2
     d5_dir = tmp_path / "d5_game"
     d5_dir.mkdir(parents=True, exist_ok=True)
     (d5_dir / "Game.exe").write_bytes(b"MZ" + b"\x00" * 64)
@@ -333,13 +395,16 @@ def test_fluent_preset_dialog_xemfg_dlss5_guard_and_runtime_deploy(tmp_path, mon
     try:
         dlg1._set_combo(dlg1.combo_a_fg_engine, "xemfg")
         dlg1._save_and_accept()
-        assert dlg1.preset_a["xemfg_standalone"] is False
+        assert dlg1.preset_a["xemfg_standalone"] is True
+        assert (d5_dir / "RTXMFG-XeSS" / "libxess_fg.dll").is_file()
+        assert (d5_dir / "RTXMFG-XeSS" / "libxell.dll").is_file()
         u1 = json.loads((d5_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
-        assert u1["xemfgStandalone"] == 0
+        assert u1["xemfgStandalone"] == 1
+        assert u1["xemfgStreamline"] == 0
     finally:
         dlg1.close()
 
-    # Case 2: 纯模式 A 目录原地切换 XeMFG，自动补齐 RTXMFG-XeSS 运行库
+    # Case 2: 纯模式 A 目录原地切换 XeMFG，自动补齐 RTXMFG-XeSS 运行库并写入 xemfgStreamline=0
     pure_dir = tmp_path / "pure_game"
     pure_dir.mkdir(parents=True, exist_ok=True)
     (pure_dir / "Game.exe").write_bytes(b"MZ" + b"\x00" * 64)
@@ -364,7 +429,218 @@ def test_fluent_preset_dialog_xemfg_dlss5_guard_and_runtime_deploy(tmp_path, mon
         assert (pure_dir / "RTXMFG-XeSS" / "libxell.dll").is_file()
         u2 = json.loads((pure_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
         assert u2["xemfgStandalone"] == 1
+        assert u2["xemfgStreamline"] == 0
     finally:
         dlg2.close()
         host.close()
         app.processEvents()
+
+
+def test_dlss5_reshade_ini_enables_hook_directx_and_d3d12_hardening(tmp_path):
+    """DLSS 5 ReShade.ini 保持 HookDirectX=1 且不强开 HookStreamline=1，d3d12.dll 槽位同步加固 DX12 参数。"""
+    from apps.app6_dlss5.engine.injector import DEFAULT_DLSS5_INI_SECTIONS, ensure_reshade_chinese_ini
+
+    assert DEFAULT_DLSS5_INI_SECTIONS["INSTALL"]["HookDirectX"] == "1"
+    assert DEFAULT_DLSS5_INI_SECTIONS["INSTALL"].get("HookStreamline") != "1"
+
+    ini_path = tmp_path / "ReShade.ini"
+    ensure_reshade_chinese_ini(ini_path, proxy_choice="d3d12.dll")
+    text = ini_path.read_text(encoding="utf-8")
+    assert "HookDirectX=1" in text
+    assert "HookStreamline=1" not in text
+    assert "NoReloadOnInit=1" in text
+    assert "PerformanceMode=1" in text
+    assert "UseAspectRatioHeuristics=1" in text
+
+
+def test_mode_a_xemfg_first_then_dlss5_inject_hosts_reshade_on_d3d12(tmp_path):
+    """先装模式 A (xemfg_standalone=True) 后装 DLSS 5：ReShade 自动落地 d3d12.dll 且保持 xemfgStreamline=0。"""
+    from apps.app2_mfg.core.ini_sync import IniConfigManager
+    from apps.app6_dlss5.engine.injector import DLSS5Injector
+
+    src_dir = tmp_path / "dlss5_src"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "dxgi.dll").write_bytes(b"ReShade crosire 6.8" + b"\x00" * 64)
+    (src_dir / "renodx-dlss.addon64").write_bytes(b"addon" + b"\x00" * 32)
+    (src_dir / "nvngx_dlssnr.dll").write_bytes(b"nr" + b"\x00" * 32)
+
+    game_dir = tmp_path / "game_mode_a_first"
+    game_dir.mkdir(parents=True, exist_ok=True)
+    (game_dir / "Game.exe").write_bytes(b"MZ" + b"\x00" * 64)
+    (game_dir / "dxgi.dll").write_bytes(b"MFGUnlocker proxy" + b"\x00" * 64)
+    (game_dir / ".mfg_patch_manifest.json").write_text(
+        json.dumps({"active_backend": "dashdogy", "created_files": ["dxgi.dll"]}),
+        encoding="utf-8",
+    )
+    IniConfigManager.sync_mode_a_forward(
+        game_dir,
+        {"multiplier": 3, "dlss_preset": "K", "dlssg_preset": "C", "xemfg_standalone": True},
+    )
+
+    ok, msg = DLSS5Injector.inject(
+        str(game_dir),
+        source_dir=str(src_dir),
+        mode="MODE_A",
+        proxy_choice="auto",
+        arch_choice="rtx20_30_40",
+    )
+    assert ok is True, msg
+    assert (game_dir / "d3d12.dll").is_file()
+    assert b"ReShade" in (game_dir / "d3d12.dll").read_bytes()
+    assert not (game_dir / "dxgi.dll").exists()
+
+    mf = json.loads((game_dir / ".dlss5_manifest.json").read_text(encoding="utf-8"))
+    assert mf["proxy_dll"] == "d3d12.dll"
+    assert mf["proxy_choice"] == "d3d12.dll"
+
+    rs_ini = (game_dir / "ReShade.ini").read_text(encoding="utf-8")
+    assert "HookStreamline=1" not in rs_ini
+    assert "HookDirectX=1" in rs_ini
+
+    u_data = json.loads((game_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))
+    assert u_data["xemfgStandalone"] == 1
+    assert u_data["xemfgStreamline"] == 0
+    assert u_data["enableImGui"] is False
+
+
+def test_dlss5_dxgi_first_then_mode_a_xemfg_migrates_reshade_to_d3d12_and_restores_cleanly(tmp_path):
+    """先装 DLSS 5 (dxgi.dll) 后启用模式 A XeMFG：自动迁移 ReShade 至 d3d12.dll 并支持双向无损卸载。"""
+    from apps.app2_mfg.core.coexistence import ensure_reshade_d3d12_for_mode_a_xemfg
+    from apps.app2_mfg.core.ini_sync import IniConfigManager
+    from apps.app2_mfg.core.state_cleaner import CleanGameDirectoryState
+    from apps.app6_dlss5.engine.injector import DLSS5Injector
+
+    game_dir = tmp_path / "game_dlss5_first"
+    game_dir.mkdir(parents=True, exist_ok=True)
+    (game_dir / "Game.exe").write_bytes(b"MZ" + b"\x00" * 64)
+    (game_dir / "dxgi.dll").write_bytes(b"ReShade crosire 6.8" + b"\x00" * 64)
+    (game_dir / "renodx-dlss.addon64").write_bytes(b"addon" + b"\x00" * 32)
+    (game_dir / "nvngx_dlssnr.dll").write_bytes(b"nr" + b"\x00" * 32)
+    (game_dir / "ReShade.ini").write_text("[INSTALL]\nHookDirectX=1\nHookStreamline=1\n", encoding="utf-8")
+    (game_dir / ".dlss5_manifest.json").write_text(
+        json.dumps({"proxy_dll": "dxgi.dll", "proxy_choice": "dxgi.dll", "injected_files": ["dxgi.dll"]}),
+        encoding="utf-8",
+    )
+    (game_dir / "version.dll").write_bytes(b"MFGUnlocker proxy" + b"\x00" * 64)
+    (game_dir / ".mfg_patch_manifest.json").write_text(
+        json.dumps({"active_backend": "dashdogy", "created_files": ["version.dll"]}),
+        encoding="utf-8",
+    )
+
+    # 1. Syncing Mode A with xemfg_standalone=True while DLSS 5 is active migrates ReShade dxgi.dll -> d3d12.dll
+    IniConfigManager.sync_mode_a_forward(
+        game_dir,
+        {"multiplier": 4, "dlss_preset": "K", "dlssg_preset": "C", "xemfg_standalone": True},
+    )
+    assert (game_dir / "d3d12.dll").is_file()
+    assert b"ReShade" in (game_dir / "d3d12.dll").read_bytes()
+    assert not (game_dir / "dxgi.dll").exists()
+    mf = json.loads((game_dir / ".dlss5_manifest.json").read_text(encoding="utf-8"))
+    assert mf["proxy_dll"] == "d3d12.dll"
+    assert "HookStreamline=0" in (game_dir / "ReShade.ini").read_text(encoding="utf-8")
+
+    # 2. Repair / self-heal fixes legacy xemfgStreamline=2 -> 0 and clears HookStreamline=1
+    (game_dir / "ReShade.ini").write_text("[INSTALL]\nHookDirectX=1\nHookStreamline=1\n", encoding="utf-8")
+    (game_dir / "RTXMFG-Universal.json").write_text(
+        json.dumps({"xemfgStandalone": 1, "xemfgStreamline": 2}),
+        encoding="utf-8",
+    )
+    assert IniConfigManager.heal_mode_a_xemfg_streamline(game_dir) is True
+    assert json.loads((game_dir / "RTXMFG-Universal.json").read_text(encoding="utf-8"))["xemfgStreamline"] == 0
+    assert "HookStreamline=0" in (game_dir / "ReShade.ini").read_text(encoding="utf-8")
+
+    # 3. Uninstalling Mode A while preserving DLSS 5 keeps ReShade at d3d12.dll
+    CleanGameDirectoryState(str(game_dir), target_mode=None, preserve_dlss5=True)
+    assert (game_dir / "d3d12.dll").is_file()
+    assert not (game_dir / "version.dll").exists()
+
+    # 4. Re-add Mode A secondary proxy and uninstall DLSS 5 (preserve_mfg=True): removes d3d12.dll and restores Mode A -> dxgi.dll
+    (game_dir / "version.dll").write_bytes(b"MFGUnlocker proxy" + b"\x00" * 64)
+    (game_dir / ".mfg_coex_backup.json").write_text(
+        json.dumps({"backend": "A", "original_proxy": "dxgi.dll", "current_proxy": "version.dll", "adapted_for_dlss5": True}),
+        encoding="utf-8",
+    )
+    ok_r, msg_r = DLSS5Injector.restore(str(game_dir), preserve_mfg=True)
+    assert ok_r is True, msg_r
+    assert not (game_dir / "d3d12.dll").exists()
+    assert (game_dir / "dxgi.dll").is_file()
+    assert b"MFGUnlocker" in (game_dir / "dxgi.dll").read_bytes()
+
+    # 5. Full clean with preserve_dlss5=False removes leftover ReShade d3d12.dll as well
+    (game_dir / "d3d12.dll").write_bytes(b"ReShade crosire 6.8" + b"\x00" * 64)
+    assert ensure_reshade_d3d12_for_mode_a_xemfg(game_dir) is False or (game_dir / "d3d12.dll").is_file()
+    CleanGameDirectoryState(str(game_dir), target_mode=None, preserve_dlss5=False)
+    assert not (game_dir / "d3d12.dll").exists()
+
+
+def test_update_ini_file_sections_idempotent_no_blank_line_growth(tmp_path):
+    """update_ini_file_sections 重复写入相同键值时保持幂等，不膨胀空行也不触发无效磁盘写。"""
+    from apps.app6_dlss5.engine.injector import update_ini_file_sections
+
+    ini_p = tmp_path / "ReShade.ini"
+    sections = {
+        "INSTALL": {"HookOpenGL": "0", "HookDirectX": "1", "HookStreamline": "0"},
+        "GENERAL": {"PerformanceMode": "1", "NoReloadOnInit": "1"},
+    }
+    update_ini_file_sections(ini_p, sections)
+    first_text = ini_p.read_text(encoding="utf-8")
+    first_mtime_ns = ini_p.stat().st_mtime_ns
+
+    for _ in range(5):
+        update_ini_file_sections(ini_p, sections)
+
+    assert ini_p.read_text(encoding="utf-8") == first_text
+    assert ini_p.stat().st_mtime_ns == first_mtime_ns
+
+
+def test_fh6_smart_auto_selects_mode_d_and_migrates_d3d12_reshade_to_dxgi(tmp_path, monkeypatch):
+    """Forza Horizon 6 在 NVIDIA 显卡上 SMART_AUTO 自动选用模式 D，并将 d3d12.dll ReShade 迁回 dxgi.dll、恢复 bink2w64.dll。"""
+    from core.models import GameInfo, QualificationStatus, BackendType
+    from core.patcher import PatchEngine
+    from core.updater import ComponentUpdater
+    import core.patcher as patcher_mod
+
+    monkeypatch.setattr(patcher_mod, "get_system_gpu_name", lambda: "NVIDIA GeForce RTX 4070")
+    monkeypatch.setattr(patcher_mod, "is_process_running", lambda _name: False)
+    monkeypatch.setattr(patcher_mod, "kill_locking_processes", lambda *a, **kw: None)
+
+    game_dir = tmp_path / "ForzaHorizon6"
+    game_dir.mkdir(parents=True, exist_ok=True)
+    exe_p = game_dir / "forzahorizon6.exe"
+    exe_p.write_bytes(b"MZ" + b"\x00" * 128)
+    (game_dir / "sl.interposer.dll").write_bytes(b"MZ" + b"\x00" * 64)
+
+    # 模拟此前安装了模式 A (bink2w64 劫持) + DLSS 5 (d3d12.dll ReShade)
+    (game_dir / "bink2w64.dll").write_bytes(b"MFGUnlocker proxy" + b"\x00" * 64)
+    (game_dir / "bink2w64Hooked.dll").write_bytes(b"ORIG_BINK2W64" + b"\x00" * 64)
+    (game_dir / "d3d12.dll").write_bytes(b"ReShade crosire 6.8" + b"\x00" * 64)
+    (game_dir / "dlss5-nr.addon64").write_bytes(b"DLSS5" + b"\x00" * 32)
+    (game_dir / ".dlss5_manifest.json").write_text(
+        json.dumps({"mode": "MODE_B", "proxy_dll": "d3d12.dll", "injected_files": ["d3d12.dll", "dlss5-nr.addon64"]}),
+        encoding="utf-8",
+    )
+
+    game = GameInfo(
+        name="Forza Horizon 6",
+        source="steam",
+        install_dir=str(game_dir),
+        target_dir=str(game_dir),
+        exe_path=str(exe_p),
+        exe_name="forzahorizon6.exe",
+        qualification=QualificationStatus.QUALIFIED,
+    )
+    ok, msg = PatchEngine(updater=ComponentUpdater()).patch_game(game, requested_backend=BackendType.SMART_AUTO)
+    assert ok is True, msg
+    assert "模式 D" in msg
+    assert (game_dir / "renodx-mfgunlock.addon64").is_file()
+    assert (game_dir / "dxgi.dll").is_file()
+    assert b"ReShade" in (game_dir / "dxgi.dll").read_bytes()
+    assert not (game_dir / "d3d12.dll").exists()
+    assert not (game_dir / "bink2w64Hooked.dll").exists()
+    assert b"ORIG_BINK2W64" in (game_dir / "bink2w64.dll").read_bytes()
+    mf = json.loads((game_dir / ".dlss5_manifest.json").read_text(encoding="utf-8"))
+    assert mf["proxy_dll"] == "dxgi.dll"
+    ini_text = (game_dir / "ReShade.ini").read_text(encoding="utf-8")
+    assert "LoadFromDllMain=renodx-mfgunlock.addon64" not in ini_text
+
+

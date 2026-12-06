@@ -160,6 +160,18 @@ class PatchEngine:
                 # MFG Unlocker 1.7.1 起，AMD 显卡通过 XeSS 多帧生成（XeMFG standalone）
                 # 使用模式 A；这里把模式 A 的出厂预设切成 XeMFG 内核。
                 self._ensure_amd_xemfg_default()
+            else:
+                # 实机验证：Forza Horizon 6 (forzahorizon6.exe) 存在主程序 IAT 反篡改校验，
+                # MFGUnlocker.dll (模式 A) 无论挂载在 bink2w64/version/dxgi 均会在 ~24s 静默退出；
+                # 模式 D (renodx-mfgunlock.addon64) 走纯 ReShade 插件底座且支持与 DLSS 5 共存稳定运行。
+                try:
+                    from core.coexistence import is_fh6_environment
+                    if is_fh6_environment(game.target_dir, game.exe_path):
+                        _mode_d_addon = self.updater.get_latest_cached_file(BackendType.RESHADE_ADDON)
+                        if _mode_d_addon and os.path.exists(_mode_d_addon):
+                            active_backend = BackendType.RESHADE_ADDON
+                except Exception:
+                    pass
 
         backend_str = active_backend.value if hasattr(active_backend, "value") else str(active_backend)
 
@@ -334,10 +346,6 @@ class PatchEngine:
                     from core.optiscaler_config import load_mode_a_preset, get_mode_a_preset_summary
                     from core.ini_sync import IniConfigManager
                     preset_a = dict(load_mode_a_preset())
-                    xemfg_disabled_for_dlss5 = False
-                    if has_dlss5 and preset_a.get("xemfg_standalone"):
-                        preset_a["xemfg_standalone"] = False
-                        xemfg_disabled_for_dlss5 = True
                     summary_a = get_mode_a_preset_summary(preset_a)
                     IniConfigManager.sync_mode_a_forward(game.target_dir, preset_a)
                     callout = (
@@ -346,12 +354,11 @@ class PatchEngine:
                         f"✨ 核心插帧代理已挂载至【{target_proxy}】\n"
                         f"✨ 已自动写入模式 A 预设: {summary_a}"
                     )
-                    if xemfg_disabled_for_dlss5:
-                        callout += "\n⚠️ 检测到当前目录已安装 DLSS 5，已自动关闭互斥的 XeSS/XeMFG 独立插帧以防止闪退。"
-                    elif preset_a.get("xemfg_standalone"):
+                    if preset_a.get("xemfg_standalone"):
                         callout += (
                             "\n⚠️ 已启用 XeSS/XeMFG 内核：进游戏请开启【DLSS 帧生成】并提供输入，"
                             "同时务必关闭游戏自带的【XeSS / FSR 帧生成】，否则会因无输入或交换链冲突闪退！"
+                            "\n💡 提示：如需在游戏内实时切换 2x~6x 倍率，请保持工具箱常驻后台运行。"
                         )
                 except Exception:
                     callout = "在游戏画质设置中开启【DLSS 帧生成】(进游戏按【Backspace】呼出菜单)"
@@ -520,8 +527,6 @@ class PatchEngine:
             from core.optiscaler_config import load_mode_a_preset
             from core.ini_sync import IniConfigManager
             preset_a = dict(load_mode_a_preset())
-            if has_dlss5 and preset_a.get("xemfg_standalone"):
-                preset_a["xemfg_standalone"] = False
             IniConfigManager.sync_mode_a_forward(target_dir, preset_a)
             for ini_file in ["RTX40MFG-UI.ini", "RTXMFG-UI.ini", "mfg_unlocker.ini", "RTXMFG-Universal.json"]:
                 if os.path.exists(os.path.join(target_dir, ini_file)) and ini_file not in manifest.created_files:
@@ -845,6 +850,21 @@ class PatchEngine:
         if os.path.isdir(dlssg_sm86_dir):
             shutil.rmtree(dlssg_sm86_dir, ignore_errors=True)
 
+        # Restore original bink2w64.dll if Mode A previously used bink2w64 hook
+        bink_hooked = os.path.join(target_dir, "bink2w64Hooked.dll")
+        bink_main = os.path.join(target_dir, "bink2w64.dll")
+        if os.path.exists(bink_hooked):
+            if os.path.exists(bink_main):
+                safe_force_remove(bink_main)
+            try:
+                os.rename(bink_hooked, bink_main)
+            except Exception:
+                try:
+                    shutil.copy2(bink_hooked, bink_main)
+                    safe_force_remove(bink_hooked)
+                except Exception:
+                    pass
+
         # Also purge any leftover injected proxies (OptiScaler / dashdogy / dlssg_sm86)
         # that would collide with Mode D or override NVIDIA App DLSS-G model presets.
         from core.state_cleaner import is_injected_proxy_dll
@@ -855,12 +875,41 @@ class PatchEngine:
 
         existing_files = {f.lower() for f in os.listdir(target_dir)}
         dxgi_path = os.path.join(target_dir, "dxgi.dll")
+        d3d12_path = os.path.join(target_dir, "d3d12.dll")
 
         # Step 1: dxgi.dll conflict detection and migration
         has_dlss5 = is_dlss5_present(target_dir)
         need_deploy_reshade = True
         if has_dlss5:
             # DLSS 5 Coexistence: Directly reuse DLSS 5's ReShade 6.8 dxgi.dll!
+            # If DLSS 5 ReShade was previously migrated to d3d12.dll for Mode A XeMFG,
+            # move it cleanly back to dxgi.dll so Mode D never runs dual ReShade hosts.
+            if "d3d12.dll" in existing_files and self._is_reshade_dll(d3d12_path):
+                if "dxgi.dll" in existing_files and self._is_reshade_dll(dxgi_path):
+                    safe_force_remove(d3d12_path)
+                    existing_files.discard("d3d12.dll")
+                elif "dxgi.dll" not in existing_files:
+                    try:
+                        os.rename(d3d12_path, dxgi_path)
+                    except Exception:
+                        shutil.copy2(d3d12_path, dxgi_path)
+                        safe_force_remove(d3d12_path)
+                    existing_files.discard("d3d12.dll")
+                    existing_files.add("dxgi.dll")
+                mf_p = Path(target_dir) / ".dlss5_manifest.json"
+                if mf_p.is_file():
+                    try:
+                        mf_data = json.loads(mf_p.read_text(encoding="utf-8"))
+                        if isinstance(mf_data, dict):
+                            mf_data["proxy_dll"] = "dxgi.dll"
+                            mf_data["proxy_choice"] = "dxgi.dll"
+                            inj = list(mf_data.get("injected_files") or [])
+                            mf_data["injected_files"] = [
+                                "dxgi.dll" if str(x).lower() == "d3d12.dll" else x for x in inj
+                            ]
+                            mf_p.write_text(json.dumps(mf_data, indent=2, ensure_ascii=False), encoding="utf-8")
+                    except Exception:
+                        pass
             if "dxgi.dll" in existing_files and self._is_reshade_dll(dxgi_path):
                 need_deploy_reshade = False
             else:

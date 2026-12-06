@@ -1207,6 +1207,7 @@ def update_ini_file_sections(ini_path: Path, sections: Dict[str, Dict[str, str]]
             parsed_sections[current_sec].append((line, key, val))
 
     # Apply updates
+    changed = False
     for sec_name, kv_dict in sections.items():
         matched_sec = None
         for existing_sec in section_order:
@@ -1217,29 +1218,45 @@ def update_ini_file_sections(ini_path: Path, sections: Dict[str, Dict[str, str]]
         if matched_sec is None:
             section_order.append(sec_name)
             parsed_sections[sec_name] = [(f"{k}={v}", k, v) for k, v in kv_dict.items()]
+            changed = True
         else:
             sec_items = parsed_sections[matched_sec]
             for k, v in kv_dict.items():
                 k_lower = k.lower()
+                v_str = str(v)
                 matching_indices = [idx for idx, item in enumerate(sec_items) if item[1].lower() == k_lower]
                 if matching_indices:
                     first_idx = matching_indices[0]
-                    sec_items[first_idx] = (f"{k}={v}", k, v)
-                    for dup_idx in reversed(matching_indices[1:]):
-                        sec_items.pop(dup_idx)
+                    new_line = f"{k}={v_str}"
+                    if sec_items[first_idx][0] != new_line or sec_items[first_idx][2] != v_str or len(matching_indices) > 1:
+                        sec_items[first_idx] = (new_line, k, v_str)
+                        for dup_idx in reversed(matching_indices[1:]):
+                            sec_items.pop(dup_idx)
+                        changed = True
                 else:
-                    sec_items.append((f"{k}={v}", k, v))
+                    sec_items.append((f"{k}={v_str}", k, v_str))
+                    changed = True
+
+    if not changed:
+        return
 
     out_lines = []
     for sec in section_order:
         if sec:
             out_lines.append(f"[{sec}]")
-        for item in parsed_sections[sec]:
+        items = list(parsed_sections[sec])
+        while items and not items[-1][0].strip():
+            items.pop()
+        for item in items:
             out_lines.append(item[0])
         out_lines.append("")
 
+    new_text = "\n".join(out_lines).strip() + "\n"
+    if new_text == content.replace("\r\n", "\n"):
+        return
+
     try:
-        ini_path.write_text("\n".join(out_lines).strip() + "\n", encoding="utf-8")
+        ini_path.write_text(new_text, encoding="utf-8")
     except Exception:
         pass
 
@@ -1591,6 +1608,28 @@ class DLSS5Injector:
         else:
             chosen_proxy = proxy_req
 
+        # Coexistence with Mode A standalone XeMFG:
+        # Host ReShade on d3d12.dll (with HookDirectX=1 & HookStreamline=0) instead of dxgi.dll
+        # so winmm.dll (MFGUnlocker) and ReShade do not collide on sl.interposer.dll DXGI hooks.
+        if (not proxy_req or proxy_req.lower() in ("auto", "dxgi.dll")) and chosen_proxy.lower() == "dxgi.dll":
+            _early_mode_d = (td / "renodx-mfgunlock.addon64").exists()
+            _early_mode_b = (not _early_mode_d) and ((td / "OptiScaler.ini").exists() or (td / "OptiScaler.dll").exists())
+            _early_mode_a = (not _early_mode_d) and (not _early_mode_b) and (
+                (td / "RTXMFG-Universal.json").exists()
+                or (td / "mfg_unlocker.ini").exists()
+                or (td / "MFGUnlocker.dll").exists()
+                or (td / "RTXMFG-UI.ini").exists()
+                or (td / "RTX40MFG-UI.ini").exists()
+                or (td / "RTXMFG-XeSS").exists()
+            )
+            if _early_mode_a:
+                try:
+                    from apps.app2_mfg.core.coexistence import is_mode_a_xemfg_standalone
+                    if is_mode_a_xemfg_standalone(td):
+                        chosen_proxy = "d3d12.dll"
+                except Exception:
+                    pass
+
         # Clean up previously recorded proxy DLL if user switched proxy slot name
         prev_backed_up = dict(prev_manifest.get("backed_up_files") or {})
         prev_proxy = str(prev_manifest.get("proxy_dll") or prev_manifest.get("proxy_choice") or "").strip()
@@ -1707,7 +1746,10 @@ class DLSS5Injector:
         if proxy_dest.exists() and is_clean_install:
             bak_proxy = backup_dir / chosen_proxy
             if not bak_proxy.exists():
-                if not is_reshade_dll_file(str(proxy_dest)) and not is_optiscaler_dll_file(str(proxy_dest)):
+                from apps.app2_mfg.core.state_cleaner import is_dashdogy_dll_file
+                if (not is_reshade_dll_file(str(proxy_dest))
+                        and not is_optiscaler_dll_file(str(proxy_dest))
+                        and not is_dashdogy_dll_file(str(proxy_dest))):
                     try:
                         shutil.copy2(proxy_dest, bak_proxy)
                         manifest_data["backed_up_files"][chosen_proxy] = str(bak_proxy)
@@ -2188,11 +2230,18 @@ class DLSS5Injector:
             )
         elif has_mode_a:
             slot_text = coex_slot or "次级槽位"
-            coex_lines = (
-                f"\n🛡【与多帧生成模式 A 共存】已自动完成双通道隔离：\n"
-                f"  • dxgi.dll 锁定为 DLSS 5 的 ReShade 底座，MFGUnlocker 代理已挂载至 {slot_text}；\n"
-                f"  • 进游戏开启【DLSS 帧生成】即可与 DLSS 5 并行生效。\n"
-            )
+            if str(chosen_proxy).lower() == "d3d12.dll":
+                coex_lines = (
+                    f"\n🛡【与多帧生成模式 A (独立 XeMFG) 共存】已自动完成架构隔离：\n"
+                    f"  • ReShade 渲染底座已挂载至 d3d12.dll，避开 dxgi.dll 与 {slot_text} 的 Streamline 钩子冲突；\n"
+                    f"  • MFGUnlocker 代理已挂载至 {slot_text}（Streamline=0 路由），可与 DLSS 5 面板同时生效。\n"
+                )
+            else:
+                coex_lines = (
+                    f"\n🛡【与多帧生成模式 A 共存】已自动完成双通道隔离：\n"
+                    f"  • dxgi.dll 锁定为 DLSS 5 的 ReShade 底座，MFGUnlocker 代理已挂载至 {slot_text}；\n"
+                    f"  • 进游戏开启【DLSS 帧生成】即可与 DLSS 5 并行生效。\n"
+                )
         elif has_mode_d:
             coex_lines = (
                 f"\n🛡【与多帧生成模式 D 共存】已启用 ReShade 同底座双插件共存：\n"

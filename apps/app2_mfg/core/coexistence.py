@@ -1034,6 +1034,176 @@ def is_mode_d_present(target_dir: os.PathLike | str) -> bool:
     return False
 
 
+def is_mode_a_xemfg_standalone(target_dir: os.PathLike | str) -> bool:
+    """Return True if Mode A has standalone XeMFG enabled."""
+    td = Path(target_dir)
+    if not td.is_dir():
+        return False
+
+    univ_json = td / "RTXMFG-Universal.json"
+    if univ_json.is_file():
+        try:
+            import json
+            u_data = json.loads(univ_json.read_text(encoding="utf-8"))
+            if isinstance(u_data, dict):
+                if "xemfgStandalone" in u_data:
+                    return u_data.get("xemfgStandalone") in (1, True, "1", "true", "True")
+                sl = u_data.get("xemfgStreamline")
+                if sl is not None and str(sl).strip() == "2":
+                    return True
+        except Exception:
+            pass
+
+    for ini_name in ("RTXMFG-UI.ini", "mfg_unlocker.ini"):
+        ini_p = td / ini_name
+        if not ini_p.is_file():
+            continue
+        try:
+            in_xemfg = False
+            for raw_line in ini_p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                line = raw_line.strip()
+                if not line or line.startswith(";") or line.startswith("#"):
+                    continue
+                if line.startswith("[") and line.endswith("]"):
+                    in_xemfg = line[1:-1].strip().lower() == "xemfg"
+                    continue
+                if in_xemfg and "=" in line:
+                    k, v = line.split("=", 1)
+                    kl = k.strip().lower()
+                    vs = v.strip()
+                    if kl == "standalone":
+                        return vs in ("1", "true", "True")
+                    if kl == "streamline" and vs == "2":
+                        return True
+        except Exception:
+            pass
+    return False
+
+
+def ensure_reshade_d3d12_for_mode_a_xemfg(
+    target_dir: os.PathLike | str,
+    exe_path: Optional[os.PathLike | str] = None,
+) -> bool:
+    """Host DLSS 5 ReShade at `d3d12.dll` (with `HookStreamline=0`) when Mode A standalone XeMFG is active.
+
+    When Mode A (`MFGUnlocker` in `winmm.dll`) loads before `dxgi.dll` in Streamline 2 + DX12
+    games (e.g. Where Winds Meet), ReShade on `dxgi.dll` collides with `MFGUnlocker`'s early
+    `sl.interposer.dll!CreateDXGIFactory1` hook (`Unable to resolve hook` -> `0xC0000005` at `0x0`).
+    Hosting ReShade at `d3d12.dll` with `HookDirectX=1` and `HookStreamline=0` (alongside Mode A
+    `xemfgStreamline=0` / `streamline_provider_route`) eliminates the hook collision so both the
+    DLSS 5 overlay/NR pipeline and XeMFG work simultaneously.
+    """
+    td = Path(target_dir)
+    if not td.is_dir() or is_mode_d_present(td):
+        return False
+
+    dxgi_p = td / "dxgi.dll"
+    d3d12_p = td / "d3d12.dll"
+    manifest_p = td / ".dlss5_manifest.json"
+    has_reshade_dxgi = dxgi_p.is_file() and is_reshade_binary(dxgi_p)
+    has_reshade_d3d12 = d3d12_p.is_file() and is_reshade_binary(d3d12_p)
+    if not (has_reshade_dxgi or has_reshade_d3d12 or manifest_p.is_file()):
+        return False
+
+    migrated = False
+    backed_up_d3d12: Optional[str] = None
+    if has_reshade_dxgi:
+        if has_reshade_d3d12:
+            _remove(dxgi_p)
+            migrated = True
+        else:
+            if d3d12_p.is_file():
+                if is_dashdogy_binary(d3d12_p):
+                    ensure_dashdogy_proxy(td, exe_path)
+                    if d3d12_p.is_file() and is_dashdogy_binary(d3d12_p):
+                        _remove(d3d12_p)
+                else:
+                    try:
+                        bak_dir = td / ".dlss5_backup"
+                        bak_dir.mkdir(parents=True, exist_ok=True)
+                        bak_d3d12 = bak_dir / "d3d12.dll"
+                        if not bak_d3d12.exists():
+                            shutil.copy2(str(d3d12_p), str(bak_d3d12))
+                        backed_up_d3d12 = str(bak_d3d12)
+                    except Exception:
+                        pass
+            try:
+                _remove(d3d12_p)
+                shutil.move(str(dxgi_p), str(d3d12_p))
+                migrated = True
+            except Exception:
+                try:
+                    shutil.copy2(str(dxgi_p), str(d3d12_p))
+                    _remove(dxgi_p)
+                    migrated = True
+                except Exception:
+                    pass
+
+        if migrated and not dxgi_p.exists():
+            bak_dxgi = td / ".dlss5_backup" / "dxgi.dll"
+            if bak_dxgi.is_file() and not is_reshade_binary(bak_dxgi) and not is_dashdogy_binary(bak_dxgi):
+                try:
+                    shutil.copy2(str(bak_dxgi), str(dxgi_p))
+                except Exception:
+                    pass
+
+    if manifest_p.is_file() and (migrated or has_reshade_d3d12):
+        try:
+            import json
+            mf = json.loads(manifest_p.read_text(encoding="utf-8"))
+            if isinstance(mf, dict):
+                changed_mf = False
+                if str(mf.get("proxy_dll") or "").lower() != "d3d12.dll":
+                    mf["proxy_dll"] = "d3d12.dll"
+                    changed_mf = True
+                if str(mf.get("proxy_choice") or "").lower() != "d3d12.dll":
+                    mf["proxy_choice"] = "d3d12.dll"
+                    changed_mf = True
+                inj = list(mf.get("injected_files") or [])
+                new_inj = ["d3d12.dll" if str(x).lower() == "dxgi.dll" else x for x in inj]
+                if "d3d12.dll" not in [str(x).lower() for x in new_inj]:
+                    new_inj.append("d3d12.dll")
+                if new_inj != inj:
+                    mf["injected_files"] = new_inj
+                    changed_mf = True
+                if backed_up_d3d12:
+                    bak_map = dict(mf.get("backed_up_files") or {})
+                    if "d3d12.dll" not in bak_map:
+                        bak_map["d3d12.dll"] = backed_up_d3d12
+                        mf["backed_up_files"] = bak_map
+                        changed_mf = True
+                if changed_mf:
+                    manifest_p.write_text(json.dumps(mf, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+    ini_p = td / "ReShade.ini"
+    if ini_p.is_file() or migrated or has_reshade_d3d12:
+        try:
+            from apps.app6_dlss5.engine.injector import update_ini_file_sections
+            update_ini_file_sections(
+                ini_p,
+                {
+                    "INSTALL": {
+                        "HookOpenGL": "0",
+                        "HookDirectX": "1",
+                        "HookStreamline": "0",
+                    },
+                    "GENERAL": {
+                        "PerformanceMode": "1",
+                        "NoReloadOnInit": "1",
+                    },
+                    "DX12": {
+                        "UseAspectRatioHeuristics": "1",
+                    },
+                },
+            )
+        except Exception:
+            pass
+
+    return migrated
+
+
 def adapt_mode_a_for_dlss5(
     target_dir: os.PathLike | str,
     exe_path: Optional[os.PathLike | str] = None,
@@ -1056,9 +1226,15 @@ def adapt_mode_a_for_dlss5(
         cfg_a = IniConfigManager.read_mode_a_reverse(td) or load_mode_a_preset()
         if hasattr(cfg_a, "get"):
             cfg_a["sr_preset_managed_by"] = "dlss5"
-            # Standalone XeMFG collides with DLSS 5's ReShade dxgi.dll and NGX hooks.
-            cfg_a["xemfg_standalone"] = False
+        if cfg_a.get("xemfg_standalone") and not (td / "RTXMFG-XeSS" / "libxess_fg.dll").is_file():
+            try:
+                from apps.app2_mfg.core.patcher import ensure_mode_a_xess_runtimes
+                ensure_mode_a_xess_runtimes(str(td))
+            except Exception:
+                pass
         IniConfigManager.sync_mode_a_forward(td, cfg_a)
+        if cfg_a.get("xemfg_standalone"):
+            ensure_reshade_d3d12_for_mode_a_xemfg(td, exe_path)
     except Exception:
         pass
 
@@ -1211,8 +1387,10 @@ def restore_mode_a_from_dlss5(
     current_slot = detect_dashdogy_slot(td)
     dxgi_dest = td / "dxgi.dll"
 
-    if dxgi_dest.exists() and is_reshade_binary(dxgi_dest):
-        _remove(dxgi_dest)
+    for rs_name in ("dxgi.dll", "d3d12.dll"):
+        rs_p = td / rs_name
+        if rs_p.exists() and is_reshade_binary(rs_p):
+            _remove(rs_p)
 
     bink_hook = td / "bink2w64Hooked.dll"
     bink_orig = td / "bink2w64.dll"

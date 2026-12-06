@@ -355,6 +355,11 @@ class RollbackEngine:
                 if (is_reshade_dll_file(dxgi_p) or is_optiscaler_dll_file(dxgi_p)
                         or is_dashdogy_dll_file(dxgi_p)):
                     safe_force_remove(dxgi_p)
+            d3d12_p = os.path.join(target_dir, "d3d12.dll")
+            if "d3d12.dll" not in restored_originals and os.path.exists(d3d12_p):
+                if (is_reshade_dll_file(d3d12_p) or is_optiscaler_dll_file(d3d12_p)
+                        or is_dashdogy_dll_file(d3d12_p)):
+                    safe_force_remove(d3d12_p)
         else:
             # clean_all is False: if other addons exist (like DLSS 5 or user HDR mod), ensure a ReShade host exists
             if other_addons:

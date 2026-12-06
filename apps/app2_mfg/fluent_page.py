@@ -674,8 +674,14 @@ class MFGModulePage(DMModulePage):
     def _refresh_preset_summary(self) -> None:
         if not hasattr(self, "lbl_preset_summary"):
             return
+        mode_a_line = f"模式 A：{get_mode_a_preset_summary()}"
+        try:
+            if load_mode_a_preset().get("xemfg_standalone"):
+                mode_a_line += "（提示：游戏内实时切换 XeSS 倍率需保持工具箱常驻后台）"
+        except Exception:
+            pass
         self.lbl_preset_summary.setText(
-            f"模式 A：{get_mode_a_preset_summary()}\n"
+            f"{mode_a_line}\n"
             f"模式 B：{get_preset_summary()}\n"
             f"模式 C：{get_dlssg_sm86_preset_summary()}\n"
             f"模式 D：{get_reshade_preset_summary()}"

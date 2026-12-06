@@ -649,7 +649,11 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
             g1.addWidget(r_cb, r * 2 + 1, 1)
 
         v1.addLayout(g1)
-        hint = CaptionLabel("单代理 DLL 挂载（默认优先 dxgi.dll；与 DLSS 5 共存时自动避让至 version.dll），不篡改原版文件。", c1)
+        hint = CaptionLabel(
+            "单代理 DLL 挂载（默认优先 dxgi.dll；与 DLSS 5 共存时自动避让至 version.dll / winmm.dll，不篡改原版文件）。\n"
+            "💡 提示：模式 A 选用 XeSS / XeMFG 内核时，如需在游戏内实时切换 2x~6x 倍率，请保持工具箱常驻后台运行。",
+            c1,
+        )
         hint.setWordWrap(True)
         v1.addWidget(hint)
         lay.addWidget(c1)
@@ -1031,48 +1035,12 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
         self.preset_sm86 = self.preset_c
         self._sync_values_to_ui()
 
-    def _warn_xess_dlss5_conflict(self) -> None:
-        if not self.preset_a.get("xemfg_standalone"):
-            return
-        game = getattr(self, "game", None)
-        target = getattr(game, "target_dir", None) if game else None
-        if not target:
-            return
-        try:
-            from core.state_cleaner import is_dlss5_present
-            if not is_dlss5_present(Path(target)):
-                return
-        except Exception:
-            return
-        ModernDialog.warning(
-            self,
-            "XeSS 与 DLSS 5 不能同时注入",
-            "当前游戏目录里仍有 DLSS 5 神经重构，XeSS / XeMFG 与 DLSS 5 互斥。请先卸载其中一方。",
-            self.is_dark_mode,
-        )
-
     def _save_and_accept(self) -> None:
         self.preset_a["multiplier"] = self.combo_a_mult.currentData()
         self.preset_a["dlss_preset"] = self.combo_a_preset.currentData()
         self.preset_a["user_customized_dlss_preset"] = True
         self.preset_a["dlssg_preset"] = self.combo_a_dlssg_preset.currentData()
         want_xemfg = self.combo_a_fg_engine.currentData() == "xemfg"
-        if want_xemfg and self.game and getattr(self.game, "target_dir", None):
-            try:
-                from apps.app2_mfg.core.state_cleaner import is_dlss5_present
-                if is_dlss5_present(Path(self.game.target_dir)):
-                    ModernDialog.warning(
-                        self,
-                        "XeSS 与 DLSS 5 不能同时注入",
-                        "检测到当前游戏目录已部署 DLSS 5 神经重构。\n\n"
-                        "模式 A 的 XeSS / XeMFG 会直接接管 DXGI 交换链，与 DLSS 5 底座互斥且同时启用会直接闪退。\n"
-                        "已为您自动切换回 DLSS-G；若需使用 XeMFG，请先卸载 DLSS 5 或改用模式 B（OptiScaler）。",
-                        self.is_dark_mode,
-                    )
-                    self._set_combo(self.combo_a_fg_engine, "dlssg")
-                    want_xemfg = False
-            except Exception:
-                pass
         if want_xemfg:
             try:
                 is_amd = is_amd_gpu(getattr(self, "detected_gpu_name", None) or get_system_gpu_name())
@@ -1085,6 +1053,7 @@ class OptiScalerPresetDialog(FrostedMessageBoxBase):
                     "XeMFG 独立插帧（Intel XeSS Frame Generation）在 NVIDIA 显卡上属于实验性功能：\n\n"
                     "• 必须在游戏设置中开启【DLSS 帧生成】提供输入（未开启会因无输入直接闪退）；\n"
                     "• 必须关闭游戏自带的【XeSS 帧生成 / FSR 帧生成】（同时开启会争夺交换链导致闪退）；\n"
+                    "• 如需在游戏内实时切换 2x~6x 倍率，请保持工具箱常驻后台运行（400ms 自动同步倍率）；\n"
                     "• 工具箱会自动部署 RTXMFG-XeSS 运行库到游戏目录。\n\n"
                     "确定继续使用 XeSS / XeMFG 内核吗？",
                     self.is_dark_mode,

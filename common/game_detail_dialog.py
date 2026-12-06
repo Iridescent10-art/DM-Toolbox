@@ -1119,8 +1119,8 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
             )
         if active:
             self.lbl_dlss5_xemfg_warn.setText(
-                "⚠ 当前目录已开启「模式 A 独立 XeMFG」，其交换链直接接管会拦截 ReShade 呈现，"
-                "导致 DLSS 5 面板快捷键无法弹出。如需打开 DLSS 5 面板，请在模式 A 预设中切回原生 DLSS-G，或改用模式 B 共存。"
+                "ℹ 当前目录已开启「模式 A 独立 XeMFG」，可与 DLSS 5 共存运行（ReShade 自动挂载至 d3d12.dll）；"
+                "如需在游戏内实时切换 2x~6x 倍率，请保持工具箱常驻后台运行。"
             )
             self.lbl_dlss5_xemfg_warn.setVisible(True)
         else:
@@ -1142,8 +1142,8 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
         if ok:
             if xemfg_conflict:
                 msg = (
-                    f"{msg}（注意：当前目录已开启模式 A 独立 XeMFG，会拦截 ReShade "
-                    f"导致 DLSS 5 面板无法弹出，请先在模式 A 切回原生 DLSS-G）"
+                    f"{msg}（提示：当前目录已开启模式 A 独立 XeMFG，可与 DLSS 5 共存；"
+                    f"若游戏内 ReShade 面板未弹出，可先在本页调整 DLSS 5 参数）"
                 )
             elif (not self.opti_hk_row_widget.isHidden()) and self._opti_hotkey_vk == self._reshade_hotkey_vk:
                 msg = f"{msg}（提示：OptiScaler 与 ReShade 当前快捷键相同，共存建议错开键位）"
@@ -1485,13 +1485,13 @@ class GameDetailInjectDialog(FrostedMessageBoxBase):
         if self._is_mode_a_xemfg_standalone_active():
             if not ModernDialog.confirm(
                 self,
-                "模式 A 独立 XeMFG 与 DLSS 5 冲突",
+                "模式 A 独立 XeMFG 与 DLSS 5 共存提示",
                 "检测到当前游戏目录已开启「模式 A 独立 XeMFG」。\n"
-                "独立 XeMFG 直接接管 DXGI 交换链后会绕过 ReShade，导致游戏内无法按快捷键打开 DLSS 5 面板。\n\n"
-                "建议先在「配置倍率与超分预设」中将模式 A 切回原生 DLSS-G，或改用模式 B 共存。\n"
-                "是否仍要继续注入 DLSS 5？",
+                "独立 XeMFG 可与 DLSS 5 共存运行（工具箱会自动将 ReShade 挂载至 d3d12.dll）；"
+                "如需在游戏内实时切换 2x~6x 倍率，请保持工具箱常驻后台运行。\n\n"
+                "是否继续注入 DLSS 5？",
                 self.is_dark,
-                ok_text="仍要继续注入",
+                ok_text="继续注入",
                 cancel_text="取消",
             ):
                 return
