@@ -1,3 +1,23 @@
+# DM-Toolbox (DM工具箱) v4.2.3 · 笔记本双显卡小黑盒 GPU 生效修复 & 手动单选/多选显卡支持
+
+**彻底修复笔记本双显卡（如 Intel / AMD 核显 + RTX 3060 Laptop GPU）在小黑盒桌面版与加速器刷 GPU 不生效的问题，并在硬件配置大师「GPU 显存」页新增手动选择显卡（支持单选与多选）功能；本版本与 `v4.2.0` ~ `v4.2.2` 共享同一运行时，已安装用户可直接增量极速更新。**
+
+---
+
+### 本次更新内容
+
+1. **彻底修复笔记本双显卡（如 RTX 3060 Laptop GPU）小黑盒刷 GPU 不生效 (`apps/app1_hardware/heybox_helper_shim.cs` / `HeyboxHelperShim.exe` / `xiaoheihe_index.js` / `heybox_desktop_patch.py`)**
+   - 对齐小黑盒桌面版 `hardware.mjs` 独显优先排序规则：按 `ROOT\` / `SWD\` / `VMBUS\` 硬件 ID 与虚拟关键字过滤 `GameViewer` / `Zako` 等虚拟显示器，优先锁定真正的独立显卡（如 `VEN_10DE` / `RTX` / `GTX` / `RX` / `Arc A/B`）改写名称与显存，并显式写入 `isDiscrete: true` / `isIntegrated: false`，避免误改排在前面的核显导致小黑盒依然显示真实独显。
+   - 为小黑盒桌面版 `hardware-windows-helper.exe sensors` 长连接行流实现逐行流式转发与同步改写，消除旧版 `ReadToEnd()` 阻塞超时问题并保持实时显存容量与传感器一致。
+   - 同步修复旧版小黑盒加速器脚本 (`xiaoheihe_index.js`) 与扩展补丁 (`heybox_desktop_patch.py`)，不再写死只改 `gpus[0]`。
+2. **新增手动选择显卡（支持单选 / 多选） (`apps/app1_hardware/fluent_page.py` / `main_window.py` / `apply_config.ps1` / `heybox_helper_shim.cs`)**
+   - 在硬件配置大师「GPU 显存」页新增「生效目标显卡选择（支持手动单选 / 多选）」卡片，纯注册表毫秒级枚举本机全部物理 PCI 显卡，清晰标注 `[独显]` / `[核显]`、`VEN_xxxx&DEV_xxxx` 及显存容量，提供 **自动识别主独显 / 手动多选 / 仅选独显 / 全选 / 刷新列表** 一键切换。
+   - 注册表写入（`DirectX` / `Control\Video` / `Control\Class` / `Enum\PCI`）与小黑盒运行时拦截均按 `VEN_xxxx&DEV_xxxx` 精确匹配单张或多张已选显卡，同厂商双卡也可独立区分，且多次改名后仍可准确命中。
+3. **小黑盒桌面版 IFEO 拦截稳定性增强 (`apps/app1_hardware/heybox_helper_ifEO.py` / `main_window.py` / `fluent_page.py`)**
+   - 小黑盒运行占用文件时自动切换至独立 `slot_*` 目录部署 shim，避免覆盖报错；补充安装目录内置扩展回退扫描；非管理员运行时自动合并提权写入 IFEO，「刷新注入拦截器」按钮同步刷新桌面版 IFEO 并在界面展示实时拦截状态。
+
+---
+
 # DM-Toolbox (DM工具箱) v4.2.2 · 模式 A 独立 XeMFG 与 DLSS 5 共存 3x~6x 实机修复 & 地平线 6 共存优化
 
 **打通《燕云十六声》等 Streamline 2 + DX12 游戏中模式 A 独立 XeMFG 与 DLSS 5 的双轨共存并彻底解决 2x 倍率锁死问题（实机验证 3x~6x 生效且工具箱后台常驻可实时热切换倍率），同步为《极限竞速：地平线 6》接入智能优选模式 D 与 DLSS 5 同底座共存，并修复 `ReShade.ini` 后台空行膨胀问题；本版本与 `v4.2.0` / `v4.2.1` 共享同一运行时，已安装用户可直接增量极速更新。**

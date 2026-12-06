@@ -60,12 +60,82 @@ function __tbxDiskBytes(model) {
   if (m) return Math.round(Number(m[1]) * 1024 ** 3);
   return undefined;
 }
+function __tbxIsVirtualGpu(g) {
+  if (!g || typeof g !== 'object') return true;
+  if (g.isVirtual === true) return true;
+  const hwId = String(g.hardwareId || g.pnpDeviceId || '');
+  if (/^(?:ROOT|SWD|VMBUS)\\/i.test(hwId)) return true;
+  if (!String(g.name || '').trim()) return true;
+  const text = `${g.name || ''} ${g.vendor || ''}`.toLowerCase();
+  return /virtual|gameviewer|oray|parsec|spacedesk|sunlogin|mumu|basic render|remote display|indirect display|remote|mirror|idd|vmware|qxl|virtio|parallels|citrix|hyper-v|zako|vdd|sunshine|apollo/i.test(text);
+}
+function __tbxPickGpuIndex(gpus) {
+  if (!Array.isArray(gpus) || !gpus.length) return -1;
+  const norm = (s) => String(s || '').trim().toLowerCase().replace(/\((?:r|tm)\)|[®™]/g, '').replace(/^(?:nvidia|amd|ati|intel)\s+/, '').replace(/^geforce\s+/, '').replace(/\s+/g, ' ').trim();
+  const rank = (g) => {
+    if (g.isIntegrated === true || g.isDiscrete === false) return 0;
+    if (g.isDiscrete === true || g.isIntegrated === false) return 2;
+    const hwId = String(g.hardwareId || g.pnpDeviceId || '').toUpperCase();
+    const raw = String(g.name || '');
+    const n = norm(raw);
+    if (/^(?:rtx|gtx|gt)\s*\d|\b(?:quadro|tesla|nvs|mx\d{3})\b|\bradeon\s+(?:rx\s+(?:\d{3,4}\b|vega\s+(?:56|64)\b)|pro\s+w\d)|\barc\s+[ab]\d{3}\b|\biris\s+xe\s+max\b/i.test(n)) return 2;
+    if (hwId.includes('VEN_10DE') || /\b(?:nvidia|geforce)\b/i.test(raw)) return 2;
+    if (/\b(?:uhd|iris|integrated)\b|^(?:hd graphics|graphics)(?:\s|$)|\barc\s+(?:\d{3}[vt]|graphics)\b|^radeon\s+(?:graphics|vega\s+\d+|\d{3,4}m)(?:\s|$)/i.test(n)) return 0;
+    return 1;
+  };
+  let best = -1, bestRank = -1, bestMem = -1;
+  for (let i = 0; i < gpus.length; i++) {
+    const g = gpus[i];
+    if (__tbxIsVirtualGpu(g)) continue;
+    const r = rank(g);
+    const mem = Number(g.memoryBytes || g.memory_size || 0) || 0;
+    if (best < 0 || r > bestRank || (r === bestRank && mem > bestMem)) {
+      best = i; bestRank = r; bestMem = mem;
+    }
+  }
+  return best >= 0 ? best : 0;
+}
+function __tbxPickGpuIndices(gpus, cfg) {
+  if (!Array.isArray(gpus) || !gpus.length) return [];
+  const norm = (s) => String(s || '').trim().toLowerCase().replace(/\((?:r|tm)\)|[®™]/g, '').replace(/^(?:nvidia|amd|ati|intel)\s+/, '').replace(/^geforce\s+/, '').replace(/\s+/g, ' ').trim();
+  if (cfg && String(cfg.target_gpu_mode || '').toLowerCase() === 'manual' && Array.isArray(cfg.target_gpu_selections) && cfg.target_gpu_selections.length) {
+    const hits = [];
+    for (let i = 0; i < gpus.length; i++) {
+      const g = gpus[i];
+      if (__tbxIsVirtualGpu(g)) continue;
+      const hwId = String(g.hardwareId || g.pnpDeviceId || '').toUpperCase();
+      const hasPci = hwId.includes('VEN_') && hwId.includes('DEV_');
+      const gNorm = norm(g.name);
+      const matched = cfg.target_gpu_selections.some((sel) => {
+        const sObj = (sel && typeof sel === 'object') ? sel : { pnp_id: String(sel || ''), name: String(sel || '') };
+        const pm = String(sObj.pci_pair || sObj.pnp_id || '').match(/VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4}/i);
+        const pair = pm ? pm[0].toUpperCase() : '';
+        if (pair) {
+          if (hwId.includes(pair)) return true;
+          if (hasPci) return false;
+        }
+        const sNorm = norm(sObj.name);
+        return Boolean(sNorm && sNorm === gNorm);
+      });
+      if (matched) hits.push(i);
+    }
+    if (hits.length) return hits;
+  }
+  const idx = __tbxPickGpuIndex(gpus);
+  return idx >= 0 ? [idx] : [];
+}
 function __tbxApplyInventory(inv, cfg) {
   if (!inv || typeof inv !== 'object' || !cfg) return inv;
   const out = { ...inv };
   if (cfg.cpu_model && out.cpu) out.cpu = { ...out.cpu, name: String(cfg.cpu_model) };
-  if (Array.isArray(out.gpus) && out.gpus.length && cfg.gpu_model) {
-    out.gpus = out.gpus.map((g, i) => i === 0 ? { ...g, name: String(cfg.gpu_model), ...(__tbxBytes(cfg.gpu_vram_gb) ? { memoryBytes: __tbxBytes(cfg.gpu_vram_gb) } : {}) } : g);
+  if (Array.isArray(out.gpus) && out.gpus.length && (cfg.gpu_model || cfg.gpu_vram_gb)) {
+    const targetIndices = __tbxPickGpuIndices(out.gpus, cfg);
+    const hitSet = new Set(targetIndices);
+    out.gpus = out.gpus.map((g, i) => hitSet.has(i) ? { ...g, ...(cfg.gpu_model ? { name: String(cfg.gpu_model), isDiscrete: true, isIntegrated: false } : {}), ...(__tbxBytes(cfg.gpu_vram_gb) ? { memoryBytes: __tbxBytes(cfg.gpu_vram_gb) } : {}) } : g);
+    if (targetIndices.length && targetIndices[0] > 0) {
+      const picked = out.gpus.splice(targetIndices[0], 1)[0];
+      out.gpus.unshift(picked);
+    }
   }
   if (out.memory && (cfg.memory_size_gb || cfg.memory_vendor || cfg.memory_clock_mhz || cfg.memory_type)) {
     const mem = { ...out.memory };
@@ -99,8 +169,14 @@ function __tbxApplyReport(rep, cfg) {
     if (cfg.memory_type) mem.type_name = String(cfg.memory_type);
     out.memory = mem;
   }
-  if (Array.isArray(out.gpus) && out.gpus.length) {
-    out.gpus = out.gpus.map((g, i) => i === 0 ? { ...g, ...(cfg.gpu_model ? { name: String(cfg.gpu_model) } : {}), ...(__tbxNum(cfg.gpu_vram_gb) ? { memory_size: __tbxNum(cfg.gpu_vram_gb) } : {}) } : g);
+  if (Array.isArray(out.gpus) && out.gpus.length && (cfg.gpu_model || cfg.gpu_vram_gb)) {
+    const targetIndices = __tbxPickGpuIndices(out.gpus, cfg);
+    const hitSet = new Set(targetIndices);
+    out.gpus = out.gpus.map((g, i) => hitSet.has(i) ? { ...g, ...(cfg.gpu_model ? { name: String(cfg.gpu_model) } : {}), ...(__tbxNum(cfg.gpu_vram_gb) ? { memory_size: __tbxNum(cfg.gpu_vram_gb) * 1024 } : {}) } : g);
+    if (targetIndices.length && targetIndices[0] > 0) {
+      const picked = out.gpus.splice(targetIndices[0], 1)[0];
+      out.gpus.unshift(picked);
+    }
   }
   if (Array.isArray(out.disks) && out.disks.length && cfg.disk_model) {
     const size = __tbxDiskBytes(cfg.disk_model);

@@ -507,6 +507,32 @@ def patch_xiaoheihe_webapp(base_dir=None):
                 pass
 
 
+def _install_heybox_ifeo_with_elevation(base_dir=None):
+    """安装/刷新小黑盒桌面版（HeyboxDesktop 2.x）IFEO 运行时拦截，非管理员自动走提权写入。"""
+    try:
+        from heybox_helper_ifEO import (
+            install_ifEO,
+            prepare_shim_files,
+            build_ifeo_reg_add_cmd,
+            ifEO_status,
+        )
+    except Exception:
+        return ""
+
+    extra = [base_dir] if base_dir else None
+    msg = install_ifEO(extra_dirs=extra)
+    if "没有管理员权限" in msg:
+        shim_exe, err = prepare_shim_files(extra_dirs=extra)
+        if shim_exe is not None:
+            run_elevated_batch("@echo off\n" + build_ifeo_reg_add_cmd(shim_exe) + "\n")
+            st = ifEO_status()
+            if st.startswith("运行中"):
+                return f"已启用运行时拦截: {shim_exe}"
+        elif err:
+            return err
+    return msg
+
+
 def apply_xiaoheihe_hook(base_dir=None):
     template_file = os.path.join(BASE_DIR, "xiaoheihe_index.js")
     if os.path.exists(template_file):
@@ -528,6 +554,7 @@ def apply_xiaoheihe_hook(base_dir=None):
             pass
 
     patch_xiaoheihe_webapp(base_dir)
+    return _install_heybox_ifeo_with_elevation(base_dir)
 
 
 def restore_xiaoheihe_hook(base_dir=None):
@@ -651,6 +678,356 @@ def get_system_disk_reg_paths():
     return disk_paths
 
 
+def _clean_device_desc(raw: str) -> str:
+    s = str(raw or "").strip()
+    if ";" in s and s.startswith("@"):
+        s = s.rsplit(";", 1)[-1].strip()
+    return s
+
+
+def _classify_gpu_role(name: str, vid: int = 0, matching_id: str = "") -> str:
+    import re as _re
+
+    mid = str(matching_id or "").upper()
+    if mid.startswith(("ROOT\\", "SWD\\", "VMBUS\\")):
+        return "virtual"
+    nl = str(name or "").lower()
+    if any(k in nl for k in (
+        "virtual", "remote", "basic render", "gameviewer", "zako", "oray",
+        "parsec", "spacedesk", "sunlogin", "mumu", "mirror", "idd", "vdd",
+        "sunshine", "apollo", "vmware", "hyper-v",
+    )):
+        return "virtual"
+    if vid == 0x10DE or _re.search(
+        r"\b(?:rtx|gtx|gt\s*\d|quadro|tesla|mx\d{3}|rx\s*\d{3,4}|radeon\s+pro|arc\s+[ab]\d{3})\b",
+        nl,
+    ):
+        return "discrete"
+    if _re.search(
+        r"\b(?:uhd|iris|integrated|hd graphics)\b|radeon\(tm\)\s+graphics|^amd\s+radeon\s+graphics$|^intel\(r\)\s+graphics$",
+        nl,
+    ):
+        return "integrated"
+    return "unknown"
+
+
+def detect_system_gpus(include_virtual: bool = False):
+    """快速枚举本机所有物理显卡（纯 winreg，毫秒级，不阻塞 UI）。
+
+    返回按「独显 > 未知 > 核显 > 虚拟」排序的字典列表，每项包含：
+      name, pci_pair, pnp_id, vendor_id, device_id, class_subkey, role, vram_bytes, provider
+    """
+    import re as _re
+
+    class_base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+    gpus = []
+    seen = set()
+
+    # 1. 优先从 Enum\PCI 读取真实挂载的 PCI 显示适配器，关联到对应的 Control\Class 子键
+    for pp in get_system_display_pci_paths():
+        m = _re.search(r"VEN_([0-9A-F]{4})&DEV_([0-9A-F]{4})", pp, _re.IGNORECASE)
+        if not m:
+            continue
+        vid = int(m.group(1), 16)
+        did = int(m.group(2), 16)
+        pci_pair = f"VEN_{vid:04X}&DEV_{did:04X}"
+
+        enum_desc = ""
+        driver_sub = ""
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"SYSTEM\\CurrentControlSet\\Enum\\{pp}") as ek:
+                for vn in ("FriendlyName", "DeviceDesc"):
+                    try:
+                        v, _ = winreg.QueryValueEx(ek, vn)
+                        if v:
+                            enum_desc = _clean_device_desc(v)
+                            break
+                    except Exception:
+                        pass
+                try:
+                    drv, _ = winreg.QueryValueEx(ek, "Driver")
+                    if drv and "\\" in str(drv):
+                        driver_sub = str(drv).rsplit("\\", 1)[-1].strip()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+        cls_desc = ""
+        provider = ""
+        vram_bytes = 0
+        matching_id = ""
+        if driver_sub and driver_sub.isdigit():
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{class_base}\\{driver_sub}") as ck:
+                    try:
+                        cls_desc = _clean_device_desc(winreg.QueryValueEx(ck, "DriverDesc")[0])
+                    except Exception:
+                        pass
+                    try:
+                        provider = str(winreg.QueryValueEx(ck, "ProviderName")[0] or "").strip()
+                    except Exception:
+                        pass
+                    try:
+                        matching_id = str(winreg.QueryValueEx(ck, "MatchingDeviceId")[0] or "").strip()
+                    except Exception:
+                        pass
+                    for vk in ("HardwareInformation.qwMemorySize", "HardwareInformation.MemorySize"):
+                        try:
+                            val, _ = winreg.QueryValueEx(ck, vk)
+                            if isinstance(val, int) and val > 0:
+                                vram_bytes = val
+                                break
+                            if isinstance(val, (bytes, bytearray)) and len(val) in (4, 8):
+                                vram_bytes = int.from_bytes(val, "little", signed=False)
+                                break
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+        name = cls_desc or enum_desc or pci_pair
+        role = _classify_gpu_role(name, vid=vid, matching_id=matching_id or pp)
+        if role == "virtual" and not include_virtual:
+            continue
+        dedup_key = pp.upper()
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        gpus.append({
+            "name": name,
+            "pci_pair": pci_pair,
+            "pnp_id": pp,
+            "vendor_id": vid,
+            "device_id": did,
+            "class_subkey": driver_sub,
+            "role": role,
+            "vram_bytes": vram_bytes,
+            "provider": provider,
+        })
+
+    # 2. 若未能从 Enum\PCI 找到（如特殊虚拟环境），回退扫描含有效 MatchingDeviceId 的 Control\Class 项
+    if not gpus:
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, class_base) as root_k:
+                for i in range(winreg.QueryInfoKey(root_k)[0]):
+                    sub = winreg.EnumKey(root_k, i)
+                    if not (sub.isdigit() and len(sub) == 4):
+                        continue
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{class_base}\\{sub}") as ck:
+                            try:
+                                mid = str(winreg.QueryValueEx(ck, "MatchingDeviceId")[0] or "").strip()
+                            except Exception:
+                                mid = ""
+                            if not mid:
+                                continue
+                            try:
+                                name = _clean_device_desc(winreg.QueryValueEx(ck, "DriverDesc")[0])
+                            except Exception:
+                                name = ""
+                            if not name:
+                                continue
+                            m = _re.search(r"VEN_([0-9A-F]{4})&DEV_([0-9A-F]{4})", mid, _re.IGNORECASE)
+                            vid = int(m.group(1), 16) if m else 0
+                            did = int(m.group(2), 16) if m else 0
+                            pci_pair = f"VEN_{vid:04X}&DEV_{did:04X}" if m else ""
+                            role = _classify_gpu_role(name, vid=vid, matching_id=mid)
+                            if role == "virtual" and not include_virtual:
+                                continue
+                            dedup_key = (pci_pair or name).upper()
+                            if dedup_key in seen:
+                                continue
+                            seen.add(dedup_key)
+                            gpus.append({
+                                "name": name,
+                                "pci_pair": pci_pair,
+                                "pnp_id": "",
+                                "vendor_id": vid,
+                                "device_id": did,
+                                "class_subkey": sub,
+                                "role": role,
+                                "vram_bytes": 0,
+                                "provider": "",
+                            })
+                    except Exception:
+                        continue
+        except Exception:
+            pass
+
+    role_order = {"discrete": 3, "unknown": 2, "integrated": 1, "virtual": 0}
+    vend_order = {0x10DE: 3, 0x1002: 2, 0x8086: 1}
+    gpus.sort(
+        key=lambda g: (
+            role_order.get(g["role"], 0),
+            vend_order.get(g["vendor_id"], 0),
+            g["vram_bytes"],
+            g["name"].lower(),
+        ),
+        reverse=True,
+    )
+    return gpus
+
+
+def _gpu_vendor_regex_for_id(vendor_id):
+    if vendor_id == 0x10DE:
+        return r"nvidia|geforce|rtx|gtx|quadro|tesla"
+    if vendor_id == 0x1002:
+        return r"amd|radeon|ati"
+    if vendor_id == 0x8086:
+        return r"intel|arc|iris|uhd|graphics"
+    return r"nvidia|geforce|rtx|gtx|quadro|tesla|amd|radeon|intel|arc"
+
+
+def _resolve_gpu_targets(target, all_pci_paths):
+    """解析本次应写入注册表的目标显卡集合（支持自动主独显 / 手动单选 / 手动多选）。
+
+    返回 dict:
+      mode: "manual" | "auto"
+      pci_pairs: set[str]  (如 {"VEN_10DE&DEV_2520", "VEN_8086&DEV_9A60"})
+      vendor_ids: set[int]
+      class_subkeys: set[str]
+      pci_paths: list[str]
+      names: list[str]
+    """
+    import re as _re
+
+    detected = detect_system_gpus(include_virtual=False)
+    mode = str(target.get("target_gpu_mode") or "auto").strip().lower()
+    raw_sels = target.get("target_gpu_selections") or []
+
+    chosen = []
+    if mode == "manual" and isinstance(raw_sels, list) and len(raw_sels) > 0:
+        for sel in raw_sels:
+            if isinstance(sel, str):
+                sel = {"pnp_id": sel, "pci_pair": sel, "name": sel}
+            if not isinstance(sel, dict):
+                continue
+            sel_pnp = str(sel.get("pnp_id") or "").upper()
+            sel_pair = str(sel.get("pci_pair") or "").upper()
+            if not sel_pair and sel_pnp:
+                m = _re.search(r"VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4}", sel_pnp, _re.IGNORECASE)
+                if m:
+                    sel_pair = m.group(0).upper()
+            sel_name = str(sel.get("name") or "").strip().lower()
+            sel_sub = str(sel.get("class_subkey") or "").strip()
+
+            matched = False
+            for g in detected:
+                if (sel_pnp and g["pnp_id"].upper() == sel_pnp) or (
+                    sel_pair and g["pci_pair"].upper() == sel_pair
+                ) or (sel_sub and g["class_subkey"] == sel_sub) or (
+                    sel_name and g["name"].lower() == sel_name
+                ):
+                    if g not in chosen:
+                        chosen.append(g)
+                    matched = True
+            if not matched and (sel_pair or sel_pnp):
+                m = _re.search(r"VEN_([0-9A-F]{4})(?:&DEV_([0-9A-F]{4}))?", sel_pair or sel_pnp, _re.IGNORECASE)
+                vid = int(m.group(1), 16) if m else int(sel.get("vendor_id") or 0)
+                did = int(m.group(2), 16) if (m and m.group(2)) else int(sel.get("device_id") or 0)
+                chosen.append({
+                    "name": str(sel.get("name") or sel_pair or sel_pnp),
+                    "pci_pair": sel_pair,
+                    "pnp_id": str(sel.get("pnp_id") or ""),
+                    "vendor_id": vid,
+                    "device_id": did,
+                    "class_subkey": sel_sub,
+                    "role": "unknown",
+                    "vram_bytes": 0,
+                })
+
+    if not chosen and detected:
+        # 自动模式（或手动选择项在换机后全部不存在）：默认锁定排名第一的主独显
+        chosen = [detected[0]]
+
+    pci_pairs = {g["pci_pair"].upper() for g in chosen if g.get("pci_pair")}
+    vendor_ids = {int(g["vendor_id"]) for g in chosen if g.get("vendor_id")}
+    class_subkeys = {str(g["class_subkey"]) for g in chosen if g.get("class_subkey")}
+    pci_paths = []
+    for g in chosen:
+        if g.get("pnp_id") and g["pnp_id"] not in pci_paths:
+            pci_paths.append(g["pnp_id"])
+    if not pci_paths and pci_pairs:
+        for pp in all_pci_paths:
+            if any(pair in pp.upper() for pair in pci_pairs):
+                pci_paths.append(pp)
+
+    return {
+        "mode": "manual" if (mode == "manual" and raw_sels) else "auto",
+        "pci_pairs": pci_pairs,
+        "vendor_ids": vendor_ids,
+        "device_pairs": {(int(g["vendor_id"]), int(g["device_id"])) for g in chosen if g.get("vendor_id") and g.get("device_id")},
+        "class_subkeys": class_subkeys,
+        "pci_paths": pci_paths,
+        "names": [g["name"] for g in chosen if g.get("name")],
+    }
+
+
+def _gpu_key_matches_targets(reg_key, gpu_spec, subkey_name=""):
+    """判断注册表显卡节点是否命中目标显卡集合（精确到 VEN_xxxx&DEV_xxxx，支持多选与反复改名）。"""
+    import re as _re
+
+    if subkey_name and subkey_name in gpu_spec["class_subkeys"]:
+        return True
+
+    # 1. DirectX VendorId + DeviceId DWORD 精确匹配（同厂商双卡也能区分）
+    try:
+        vid_val, _ = winreg.QueryValueEx(reg_key, "VendorId")
+        if isinstance(vid_val, int) and vid_val > 0:
+            try:
+                did_val, _ = winreg.QueryValueEx(reg_key, "DeviceId")
+            except Exception:
+                did_val = 0
+            if gpu_spec["device_pairs"] and isinstance(did_val, int) and did_val > 0:
+                return (vid_val, did_val) in gpu_spec["device_pairs"]
+            if gpu_spec["vendor_ids"]:
+                return vid_val in gpu_spec["vendor_ids"]
+    except Exception:
+        pass
+
+    # 2. Control\Class / Control\Video MatchingDeviceId 精确匹配
+    try:
+        mid, _ = winreg.QueryValueEx(reg_key, "MatchingDeviceId")
+        mid_u = str(mid or "").upper()
+        if mid_u.startswith(("ROOT\\", "SWD\\", "VMBUS\\")):
+            return False
+        if "VEN_" in mid_u:
+            if gpu_spec["pci_pairs"]:
+                if any(pair in mid_u for pair in gpu_spec["pci_pairs"]):
+                    return True
+                # MatchingDeviceId 明确有 DEV_ 且不匹配任意已选设备，直接跳过
+                if "DEV_" in mid_u:
+                    return False
+            if gpu_spec["vendor_ids"]:
+                return any(f"VEN_{v:04X}" in mid_u for v in gpu_spec["vendor_ids"])
+    except Exception:
+        pass
+
+    # 3. 文本描述兜底（跳过虚拟/远程/非目标厂商）
+    desc = ""
+    for vn in ("DriverDesc", "Description", "DeviceDesc", "HardwareInformation.ChipType"):
+        try:
+            v, _ = winreg.QueryValueEx(reg_key, vn)
+            if v:
+                desc = _clean_device_desc(v)
+                break
+        except Exception:
+            pass
+    if not desc:
+        return False
+    dl = desc.lower()
+    if any(k in dl for k in ("virtual", "remote", "basic", "gameviewer", "zako", "oray", "parsec", "idd")):
+        return False
+    if any(n.lower() == dl for n in gpu_spec["names"]):
+        return True
+    if not gpu_spec["vendor_ids"]:
+        return True
+    # 若只选了单一厂商，不覆盖其它厂商显卡
+    patterns = [_gpu_vendor_regex_for_id(v) for v in gpu_spec["vendor_ids"]]
+    return bool(_re.search("|".join(patterns), dl, _re.IGNORECASE))
+
+
 def execute_hardware_apply(target, components=None):
     if components is None or "all" in components:
         apply_cpu = True
@@ -722,12 +1099,52 @@ def execute_hardware_apply(target, components=None):
     except Exception:
         pass
 
-    # 3. 收集系统动态 GUID 与设备路径
+    # 3. 收集系统动态 GUID 与设备路径（支持自动主独显 / 手动单选 / 手动多选）
     dx_guids = get_system_directx_guids()
     v_guids = get_system_control_video_guids()
-    pci_paths = get_system_display_pci_paths()
-    if gpu_pnp and gpu_pnp not in pci_paths:
-        pci_paths.append(gpu_pnp)
+    all_pci_paths = get_system_display_pci_paths()
+    gpu_spec = _resolve_gpu_targets(target, all_pci_paths)
+    pci_paths = gpu_spec["pci_paths"]
+
+    matched_dx_guids = []
+    for g in dx_guids:
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"SOFTWARE\\Microsoft\\DirectX\\{g}", 0, winreg.KEY_READ) as sk:
+                if _gpu_key_matches_targets(sk, gpu_spec):
+                    matched_dx_guids.append(g)
+        except Exception:
+            pass
+
+    matched_v_guids = []
+    for vg in v_guids:
+        hit = False
+        for sub_name in ("0000", "Video"):
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"SYSTEM\\CurrentControlSet\\Control\\Video\\{vg}\\{sub_name}", 0, winreg.KEY_READ) as vk:
+                    if _gpu_key_matches_targets(vk, gpu_spec):
+                        hit = True
+                        break
+            except Exception:
+                pass
+        if hit:
+            matched_v_guids.append(vg)
+
+    matched_class_subs = []
+    class_base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+    try:
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, class_base) as ck:
+            for i in range(winreg.QueryInfoKey(ck)[0]):
+                sub = winreg.EnumKey(ck, i)
+                if sub.isdigit() and len(sub) == 4:
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{class_base}\\{sub}", 0, winreg.KEY_READ) as sk:
+                            if _gpu_key_matches_targets(sk, gpu_spec, subkey_name=sub):
+                                matched_class_subs.append(sub)
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+
     disk_paths = get_system_disk_reg_paths()
     if disk_pnp and f"SYSTEM\\CurrentControlSet\\Enum\\{disk_pnp}" not in disk_paths:
         disk_paths.append(f"SYSTEM\\CurrentControlSet\\Enum\\{disk_pnp}")
@@ -765,11 +1182,11 @@ def execute_hardware_apply(target, components=None):
                     pass
 
             if apply_gpu:
-                # DirectX
+                # DirectX（仅修改目标独显对应的适配器节点）
                 dx_path = r"SOFTWARE\Microsoft\DirectX"
                 with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, dx_path, 0, winreg.KEY_SET_VALUE) as k:
                     winreg.SetValueEx(k, "MaxDedicatedVideoMemory", 0, winreg.REG_QWORD, vram_bytes)
-                for g in dx_guids:
+                for g in matched_dx_guids:
                     try:
                         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{dx_path}\\{g}", 0, winreg.KEY_SET_VALUE) as sk:
                             winreg.SetValueEx(sk, "Description", 0, winreg.REG_SZ, gpu_target)
@@ -777,15 +1194,15 @@ def execute_hardware_apply(target, components=None):
                     except Exception:
                         pass
 
-                # Control\Video
+                # Control\Video（仅修改目标独显）
                 v_base = r"SYSTEM\CurrentControlSet\Control\Video"
-                for vg in v_guids:
+                for vg in matched_v_guids:
                     try:
                         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{v_base}\\{vg}\\Video", 0, winreg.KEY_SET_VALUE) as vk:
                             winreg.SetValueEx(vk, "DeviceDesc", 0, winreg.REG_SZ, gpu_target)
                     except Exception:
                         pass
-                    for out_i in range(4):
+                    for out_i in range(8):
                         try:
                             with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{v_base}\\{vg}\\{out_i:04d}", 0, winreg.KEY_SET_VALUE) as ok:
                                 winreg.SetValueEx(ok, "DriverDesc", 0, winreg.REG_SZ, gpu_target)
@@ -796,21 +1213,17 @@ def execute_hardware_apply(target, components=None):
                         except Exception:
                             pass
 
-                # Control\Class
-                class_base = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
-                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, class_base) as k:
-                    for i in range(winreg.QueryInfoKey(k)[0]):
-                        sub = winreg.EnumKey(k, i)
-                        if sub.isdigit() and len(sub) == 4:
-                            try:
-                                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{class_base}\\{sub}", 0, winreg.KEY_SET_VALUE) as sk:
-                                    winreg.SetValueEx(sk, "DriverDesc", 0, winreg.REG_SZ, gpu_target)
-                                    winreg.SetValueEx(sk, "HardwareInformation.ChipType", 0, winreg.REG_SZ, gpu_target)
-                                    winreg.SetValueEx(sk, "HardwareInformation.AdapterString", 0, winreg.REG_SZ, gpu_target)
-                                    winreg.SetValueEx(sk, "HardwareInformation.qwMemorySize", 0, winreg.REG_QWORD, vram_bytes)
-                                    winreg.SetValueEx(sk, "HardwareInformation.MemorySize", 0, winreg.REG_DWORD, vram_dword)
-                            except Exception:
-                                pass
+                # Control\Class（仅修改目标独显）
+                for sub in matched_class_subs:
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{class_base}\\{sub}", 0, winreg.KEY_SET_VALUE) as sk:
+                            winreg.SetValueEx(sk, "DriverDesc", 0, winreg.REG_SZ, gpu_target)
+                            winreg.SetValueEx(sk, "HardwareInformation.ChipType", 0, winreg.REG_SZ, gpu_target)
+                            winreg.SetValueEx(sk, "HardwareInformation.AdapterString", 0, winreg.REG_SZ, gpu_target)
+                            winreg.SetValueEx(sk, "HardwareInformation.qwMemorySize", 0, winreg.REG_QWORD, vram_bytes)
+                            winreg.SetValueEx(sk, "HardwareInformation.MemorySize", 0, winreg.REG_DWORD, vram_dword)
+                    except Exception:
+                        pass
 
             if apply_board:
                 # BIOS
@@ -842,34 +1255,32 @@ def execute_hardware_apply(target, components=None):
 
     if apply_gpu:
         bat_lines.append(f'reg add "HKLM\\SOFTWARE\\Microsoft\\DirectX" /v "MaxDedicatedVideoMemory" /t REG_QWORD /d "{vram_bytes}" /f >nul 2>&1')
-        for g in dx_guids:
+        for g in matched_dx_guids:
             bat_lines.append(f'reg add "HKLM\\SOFTWARE\\Microsoft\\DirectX\\{g}" /v "Description" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1')
             bat_lines.append(f'reg add "HKLM\\SOFTWARE\\Microsoft\\DirectX\\{g}" /v "DedicatedVideoMemory" /t REG_QWORD /d "{vram_bytes}" /f >nul 2>&1')
 
-        for vg in v_guids:
+        for vg in matched_v_guids:
             bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Video\\{vg}\\Video" /v "DeviceDesc" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1')
-            for out_i in range(4):
+            for out_i in range(8):
                 bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Video\\{vg}\\{out_i:04d}" /v "DriverDesc" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1')
                 bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Video\\{vg}\\{out_i:04d}" /v "HardwareInformation.ChipType" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1')
                 bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Video\\{vg}\\{out_i:04d}" /v "HardwareInformation.AdapterString" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1')
                 bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Video\\{vg}\\{out_i:04d}" /v "HardwareInformation.qwMemorySize" /t REG_QWORD /d "{vram_bytes}" /f >nul 2>&1')
                 bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Video\\{vg}\\{out_i:04d}" /v "HardwareInformation.MemorySize" /t REG_DWORD /d "{vram_dword}" /f >nul 2>&1')
 
-        bat_lines.extend([
-            "for %%k in (0000 0001 0002 0003) do (",
-            f'    reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\%%k" /v "DriverDesc" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1',
-            f'    reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\%%k" /v "HardwareInformation.ChipType" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1',
-            f'    reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\%%k" /v "HardwareInformation.AdapterString" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1',
-            f'    reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\%%k" /v "HardwareInformation.qwMemorySize" /t REG_QWORD /d "{vram_bytes}" /f >nul 2>&1',
-            f'    reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\%%k" /v "HardwareInformation.MemorySize" /t REG_DWORD /d "{vram_dword}" /f >nul 2>&1',
-            ")",
-        ])
+        for sub in matched_class_subs:
+            bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\{sub}" /v "DriverDesc" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1')
+            bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\{sub}" /v "HardwareInformation.ChipType" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1')
+            bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\{sub}" /v "HardwareInformation.AdapterString" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1')
+            bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\{sub}" /v "HardwareInformation.qwMemorySize" /t REG_QWORD /d "{vram_bytes}" /f >nul 2>&1')
+            bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Class\\{{4d36e968-e325-11ce-bfc1-08002be10318}}\\{sub}" /v "HardwareInformation.MemorySize" /t REG_DWORD /d "{vram_dword}" /f >nul 2>&1')
 
         for pp in pci_paths:
             bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Enum\\{pp}" /v "DeviceDesc" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1')
             bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Enum\\{pp}" /v "FriendlyName" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1')
 
-        bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\Video" /v "DeviceDesc" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1')
+        if not gpu_spec["vendor_ids"] or 0x10DE in gpu_spec["vendor_ids"]:
+            bat_lines.append(f'reg add "HKLM\\SYSTEM\\CurrentControlSet\\Services\\nvlddmkm\\Video" /v "DeviceDesc" /t REG_SZ /d "{gpu_target}" /f >nul 2>&1')
 
     if apply_board:
         bat_lines.extend([
@@ -882,6 +1293,18 @@ def execute_hardware_apply(target, components=None):
     if apply_disk:
         for dp in disk_paths:
             bat_lines.append(f'reg add "HKLM\\{dp}" /v "FriendlyName" /t REG_SZ /d "{disk_model}" /f >nul 2>&1')
+
+    # 准备小黑盒桌面版 IFEO（非管理员时合并进同一次提权批处理，避免二次 UAC 弹窗）
+    _ifeo_prepared_in_bat = False
+    if apply_hook and not is_admin():
+        try:
+            from heybox_helper_ifEO import prepare_shim_files, build_ifeo_reg_add_cmd
+            _shim_exe, _ = prepare_shim_files(extra_dirs=[custom_heybox_dir] if custom_heybox_dir else None)
+            if _shim_exe is not None:
+                bat_lines.append(build_ifeo_reg_add_cmd(_shim_exe))
+                _ifeo_prepared_in_bat = True
+        except Exception:
+            pass
 
     if len(bat_lines) > 1:
         temp_dir = os.environ.get("TEMP", r"C:\Windows\Temp")
@@ -919,18 +1342,28 @@ def execute_hardware_apply(target, components=None):
         except Exception:
             pass
 
+    _ifeo_msg = ""
     if apply_hook:
         try:
-            apply_xiaoheihe_hook(custom_heybox_dir)
-        except Exception:
-            pass
-        # 新版小黑盒桌面版（HeyboxDesktop 2.x）：扩展包有内容校验，改文件会被重下，
-        # 因此改用 IFEO + helper shim 在运行时改写硬件采集结果。
-        try:
-            from heybox_helper_ifEO import install_ifEO
-            _ifeo_msg = install_ifEO()
-            if _ifeo_msg and "没有管理员权限" not in _ifeo_msg:
-                pass
+            if _ifeo_prepared_in_bat:
+                # IFEO 已经随上方提权批处理写入，仅刷新旧版加速器脚本与前端补丁
+                template_file = os.path.join(BASE_DIR, "xiaoheihe_index.js")
+                if os.path.exists(template_file):
+                    with open(template_file, "r", encoding="utf-8") as tf:
+                        hook_full_content = tf.read()
+                    for p in get_xiaoheihe_index_paths(custom_heybox_dir):
+                        bak = p + ".bak"
+                        if not os.path.exists(bak):
+                            try:
+                                with open(p, "r", encoding="utf-8") as f:
+                                    orig = f.read()
+                                safe_write_elevated(bak, orig)
+                            except Exception:
+                                pass
+                        safe_write_elevated(p, hook_full_content)
+                patch_xiaoheihe_webapp(custom_heybox_dir)
+            else:
+                _ifeo_msg = apply_xiaoheihe_hook(custom_heybox_dir) or ""
         except Exception:
             pass
 
@@ -947,9 +1380,18 @@ def execute_hardware_apply(target, components=None):
                 pass
         if apply_gpu:
             try:
-                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0000", 0, winreg.KEY_READ) as gk:
-                    cur_gpu, _ = winreg.QueryValueEx(gk, "DriverDesc")
-                if cur_gpu.strip() == gpu_target.strip():
+                gpu_verified = False
+                check_subs = matched_class_subs or [f"{i:04d}" for i in range(8)]
+                for sub in check_subs:
+                    try:
+                        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, f"{class_base}\\{sub}", 0, winreg.KEY_READ) as gk:
+                            cur_gpu, _ = winreg.QueryValueEx(gk, "DriverDesc")
+                        if cur_gpu.strip() == gpu_target.strip():
+                            gpu_verified = True
+                            break
+                    except Exception:
+                        continue
+                if gpu_verified:
                     results.append("独立显卡与显存")
             except Exception:
                 pass

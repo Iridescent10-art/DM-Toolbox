@@ -1,4 +1,4 @@
-# PowerShell 7 / Windows PowerShell
+﻿# PowerShell 7 / Windows PowerShell
 # 全套硬件自定义配置一键深度应用脚本 (全面突破 CPU、GPU/显存、主板、内存、硬盘及小黑盒检测)
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $OutputEncoding = [System.Text.Encoding]::UTF8
@@ -54,20 +54,75 @@ Write-Host "  -> 目标主板: $boardVendor $boardProduct" -ForegroundColor Whit
 Write-Host "  -> 目标内存: $memoryVendor DDR5 $memoryGb GB ${memoryClock}MHz" -ForegroundColor White
 Write-Host "  -> 目标硬盘: $diskModel" -ForegroundColor White
 
-# 自动推导设备实例路径
-if ([string]::IsNullOrWhiteSpace($gpuInstancePath)) {
-    $gpu = Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -match "^PCI\\" } | Select-Object -First 1
-    if ($gpu) {
-        $gpuInstancePath = $gpu.PNPDeviceID
+# 解析目标显卡列表（支持自动主独显 / 手动单选 / 手动多选）
+$targetGpuMode = if ($target.target_gpu_mode) { [string]$target.target_gpu_mode } else { "auto" }
+$targetGpuPaths = New-Object System.Collections.Generic.List[string]
+$targetGpuPairs = New-Object System.Collections.Generic.List[string]
+$targetGpuVendorIds = New-Object System.Collections.Generic.List[int]
+
+if ($targetGpuMode -eq "manual" -and $target.target_gpu_selections) {
+    foreach ($sel in @($target.target_gpu_selections)) {
+        if ($sel.pnp_id -and (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Enum\$($sel.pnp_id)")) {
+            if (-not $targetGpuPaths.Contains($sel.pnp_id)) { $targetGpuPaths.Add($sel.pnp_id) }
+        }
+        $pair = [string]$sel.pci_pair
+        if (-not $pair -and $sel.pnp_id -match "(VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4})") { $pair = $matches[1].ToUpper() }
+        if ($pair -and -not $targetGpuPairs.Contains($pair.ToUpper())) { $targetGpuPairs.Add($pair.ToUpper()) }
+        if ($sel.vendor_id) {
+            $vidInt = [int]$sel.vendor_id
+            if ($vidInt -gt 0 -and -not $targetGpuVendorIds.Contains($vidInt)) { $targetGpuVendorIds.Add($vidInt) }
+        } elseif ($pair -match "VEN_([0-9A-F]{4})") {
+            $vidInt = [Convert]::ToInt32($matches[1], 16)
+            if (-not $targetGpuVendorIds.Contains($vidInt)) { $targetGpuVendorIds.Add($vidInt) }
+        }
     }
 }
-# 只修改目标显卡厂商的注册表节点，避免把核显（AMD/Intel）也改成同一型号
-$gpuVendorPattern = "NVIDIA|GeForce|RTX|GTX|Quadro|Tesla"
-if ($gpuInstancePath -match "VEN_1002") {
-    $gpuVendorPattern = "AMD|Radeon|ATI"
-} elseif ($gpuInstancePath -match "VEN_8086") {
-    $gpuVendorPattern = "Intel|Arc|Iris|UHD|Graphics"
+
+if ($targetGpuPaths.Count -eq 0) {
+    if (-not [string]::IsNullOrWhiteSpace($gpuInstancePath)) {
+        if (-not (Test-Path "HKLM:\SYSTEM\CurrentControlSet\Enum\$gpuInstancePath")) {
+            $gpuInstancePath = ""
+        }
+    }
+    if ([string]::IsNullOrWhiteSpace($gpuInstancePath)) {
+        $pciGpus = @(Get-CimInstance Win32_VideoController | Where-Object { $_.PNPDeviceID -match "^PCI\\" -and $_.Name -notmatch "Virtual|Remote|Basic|GameViewer|Zako|Oray|Parsec|IDD" })
+        $gpuSortProps = @(
+            @{ Expression = {
+                if ($_.PNPDeviceID -match "VEN_10DE" -or $_.Name -match "RTX|GTX|Quadro|Tesla|Radeon RX|Radeon Pro|Arc [AB]\d") { 2 }
+                elseif ($_.Name -match "UHD|Iris|HD Graphics|Radeon\(TM\) Graphics|Radeon Graphics") { 0 }
+                else { 1 }
+            } },
+            @{ Expression = {
+                if ($_.PNPDeviceID -match "VEN_10DE") { 3 }
+                elseif ($_.PNPDeviceID -match "VEN_1002") { 2 }
+                elseif ($_.PNPDeviceID -match "VEN_8086") { 1 }
+                else { 0 }
+            } }
+        )
+        $gpu = $pciGpus | Sort-Object -Descending -Property $gpuSortProps | Select-Object -First 1
+        if ($gpu) {
+            $gpuInstancePath = $gpu.PNPDeviceID
+        }
+    }
+    if (-not [string]::IsNullOrWhiteSpace($gpuInstancePath)) {
+        $targetGpuPaths.Add($gpuInstancePath)
+        if ($gpuInstancePath -match "(VEN_[0-9A-F]{4}&DEV_[0-9A-F]{4})") { $targetGpuPairs.Add($matches[1].ToUpper()) }
+        if ($gpuInstancePath -match "VEN_([0-9A-F]{4})") { $targetGpuVendorIds.Add([Convert]::ToInt32($matches[1], 16)) }
+    }
 }
+if ($targetGpuPaths.Count -gt 0 -and [string]::IsNullOrWhiteSpace($gpuInstancePath)) {
+    $gpuInstancePath = $targetGpuPaths[0]
+}
+if ($targetGpuVendorIds.Count -eq 0) { $targetGpuVendorIds.Add(0x10DE) }
+
+$vendorPatterns = New-Object System.Collections.Generic.List[string]
+foreach ($vid in $targetGpuVendorIds) {
+    if ($vid -eq 0x10DE) { $vendorPatterns.Add("NVIDIA|GeForce|RTX|GTX|Quadro|Tesla") }
+    elseif ($vid -eq 0x1002) { $vendorPatterns.Add("AMD|Radeon|ATI") }
+    elseif ($vid -eq 0x8086) { $vendorPatterns.Add("Intel|Arc|Iris|UHD|Graphics") }
+}
+$gpuVendorPattern = if ($vendorPatterns.Count -gt 0) { $vendorPatterns -join "|" } else { "NVIDIA|GeForce|RTX|GTX|Quadro|Tesla" }
+$gpuPairRegex = if ($targetGpuPairs.Count -gt 0) { ($targetGpuPairs | ForEach-Object { [Regex]::Escape($_) }) -join "|" } else { "" }
 if ([string]::IsNullOrWhiteSpace($diskInstancePath)) {
     $disk = Get-CimInstance Win32_DiskDrive | Where-Object { $_.PNPDeviceID -match "^SCSI\\" } | Select-Object -First 1
     if ($disk) {
@@ -145,8 +200,22 @@ $dxBase = "HKLM:\SOFTWARE\Microsoft\DirectX"
 if (Test-Path $dxBase) {
     Set-ItemProperty -Path $dxBase -Name "MaxDedicatedVideoMemory" -Value $vramBytes -Type QWord -Force -ErrorAction SilentlyContinue
     Get-ChildItem $dxBase | Where-Object { $_.PSChildName -match "^\{.*\}$" } | ForEach-Object {
-        $curDesc = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).Description
-        if ($curDesc -and $curDesc -notmatch "Basic|Virtual" -and $curDesc -match $gpuVendorPattern) {
+        $dxProps = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+        $curDesc = $dxProps.Description
+        $curVid = $dxProps.VendorId
+        $curDid = $dxProps.DeviceId
+        $isTargetDx = $false
+        if ($curVid) {
+            if ($curDid -and $gpuPairRegex) {
+                $dxPair = ("VEN_{0:X4}&DEV_{1:X4}" -f [int]$curVid, [int]$curDid)
+                $isTargetDx = ($dxPair -match $gpuPairRegex)
+            } else {
+                $isTargetDx = $targetGpuVendorIds.Contains([int]$curVid)
+            }
+        } else {
+            $isTargetDx = ($curDesc -and $curDesc -notmatch "Basic|Virtual" -and $curDesc -match $gpuVendorPattern)
+        }
+        if ($isTargetDx) {
             Set-ItemProperty -Path $_.PSPath -Name "Description" -Value $gpuTarget -Type String -Force -ErrorAction SilentlyContinue
             Set-ItemProperty -Path $_.PSPath -Name "DedicatedVideoMemory" -Value $vramBytes -Type QWord -Force -ErrorAction SilentlyContinue
             Write-Host "  -> 已更新 DirectX 适配器描述与显存 ($($_.PSChildName)): $gpuTarget / $vramGb GB" -ForegroundColor Cyan
@@ -189,8 +258,17 @@ if (Test-Path $videoBase) {
 $classBase = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
 if (Test-Path $classBase) {
     Get-ChildItem $classBase | Where-Object { $_.PSChildName -match "^\d{4}$" } | ForEach-Object {
-        $driverDesc = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).DriverDesc
-        if ($driverDesc -and $driverDesc -notmatch "Virtual|Remote" -and $driverDesc -match $gpuVendorPattern) {
+        $clsProps = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+        $driverDesc = $clsProps.DriverDesc
+        $matchId = $clsProps.MatchingDeviceId
+        $isTargetCls = $false
+        if ($matchId -and $matchId -match "VEN_") {
+            if ($gpuPairRegex) { $isTargetCls = ($matchId -match $gpuPairRegex) }
+            else { $isTargetCls = ($targetGpuVendorIds | Where-Object { $matchId -match ("VEN_{0:X4}" -f $_) }).Count -gt 0 }
+        } else {
+            $isTargetCls = ($driverDesc -and $driverDesc -notmatch "Virtual|Remote" -and $driverDesc -match $gpuVendorPattern)
+        }
+        if ($isTargetCls) {
             Set-ItemProperty -Path $_.PSPath -Name "DriverDesc" -Value $gpuTarget -Type String -Force -ErrorAction SilentlyContinue
             Set-ItemProperty -Path $_.PSPath -Name "HardwareInformation.ChipType" -Value $gpuTarget -Type String -Force -ErrorAction SilentlyContinue
             Set-ItemProperty -Path $_.PSPath -Name "HardwareInformation.AdapterString" -Value $gpuTarget -Type String -Force -ErrorAction SilentlyContinue
@@ -200,8 +278,8 @@ if (Test-Path $classBase) {
     }
 }
 
-if (-not [string]::IsNullOrWhiteSpace($gpuInstancePath)) {
-    $enumGpuReg = "HKLM:\SYSTEM\CurrentControlSet\Enum\$gpuInstancePath"
+foreach ($tgp in $targetGpuPaths) {
+    $enumGpuReg = "HKLM:\SYSTEM\CurrentControlSet\Enum\$tgp"
     if (Test-Path $enumGpuReg) {
         Set-ItemProperty -Path $enumGpuReg -Name "DeviceDesc" -Value $gpuTarget -Type String -Force -ErrorAction SilentlyContinue
         Set-ItemProperty -Path $enumGpuReg -Name "FriendlyName" -Value $gpuTarget -Type String -Force -ErrorAction SilentlyContinue

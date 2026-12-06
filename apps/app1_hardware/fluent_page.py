@@ -35,6 +35,7 @@ from qfluentwidgets import (
     PrimaryPushButton,
     PushButton,
     ComboBox,
+    CheckBox,
     LineEdit,
     StrongBodyLabel,
     BodyLabel,
@@ -52,6 +53,7 @@ from apps.app1_hardware.main_window import (
     save_config,
     execute_hardware_apply,
     execute_hardware_restore,
+    detect_system_gpus,
     get_xiaoheihe_base_dir,
     get_xiaoheihe_index_paths,
     apply_xiaoheihe_hook,
@@ -127,8 +129,9 @@ class _HardwareOpWorker(QThread):
                         pass
                 self.finished_op.emit(ok, msg, self._op_kind)
             elif self._op_kind == "hook_apply":
-                apply_xiaoheihe_hook(self._heybox_dir or None)
-                self.finished_op.emit(True, "小黑盒拦截器与前端渲染补丁已更新。", self._op_kind)
+                ifeo_msg = apply_xiaoheihe_hook(self._heybox_dir or None) or ""
+                detail = f"小黑盒拦截器与前端渲染补丁已更新。{(' ' + ifeo_msg) if ifeo_msg else ''}"
+                self.finished_op.emit(True, detail, self._op_kind)
             elif self._op_kind == "hook_restore":
                 restore_xiaoheihe_hook(self._heybox_dir or None)
                 self.finished_op.emit(True, "已还原小黑盒官方原始文件与拦截设置。", self._op_kind)
@@ -477,11 +480,14 @@ class HardwareModulePage(DMModulePage):
         lbl_vram_tip.setWordWrap(True)
         col.addWidget(lbl_vram_tip)
 
+        self._detected_gpus: List[Dict[str, Any]] = []
+        self._gpu_checkboxes: List[tuple] = []  # [(CheckBox, gpu_dict), ...]
+
         real_gpu = self.config["current_hardware"].get("detected_gpu", DEFAULT_REAL_GPU)
-        lbl_real = CaptionLabel(f"出厂检测真实物理显卡：{real_gpu}", card)
-        lbl_real.setWordWrap(True)
-        lbl_real.setToolTip(real_gpu)
-        col.addWidget(lbl_real)
+        self.lbl_real_gpu = CaptionLabel(f"出厂检测真实物理显卡：{real_gpu}", card)
+        self.lbl_real_gpu.setWordWrap(True)
+        self.lbl_real_gpu.setToolTip(real_gpu)
+        col.addWidget(self.lbl_real_gpu)
 
         row_btn = QHBoxLayout()
         btn_apply_gpu = PrimaryPushButton("立即单独生效显卡与显存定制", card, FIF.PLAY)
@@ -492,6 +498,51 @@ class HardwareModulePage(DMModulePage):
 
         card.viewLayout.addLayout(col)
         lay.addWidget(card)
+
+        # Card 2: 目标显卡选择（支持自动识别 / 手动单选 / 多选）
+        card_sel = HeaderCardWidget(page)
+        card_sel.setTitle("生效目标显卡选择（支持手动单选 / 多选）")
+        sel_col = QVBoxLayout()
+        sel_col.setSpacing(10)
+
+        mode_row = QHBoxLayout()
+        mode_row.setSpacing(8)
+        self.gpu_mode_combo = ComboBox(card_sel)
+        self.gpu_mode_combo.addItems([
+            "自动识别主独立显卡（推荐，避免误改核显）",
+            "手动选择显卡（支持单选 / 多选）",
+        ])
+        curr_mode = str(self.config["custom_target"].get("target_gpu_mode") or "auto").strip().lower()
+        self.gpu_mode_combo.setCurrentIndex(1 if curr_mode == "manual" else 0)
+        self.gpu_mode_combo.currentIndexChanged.connect(self._on_gpu_mode_changed)
+        mode_row.addWidget(self.gpu_mode_combo, 1)
+
+        btn_sel_discrete = PushButton("仅选独显", card_sel)
+        btn_sel_discrete.clicked.connect(self._select_discrete_gpus_only)
+        mode_row.addWidget(btn_sel_discrete)
+
+        btn_sel_all = PushButton("全选", card_sel)
+        btn_sel_all.clicked.connect(self._select_all_gpus)
+        mode_row.addWidget(btn_sel_all)
+
+        btn_refresh_gpus = PushButton("刷新列表", card_sel, FIF.SYNC)
+        btn_refresh_gpus.clicked.connect(self._refresh_gpu_selector_list)
+        mode_row.addWidget(btn_refresh_gpus)
+        sel_col.addLayout(mode_row)
+
+        self.gpu_check_layout = QVBoxLayout()
+        self.gpu_check_layout.setContentsMargins(4, 2, 4, 2)
+        self.gpu_check_layout.setSpacing(6)
+        sel_col.addLayout(self.gpu_check_layout)
+
+        self.lbl_gpu_sel_status = CaptionLabel("", card_sel)
+        self.lbl_gpu_sel_status.setWordWrap(True)
+        sel_col.addWidget(self.lbl_gpu_sel_status)
+
+        card_sel.viewLayout.addLayout(sel_col)
+        lay.addWidget(card_sel)
+
+        self._refresh_gpu_selector_list()
         lay.addStretch(1)
         return page
 
@@ -865,6 +916,179 @@ class HardwareModulePage(DMModulePage):
         finally:
             self._syncing = False
 
+    # ------------------------------------------------------------------
+    # Manual / Multi-GPU Selection Handlers
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _format_gpu_checkbox_label(gpu: Dict[str, Any]) -> str:
+        role_map = {"discrete": "独显", "integrated": "核显", "virtual": "虚拟", "unknown": "显卡"}
+        tag = role_map.get(gpu.get("role", "unknown"), "显卡")
+        parts = [f"[{tag}] {gpu.get('name', '未知显卡')}"]
+        if gpu.get("pci_pair"):
+            parts.append(gpu["pci_pair"])
+        vram = int(gpu.get("vram_bytes") or 0)
+        if vram > 0:
+            gb = vram / (1024 ** 3)
+            parts.append(f"{gb:.0f} GB" if gb >= 1.5 else f"{gb:.1f} GB")
+        return "  ·  ".join(parts)
+
+    @staticmethod
+    def _gpu_selection_payload(gpu: Dict[str, Any]) -> Dict[str, Any]:
+        return {
+            "pci_pair": gpu.get("pci_pair", ""),
+            "pnp_id": gpu.get("pnp_id", ""),
+            "name": gpu.get("name", ""),
+            "vendor_id": int(gpu.get("vendor_id") or 0),
+            "device_id": int(gpu.get("device_id") or 0),
+            "class_subkey": gpu.get("class_subkey", ""),
+        }
+
+    def _is_gpu_in_saved_selections(self, gpu: Dict[str, Any], saved: List[Any]) -> bool:
+        g_pnp = str(gpu.get("pnp_id") or "").upper()
+        g_pair = str(gpu.get("pci_pair") or "").upper()
+        g_name = str(gpu.get("name") or "").strip().lower()
+        for item in saved:
+            if isinstance(item, str):
+                u = item.upper()
+                if (g_pnp and u == g_pnp) or (g_pair and g_pair in u):
+                    return True
+            elif isinstance(item, dict):
+                s_pnp = str(item.get("pnp_id") or "").upper()
+                s_pair = str(item.get("pci_pair") or "").upper()
+                s_name = str(item.get("name") or "").strip().lower()
+                if (s_pnp and g_pnp and s_pnp == g_pnp) or (s_pair and g_pair and s_pair == g_pair) or (s_name and g_name and s_name == g_name):
+                    return True
+        return False
+
+    def _refresh_gpu_selector_list(self) -> None:
+        while self.gpu_check_layout.count():
+            item = self.gpu_check_layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self._gpu_checkboxes = []
+
+        try:
+            self._detected_gpus = detect_system_gpus(include_virtual=False)
+        except Exception:
+            self._detected_gpus = []
+
+        if self._detected_gpus:
+            names_txt = " / ".join(g["name"] for g in self._detected_gpus)
+            self.lbl_real_gpu.setText(f"本机检测物理显卡：{names_txt}")
+            self.lbl_real_gpu.setToolTip(names_txt)
+
+        ct = self.config.get("custom_target", {})
+        mode = str(ct.get("target_gpu_mode") or "auto").strip().lower()
+        saved_sels = ct.get("target_gpu_selections") or []
+
+        self._syncing = True
+        try:
+            self.gpu_mode_combo.setCurrentIndex(1 if mode == "manual" else 0)
+            if not self._detected_gpus:
+                empty_lbl = CaptionLabel("未检测到物理 PCI 显卡，应用时将按自动规则匹配。", self.gpu_mode_combo.parentWidget())
+                self.gpu_check_layout.addWidget(empty_lbl)
+            else:
+                for idx, gpu in enumerate(self._detected_gpus):
+                    cb = CheckBox(self._format_gpu_checkbox_label(gpu), self.gpu_mode_combo.parentWidget())
+                    cb.setToolTip(gpu.get("pnp_id") or gpu.get("pci_pair") or gpu.get("name", ""))
+                    if mode == "manual" and saved_sels:
+                        checked = self._is_gpu_in_saved_selections(gpu, saved_sels)
+                    else:
+                        checked = (idx == 0)
+                    cb.setChecked(checked)
+                    cb.stateChanged.connect(self._on_gpu_checkbox_toggled)
+                    self.gpu_check_layout.addWidget(cb)
+                    self._gpu_checkboxes.append((cb, gpu))
+        finally:
+            self._syncing = False
+        self._update_gpu_sel_status_label()
+
+    def _save_gpu_selection_state(self, mode: str) -> None:
+        ct = self.config.setdefault("custom_target", {})
+        ct["target_gpu_mode"] = mode
+        selected_payloads = [self._gpu_selection_payload(g) for cb, g in self._gpu_checkboxes if cb.isChecked()]
+        if mode == "manual":
+            ct["target_gpu_selections"] = selected_payloads
+            ct["target_gpu_instance_paths"] = [p["pnp_id"] for p in selected_payloads if p.get("pnp_id")]
+            if selected_payloads and selected_payloads[0].get("pnp_id"):
+                ct["target_gpu_instance_path"] = selected_payloads[0]["pnp_id"]
+        else:
+            ct["target_gpu_selections"] = []
+            ct["target_gpu_instance_paths"] = []
+            if self._detected_gpus and self._detected_gpus[0].get("pnp_id"):
+                ct["target_gpu_instance_path"] = self._detected_gpus[0]["pnp_id"]
+        save_config(self.config)
+        self._update_gpu_sel_status_label()
+
+    def _update_gpu_sel_status_label(self) -> None:
+        mode = "manual" if self.gpu_mode_combo.currentIndex() == 1 else "auto"
+        checked_gpus = [g for cb, g in self._gpu_checkboxes if cb.isChecked()]
+        if mode == "auto":
+            if self._detected_gpus:
+                top = self._detected_gpus[0]
+                self.lbl_gpu_sel_status.setText(
+                    f"当前模式：自动识别主独显 · 将自动锁定「{top['name']}」（点击上方勾选框可直接切换为手动单选 / 多选）。"
+                )
+            else:
+                self.lbl_gpu_sel_status.setText("当前模式：自动识别主独显。")
+        else:
+            if not checked_gpus:
+                self.lbl_gpu_sel_status.setText("当前模式：手动选择 · 尚未勾选任何显卡（应用时将自动回退到主独显）。")
+            elif len(checked_gpus) == 1:
+                self.lbl_gpu_sel_status.setText(f"当前模式：手动单选 · 仅修改「{checked_gpus[0]['name']}」。")
+            else:
+                names = "、".join(g["name"] for g in checked_gpus)
+                self.lbl_gpu_sel_status.setText(f"当前模式：手动多选（共 {len(checked_gpus)} 张）· 将同时修改：{names}。")
+
+    def _on_gpu_mode_changed(self, index: int) -> None:
+        if self._syncing:
+            return
+        mode = "manual" if index == 1 else "auto"
+        if mode == "auto" and self._gpu_checkboxes:
+            self._syncing = True
+            try:
+                for i, (cb, _) in enumerate(self._gpu_checkboxes):
+                    cb.setChecked(i == 0)
+            finally:
+                self._syncing = False
+        self._save_gpu_selection_state(mode)
+
+    def _on_gpu_checkbox_toggled(self, _state: int) -> None:
+        if self._syncing:
+            return
+        self._syncing = True
+        try:
+            self.gpu_mode_combo.setCurrentIndex(1)
+        finally:
+            self._syncing = False
+        self._save_gpu_selection_state("manual")
+
+    def _select_all_gpus(self) -> None:
+        if not self._gpu_checkboxes:
+            return
+        self._syncing = True
+        try:
+            self.gpu_mode_combo.setCurrentIndex(1)
+            for cb, _ in self._gpu_checkboxes:
+                cb.setChecked(True)
+        finally:
+            self._syncing = False
+        self._save_gpu_selection_state("manual")
+
+    def _select_discrete_gpus_only(self) -> None:
+        if not self._gpu_checkboxes:
+            return
+        has_discrete = any(g.get("role") == "discrete" for _, g in self._gpu_checkboxes)
+        self._syncing = True
+        try:
+            self.gpu_mode_combo.setCurrentIndex(1)
+            for i, (cb, g) in enumerate(self._gpu_checkboxes):
+                cb.setChecked(g.get("role") == "discrete" if has_discrete else (i == 0))
+        finally:
+            self._syncing = False
+        self._save_gpu_selection_state("manual")
+
     def _sync_disk(self, val: str, source=None) -> None:
         if self._syncing or not val:
             return
@@ -1117,10 +1341,16 @@ class HardwareModulePage(DMModulePage):
         has_res = os.path.exists(os.path.join(p, "resources"))
         has_desktop = os.path.isdir(os.path.join(p, "versions")) or os.path.exists(os.path.join(p, "小黑盒.exe"))
         idx_paths = get_xiaoheihe_index_paths(p)
+        ifeo_txt = ""
+        try:
+            from heybox_helper_ifEO import ifEO_status
+            ifeo_txt = f"  |  桌面版 IFEO 拦截：{ifEO_status()}"
+        except Exception:
+            pass
         if has_exe or has_res or has_desktop or idx_paths:
             self.heybox_status_holder.addWidget(InfoBadge.success(f"路径有效 · {len(idx_paths)} 个拦截入口", self.view))
             self.heybox_status_holder.addStretch(1)
-            self.heybox_status_lbl.setText(f"已识别小黑盒核心目录：{p}")
+            self.heybox_status_lbl.setText(f"已识别小黑盒核心目录：{p}{ifeo_txt}")
         else:
             self.heybox_status_holder.addWidget(InfoBadge.error("目录不匹配", self.view))
             self.heybox_status_holder.addStretch(1)
@@ -1217,6 +1447,7 @@ class HardwareModulePage(DMModulePage):
             self._sync_disk(ct.get("disk_model", DEFAULT_REAL_DISK_MODEL))
             self.cpu_cores_edit.setText("")
             self.cpu_threads_edit.setText("")
+            self._refresh_gpu_selector_list()
 
         self._refresh_snapshots_label()
         if ok:
