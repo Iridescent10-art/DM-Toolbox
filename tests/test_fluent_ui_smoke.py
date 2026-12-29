@@ -40,6 +40,8 @@ EXPECTED_ALL_PAGES = [
     "autohdr_page",
     "indicator_page",
     "jxr_page",
+    "gputaskman_page",
+    "gpupref_page",
     "settings_page",
 ]
 
@@ -50,6 +52,8 @@ EXPECTED_INNER_CLASSES = {
     "autohdr_page": "AutoHDRModulePage",
     "indicator_page": "IndicatorModulePage",
     "jxr_page": "JXRModulePage",
+    "gputaskman_page": "GpuTaskManagerPage",
+    "gpupref_page": "GpuPrefPage",
 }
 
 

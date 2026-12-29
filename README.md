@@ -115,6 +115,12 @@
 - **进程级显存拆解与本地 LLM 透视**：展示每个进程的专用显存、共享系统内存 (RAM)、分页估算、3D/复制/视频引擎负载；自动识别 GGUF 模型权重、KV 缓存占用及 Ollama / llama.cpp / LM Studio / vLLM / Foundry Local 本地推理服务速率。
 - **快照导出、连续录制与 A/B 对比**：支持导出兼容上游格式的 JSON 快照与中文 TXT 报告、后台录制 `.jsonl` 时序数据并生成中文汇总、前后一键 Diff 对比与双录制 A/B 对比。
 
+### 8. 🎛️ 显卡显存分配助手 (`app8_gpupref`)
+- **双显卡显存分流与实时诊断**：复用 `gputaskman` 的 DXGI / WDDM 引擎并结合 `IDXGIFactory6::EnumAdapterByGpuPreference` 精确区分高性能独显与节能核显，自动过滤虚拟显示器 (`ROOT\DISPLAY\*`)，实时诊断每个进程实际运行的显卡与独显/核显显存占用。
+- **WDDM 混合输出精准识别 & AI / 游戏防误伤**：准确区分已迁移至核显的 `核显渲染 (混合输出)` 与真正滞留独显的 `待重启生效` 进程；自动识别并保护本地 AI / CUDA / LLM 引擎、3D 游戏及 Windows 核心进程，一键省显存时自动跳过保护。
+- **全来源扫描、UWP 支持与情景预设**：内置常见高显存日常软件库 + 开始菜单 `.lnk` 扫描 + 微软商店 UWP/MSIX 应用 AUMID 管理 + 安全一键重启软件生效；读写 `HKCU\Software\Microsoft\DirectX\UserGpuPreferences` 无损保留 `AutoHDREnable` 等键值，支持「AI / 游戏满血省显存」与基准快照一键回滚。
+- **独立开源仓库**：[Iridescent10-art/GPU-VRAM-Helper](https://github.com/Iridescent10-art/GPU-VRAM-Helper)（MIT License）。
+
 ---
 
 ## 💾 存储规范与绿色便携架构

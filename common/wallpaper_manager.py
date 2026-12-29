@@ -87,6 +87,8 @@ APP_ID_MAPPING = {
     "dlss5_injector": "dlss5_injector",
     "app7_gputaskman": "gpu_taskman",
     "gpu_taskman": "gpu_taskman",
+    "app8_gpupref": "gpu_pref",
+    "gpu_pref": "gpu_pref",
 }
 
 SUBAPP_TITLES = {
@@ -98,6 +100,7 @@ SUBAPP_TITLES = {
     "jxr_converter": "JXR HDR 转换器",
     "dlss5_injector": "DLSS 5 插件一键注入",
     "gpu_taskman": "GPU 任务管理器",
+    "gpu_pref": "显卡显存分配助手",
 }
 
 DEFAULT_WALLPAPER_CONFIG = {

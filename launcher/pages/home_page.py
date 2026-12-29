@@ -149,6 +149,14 @@ HOME_MODULES: List[Dict[str, Any]] = [
         "icon": FIF.PIE_SINGLE,
         "badge": "实时监控",
     },
+    {
+        "page_id": "gpupref_page",
+        "title": "显卡显存分配助手",
+        "tag": "双卡分流 · 核显承担日常软件",
+        "desc": "实时识别独显与核显进程占用，自动保护游戏与 AI 引擎，一键将日常软件迁至核显释放独显显存。",
+        "icon": FIF.IOT,
+        "badge": "显存优化",
+    },
 ]
 
 

@@ -353,8 +353,9 @@ def step3_validate_runtime():
             "import common.single_instance;"
             "import launcher.main; import launcher.pages.home_page; import launcher.pages.settings_page;"
             "import apps.app1_hardware.fluent_page; import apps.app2_mfg.fluent_page; import apps.app3_autohdr.fluent_page;"
-            "import apps.app4_dlss.fluent_page; import apps.app5_jxr.fluent_page; import apps.app6_dlss5.fluent_page; import apps.app7_gputaskman.fluent_page;"
+            "import apps.app4_dlss.fluent_page; import apps.app5_jxr.fluent_page; import apps.app6_dlss5.fluent_page; import apps.app7_gputaskman.fluent_page; import apps.app8_gpupref.fluent_page;"
             "import apps.app7_gputaskman.engine.collector; import apps.app7_gputaskman.engine.host;"
+            "import apps.app8_gpupref.core.gpu_probe; import apps.app8_gpupref.core.registry_prefs;"
             "import apps.app5_jxr.engine as _jxr_engine; assert _jxr_engine.native_available(); _jxr_engine.load_native();"
             "import common.fluent_dialogs; import apps.app2_mfg.fluent_dialogs;"
             "import common.wallpaper_manager; import apps.app2_mfg.gui_qt;"
@@ -365,7 +366,7 @@ def step3_validate_runtime():
         res = subprocess.run([str(test_rt_py), "-c", test_code], capture_output=True, text=True, env=clean_env)
         if "VERIFIED_OK" not in res.stdout:
             raise RuntimeError(f"独立运行时验证失败:\nSTDOUT: {res.stdout}\nSTDERR: {res.stderr}")
-        print(" -> 运行时与七大应用及启动器模块验证通过，无任何外部依赖问题！")
+        print(" -> 运行时与八大应用及启动器模块验证通过，无任何外部依赖问题！")
     finally:
         if temp_validate.exists():
             shutil.rmtree(temp_validate, ignore_errors=True)

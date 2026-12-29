@@ -79,6 +79,7 @@ APP_EXACT_TITLES = {
     "app5_jxr": "JXR HDR 转换器 - 转 Ultra HDR / PNG",
     "app6_dlss5": "DM工具箱 - DLSS 5 插件一键注入",
     "app7_gputaskman": "DM工具箱 - GPU 任务管理器",
+    "app8_gpupref": "DM工具箱 - 显卡显存分配助手",
 }
 
 ALLOWED_SUBPROCESS_EXECUTABLES = {"python.exe", "pythonw.exe", "dmbox.exe", "jxrconverter.exe"}
@@ -178,6 +179,16 @@ APPS_METADATA = [
         "icon": "app_icon.png",
         "script_rel": "apps/app7_gputaskman/app.py",
         "work_dir": "apps/app7_gputaskman",
+    },
+    {
+        "id": "app8_gpupref",
+        "page_id": "gpupref_page",
+        "name": "显卡显存分配助手",
+        "tag": "双卡分流 · 释放独显显存",
+        "desc": "基于 DXGI / WDDM 实时识别独显与核显进程占用，自动保护游戏与本地 AI 引擎，将浏览器、微信、IDE 及商店应用分流至核显，释放满血独显 VRAM。",
+        "icon": "app_icon.png",
+        "script_rel": "apps/app8_gpupref/app.py",
+        "work_dir": "apps/app8_gpupref",
     },
 ]
 
@@ -341,6 +352,14 @@ MODULE_NAV_SPECS: Tuple[Tuple[str, str, object, str, str, str], ...] = (
         "apps.app7_gputaskman.fluent_page",
         "GpuTaskManagerPage",
         "多显卡实时显存监控 · 进程引擎负载 · LLM 权重与 KV 缓存透视",
+    ),
+    (
+        "gpupref_page",
+        "显卡显存分配助手",
+        FIF.IOT,
+        "apps.app8_gpupref.fluent_page",
+        "GpuPrefPage",
+        "双显卡显存分流 · 实时诊断独显占用 · 释放满血独显给游戏与本地 AI",
     ),
 )
 
