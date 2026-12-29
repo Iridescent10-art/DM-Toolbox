@@ -333,7 +333,7 @@ class DLSS5MainWindow(DMBaseWindow):
         lbl_head.setFont(QFont("Microsoft YaHei UI", 13, QFont.Weight.Bold))
         lbl_head.setWordWrap(True)
 
-        lbl_sub = QLabel("搭载 DLSS5 NR v15.3.0 扩展底座 (模式 B 默认) / SF PLUS 4.2.0 原生底座 (模式 A) / GITC Uplift 全 API 底座 (模式 C) · 共用二号软件游戏库与 RHI 底座 · 自动兼容多帧生成共存")
+        lbl_sub = QLabel("搭载 DLSS5 NR v15.6.84 扩展底座 (模式 B 默认) / SF PLUS 4.2.0 原生底座 (模式 A) / GITC Uplift 全 API 底座 (模式 C) · 共用二号软件游戏库与 RHI 底座 · 自动兼容多帧生成共存")
         lbl_sub.setObjectName("dlss5_sub_title")
         lbl_sub.setFont(QFont("Microsoft YaHei UI", 9))
         lbl_sub.setWordWrap(True)
@@ -617,14 +617,14 @@ class DLSS5MainWindow(DMBaseWindow):
             "MODE_A"
         )
         self.combo_dlss5_mode.addItem(
-            "模式 B (默认推荐) — DLSS5 NR v15.3.0 [Lecram 新版 · 64 位宿主 · 预设库/对比/多 pass]",
+            "模式 B (默认推荐) — DLSS5 NR v15.6.84 [Lecram 新版 · 64 位宿主 · 预设库/对比/多 pass]",
             "MODE_B"
         )
         self.combo_dlss5_mode.addItem(
             "模式 C (全 API 通用) — gitc-uplift.addon64 [GITC Uplift 2.1.0 · DX9/10/11/12/Vulkan/OpenGL · 自带显存检查与中文界面]",
             "MODE_C"
         )
-        self.combo_dlss5_mode.setCurrentIndex(1)  # 默认模式 B（DLSS5 NR v15.3.0）
+        self.combo_dlss5_mode.setCurrentIndex(1)  # 默认模式 B（DLSS5 NR v15.6.84）
         self.combo_dlss5_mode.currentIndexChanged.connect(self._on_mode_selection_changed)
         card_plugin_layout.addWidget(self.combo_dlss5_mode)
 
@@ -633,10 +633,10 @@ class DLSS5MainWindow(DMBaseWindow):
         self.combo_mode_b_variant.setFixedHeight(32)
         self.combo_mode_b_variant.setFont(QFont("Microsoft YaHei UI", 9))
         self.combo_mode_b_variant.addItem(
-            "模式 B · DLSS5 NR v15.3.0（内置最新）— 18.9 MB · 64 位宿主", "v15.1"
+            "模式 B · DLSS5 NR v15.6.84（内置最新）— 18.9 MB · 64 位宿主", "v15.1"
         )
         self.combo_mode_b_variant.setToolTip(
-            "DLSS5 NR v15.3.0 为当前随包版本：64 位宿主 + 预设库/对比/多 pass；\n"
+            "DLSS5 NR v15.6.84 为当前随包版本：64 位宿主 + 预设库/对比/多 pass；\n"
             "按插件原生默认参数注入，进游戏可在面板内自由调节。"
         )
         self.combo_mode_b_variant.setCurrentIndex(0)
@@ -1443,7 +1443,7 @@ class DLSS5MainWindow(DMBaseWindow):
                 }
             """)
         elif mode == "MODE_B":
-            self.lbl_mode_hint.setText("模式 B：DLSS5 NR v15.3.0（Lecram 新版）· 自动部署 dlss5-nr.addon64 + dlss5-nr-host 宿主 · 原生默认参数 · 进游戏按 Home 打开 NR 面板")
+            self.lbl_mode_hint.setText("模式 B：DLSS5 NR v15.6.84（Lecram 新版）· 自动部署 dlss5-nr.addon64 + dlss5-nr-host 宿主 · 原生默认参数 · 进游戏按 Home 打开 NR 面板")
             self.lbl_mode_hint.setStyleSheet("""
                 QLabel {
                     color: #0284c7;
@@ -1712,7 +1712,7 @@ class DLSS5MainWindow(DMBaseWindow):
         if assets.get("mode_b_path"):
             act_tag = " [当前激活]" if cur_mode == "MODE_B" else ""
             v_name = Path(assets["mode_b_path"]).name
-            ver_b = assets.get("mode_b_version", "v15.3.0")
+            ver_b = assets.get("mode_b_version", "v15.6.84")
             details.append(f"• 模式 B 底座: {v_name} ({assets['mode_b_size_mb']} MB · Lecram {ver_b} [默认推荐]{act_tag})")
         else:
             details.append("• 模式 B 底座: <span style='color: #ef4444;'>缺失 Lecram 底座</span>")
@@ -2011,7 +2011,7 @@ class DLSS5MainWindow(DMBaseWindow):
 
         mode_tag = {
             "MODE_A": "模式 A: SF PLUS 4.2.0 (renodx-dlss.addon64)",
-            "MODE_B": "模式 B: DLSS5 NR v15.3.0",
+            "MODE_B": "模式 B: DLSS5 NR v15.6.84",
             "MODE_C": "模式 C: GITC Uplift",
         }.get(chosen_mode, chosen_mode)
 

@@ -1,0 +1,1515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dlssg_sm86.ini · GeForce Configurator</title>
+<style>
+  /* ============ 设计令牌 ============ */
+  :root{
+    --nv:#76B900;
+    --nv-hi:#9BE000;
+    --nv-lo:#5a8f00;
+    --bg:#050506;
+    --text:#f2f4f0;
+    --muted:#98a196;
+    --dim:#5d675c;
+    --stroke:rgba(255,255,255,.12);
+    --err:#ff5f5f;
+    --warn:#ffc043;
+    --info:#4cc2ff;
+    --r:22px;
+    --font:"Helvetica Neue",Helvetica,Arial,"Segoe UI","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  }
+
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{
+    min-height:100vh;
+    font:15px/1.6 var(--font);
+    color:var(--text);
+    background:
+      radial-gradient(1100px 760px at 8% -18%, rgba(118,185,0,.20), transparent 62%),
+      radial-gradient(900px 700px at 102% 108%, rgba(0,145,255,.13), transparent 60%),
+      radial-gradient(700px 500px at 50% 50%, rgba(255,255,255,.025), transparent 70%),
+      var(--bg);
+    background-attachment:fixed;
+    -webkit-font-smoothing:antialiased;
+  }
+  code{font-family:var(--mono);font-size:.87em}
+
+  /* ============ 液态玻璃基础类 ============ */
+  .glass{
+    position:relative;
+    background:linear-gradient(148deg,
+      rgba(255,255,255,.085) 0%,
+      rgba(255,255,255,.028) 38%,
+      rgba(255,255,255,.045) 72%,
+      rgba(118,185,0,.055) 100%);
+    -webkit-backdrop-filter:blur(28px) saturate(170%);
+    backdrop-filter:blur(28px) saturate(170%);
+    border:1px solid var(--stroke);
+    border-radius:var(--r);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.24),
+      inset 0 -1px 0 rgba(0,0,0,.40),
+      inset 1px 0 0 rgba(255,255,255,.06),
+      0 20px 50px -20px rgba(0,0,0,.9);
+    overflow:hidden;
+    isolation:isolate;
+  }
+  .glass::after{
+    content:"";
+    position:absolute; inset:0;
+    border-radius:inherit;
+    background:linear-gradient(115deg,
+      rgba(255,255,255,.18) 0%,
+      rgba(255,255,255,0) 26%,
+      rgba(255,255,255,0) 74%,
+      rgba(118,185,0,.14) 100%);
+    pointer-events:none;
+    z-index:0;
+    mix-blend-mode:screen;
+  }
+
+  /* ============ 顶栏 ============ */
+  .topbar{
+    position:sticky; top:0; z-index:30;
+    display:flex; flex-wrap:wrap; gap:16px;
+    align-items:center; justify-content:space-between;
+    padding:14px 24px;
+    background:linear-gradient(180deg, rgba(8,10,8,.86), rgba(8,10,8,.62));
+    -webkit-backdrop-filter:blur(30px) saturate(180%);
+    backdrop-filter:blur(30px) saturate(180%);
+    border-bottom:1px solid rgba(255,255,255,.08);
+    box-shadow:0 1px 0 rgba(118,185,0,.28), 0 18px 40px -30px #000;
+  }
+  .brand{display:flex; align-items:center; gap:13px; min-width:0}
+  .logo{
+    width:42px; height:42px; flex:0 0 42px;
+    display:grid; place-items:center;
+    border-radius:11px;
+    background:linear-gradient(155deg, var(--nv-hi), var(--nv) 45%, var(--nv-lo));
+    color:#08120a;
+    font-weight:900; font-size:19px; letter-spacing:-1px;
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.55),
+      inset 0 -2px 4px rgba(0,0,0,.35),
+      0 0 26px -4px rgba(118,185,0,.75);
+    transform:skewX(-6deg);
+  }
+  .logo span{transform:skewX(6deg)}
+  .brand h1{
+    margin:0; font-size:15px; font-weight:700;
+    letter-spacing:.9px; text-transform:uppercase;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .brand p{
+    margin:1px 0 0; font-size:11.5px; letter-spacing:.5px;
+    color:var(--muted); text-transform:uppercase; font-weight:500;
+  }
+  .actions{display:flex; gap:8px; flex-wrap:wrap; align-items:center}
+
+  /* ============ 按钮 ============ */
+  .btn{
+    appearance:none; cursor:pointer; font-family:inherit;
+    display:inline-flex; align-items:center; gap:7px;
+    padding:9px 16px; border-radius:11px;
+    font-size:12.5px; font-weight:600; letter-spacing:.4px;
+    color:var(--text);
+    background:linear-gradient(180deg, rgba(255,255,255,.10), rgba(255,255,255,.035));
+    border:1px solid rgba(255,255,255,.14);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.2), 0 6px 18px -10px #000;
+    -webkit-backdrop-filter:blur(12px);
+    backdrop-filter:blur(12px);
+    transition:transform .14s ease, box-shadow .18s ease, border-color .18s ease, background .18s ease, color .18s ease;
+  }
+  .btn:hover{
+    transform:translateY(-1px);
+    border-color:rgba(255,255,255,.26);
+    background:linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.06));
+  }
+  .btn:active{transform:translateY(0) scale(.985)}
+  .btn.primary{
+    color:#08120a; font-weight:800;
+    background:linear-gradient(180deg, var(--nv-hi), var(--nv) 55%, #67a400);
+    border:1px solid rgba(190,255,60,.45);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.62),
+      inset 0 -2px 5px rgba(0,0,0,.28),
+      0 8px 26px -10px rgba(118,185,0,.95);
+  }
+  .btn.primary:hover{
+    background:linear-gradient(180deg, #b0f700, var(--nv-hi) 55%, #74b800);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.7),
+      0 10px 32px -10px rgba(118,185,0,1);
+  }
+  .btn.ghost{background:transparent}
+  .btn.ghost:hover{background:rgba(255,255,255,.07)}
+
+  /* ============ 语言开关（两个大按钮） ============ */
+  .lang-switch{
+    display:inline-flex; gap:10px;
+    padding-left:14px;
+    margin-left:6px;
+    border-left:1px solid rgba(255,255,255,.12);
+  }
+  .btn.lang{
+    min-width:96px; justify-content:center;
+    padding:12px 22px;
+    font-size:14px; font-weight:800; letter-spacing:.9px;
+    color:var(--muted);
+    border-color:rgba(255,255,255,.16);
+    background:linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.03));
+  }
+  .btn.lang:hover{
+    color:var(--text);
+    border-color:rgba(255,255,255,.3);
+    background:linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,.06));
+  }
+  .btn.lang.active{
+    color:#08120a;
+    border-color:rgba(190,255,60,.5);
+    background:linear-gradient(180deg, var(--nv-hi), var(--nv) 55%, #67a400);
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.62),
+      inset 0 -2px 5px rgba(0,0,0,.28),
+      0 8px 24px -10px rgba(118,185,0,.95);
+  }
+  .btn.lang.active:hover{
+    background:linear-gradient(180deg, #b0f700, var(--nv-hi) 55%, #74b800);
+    color:#08120a;
+  }
+
+  /* ============ 布局 ============ */
+  main{
+    position:relative; z-index:1;
+    display:grid;
+    grid-template-columns:minmax(0,1fr) minmax(360px,460px);
+    gap:20px;
+    padding:22px 24px 80px;
+    max-width:1740px; margin:0 auto;
+    align-items:start;
+  }
+  @media(max-width:1080px){
+    main{grid-template-columns:1fr; padding:18px 14px 70px}
+    .side{position:static !important}
+    .topbar{padding:12px 14px}
+    .lang-switch{padding-left:0; margin-left:0; border-left:0; width:100%}
+  }
+
+  /* ============ 卡片 ============ */
+  .card{margin-bottom:18px; transition:opacity .22s ease, border-color .22s ease, filter .22s ease}
+  .card.muted{opacity:.44; filter:saturate(.4)}
+  .card.muted:hover{opacity:.72}
+  .card-head{padding:16px 20px 0; position:relative; z-index:2}
+  .card-head h2{
+    margin:0 0 5px;
+    font-size:14px; font-weight:700;
+    letter-spacing:1.1px; text-transform:uppercase;
+    display:flex; align-items:center; gap:10px; flex-wrap:wrap;
+  }
+  .sec-name{
+    font-family:var(--mono); font-size:11.5px; font-weight:700;
+    letter-spacing:.6px; text-transform:none;
+    color:#0a1300;
+    background:linear-gradient(180deg, var(--nv-hi), var(--nv));
+    padding:3px 10px 3px 12px;
+    clip-path:polygon(9px 0, 100% 0, 100% 100%, 0 100%);
+    box-shadow:0 0 18px -6px rgba(118,185,0,.9);
+  }
+  .card-desc{margin:0; font-size:12.5px; line-height:1.7; color:var(--muted)}
+  .badge-off{
+    display:none; font-size:10.5px; font-weight:700; letter-spacing:.6px;
+    text-transform:uppercase;
+    color:var(--warn);
+    border:1px solid rgba(255,192,67,.35);
+    background:rgba(255,192,67,.09);
+    padding:2px 8px; border-radius:20px;
+  }
+  .card.muted .badge-off{display:inline-block}
+
+  .fields{
+    padding:14px 20px 18px; position:relative; z-index:2;
+    display:flex; flex-direction:column; gap:18px;
+  }
+  .field{border-top:1px solid rgba(255,255,255,.055); padding-top:16px}
+  .field:first-child{border-top:0; padding-top:2px}
+  .field[hidden]{display:none}
+
+  .field-head{
+    display:flex; align-items:center; justify-content:space-between;
+    gap:10px; margin-bottom:8px; flex-wrap:wrap;
+  }
+  .field-head label{
+    font-size:13.5px; font-weight:650; letter-spacing:.2px;
+    display:flex; align-items:center; gap:9px; cursor:pointer;
+  }
+  .field-head label::before{
+    content:""; width:3px; height:15px; border-radius:2px;
+    background:linear-gradient(180deg, var(--nv-hi), var(--nv-lo));
+    box-shadow:0 0 10px rgba(118,185,0,.85);
+    flex:0 0 3px;
+  }
+  .field-head label code{
+    color:var(--dim); font-weight:500; font-size:11.5px;
+    background:rgba(0,0,0,.35);
+    border:1px solid rgba(255,255,255,.09);
+    padding:1px 7px; border-radius:6px;
+  }
+  .def{
+    font-size:11px; color:var(--dim);
+    letter-spacing:.4px; text-transform:uppercase; font-weight:600;
+  }
+
+  /* ============ 控件 ============ */
+  .ctl{
+    width:100%; padding:11px 14px;
+    border-radius:12px;
+    font:inherit; font-size:13.5px;
+    color:var(--text);
+    background:linear-gradient(180deg, rgba(0,0,0,.55), rgba(0,0,0,.32));
+    border:1px solid rgba(255,255,255,.11);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.07), inset 0 -1px 6px rgba(0,0,0,.5);
+    outline:none;
+    transition:border-color .16s, box-shadow .16s, background .16s;
+  }
+  .ctl:hover{border-color:rgba(255,255,255,.2)}
+  .ctl:focus{
+    border-color:rgba(118,185,0,.85);
+    background:linear-gradient(180deg, rgba(0,0,0,.6), rgba(20,30,10,.4));
+    box-shadow:
+      0 0 0 3px rgba(118,185,0,.16),
+      inset 0 1px 0 rgba(255,255,255,.09),
+      0 0 22px -8px rgba(118,185,0,.8);
+  }
+  select.ctl{
+    appearance:none; cursor:pointer;
+    padding-right:38px;
+    background-image:
+      linear-gradient(180deg, rgba(0,0,0,.55), rgba(0,0,0,.32)),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='7' viewBox='0 0 11 7'%3E%3Cpath fill='%2376B900' d='M5.5 7 0 0h11z'/%3E%3C/svg%3E");
+    background-repeat:no-repeat, no-repeat;
+    background-position:0 0, right 14px center;
+    background-size:100% 100%, 11px 7px;
+  }
+  select.ctl option{background:#111410; color:#e9ece6}
+
+  .help{margin:9px 0 0; font-size:12.5px; line-height:1.78; color:var(--muted)}
+  .help b{color:#cfd8cb; font-weight:650}
+  .help code{
+    color:var(--nv-hi);
+    background:rgba(118,185,0,.10);
+    border:1px solid rgba(118,185,0,.22);
+    padding:1px 6px; border-radius:5px;
+  }
+  body.hide-help .help{display:none}
+
+  /* ============ 侧栏 ============ */
+  .side{
+    position:sticky; top:88px;
+    display:flex; flex-direction:column; gap:18px;
+  }
+  .subttl{
+    color:var(--dim); font-weight:600; font-size:11px; letter-spacing:1px;
+  }
+  .fileinfo{
+    padding:0 20px 12px;
+    font-size:11.5px; color:var(--muted);
+    display:flex; gap:8px; align-items:center; flex-wrap:wrap;
+    position:relative; z-index:2;
+    letter-spacing:.4px; text-transform:uppercase; font-weight:600;
+  }
+  .fileinfo .name{
+    color:var(--nv-hi); font-family:var(--mono);
+    text-transform:none; font-size:12px; letter-spacing:0;
+  }
+
+  #preview{
+    margin:0; padding:16px 18px;
+    max-height:50vh; overflow:auto;
+    position:relative; z-index:2;
+    font-family:var(--mono); font-size:11.6px; line-height:1.7;
+    color:#a9b8a4;
+    background:linear-gradient(180deg, rgba(0,0,0,.5), rgba(0,0,0,.28));
+    border-top:1px solid rgba(255,255,255,.07);
+    white-space:pre; tab-size:2;
+    text-shadow:0 0 22px rgba(118,185,0,.12);
+  }
+  #preview::-webkit-scrollbar{width:10px; height:10px}
+  #preview::-webkit-scrollbar-thumb{
+    background:linear-gradient(180deg, rgba(118,185,0,.55), rgba(118,185,0,.25));
+    border-radius:9px; border:3px solid transparent; background-clip:padding-box;
+  }
+  #preview::-webkit-scrollbar-track{background:transparent}
+
+  /* ============ 校验消息 ============ */
+  #validation{padding:16px 20px 18px; position:relative; z-index:2}
+  .msg{
+    display:flex; gap:11px;
+    padding:11px 13px; margin-bottom:9px;
+    border-radius:13px; font-size:12.6px; line-height:1.65;
+    background:linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,.02));
+    border:1px solid rgba(255,255,255,.10);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.12);
+  }
+  .msg:last-child{margin-bottom:0}
+  .msg .dot{
+    flex:0 0 8px; width:8px; height:8px; border-radius:50%;
+    margin-top:7px; background:var(--muted);
+  }
+  .msg code{color:var(--nv-hi)}
+  .msg.err{border-color:rgba(255,95,95,.34); background:rgba(255,95,95,.08)}
+  .msg.err .dot{background:var(--err); box-shadow:0 0 10px var(--err)}
+  .msg.warn{border-color:rgba(255,192,67,.34); background:rgba(255,192,67,.08)}
+  .msg.warn .dot{background:var(--warn); box-shadow:0 0 10px var(--warn)}
+  .msg.info{border-color:rgba(76,194,255,.30); background:rgba(76,194,255,.07)}
+  .msg.info .dot{background:var(--info); box-shadow:0 0 10px var(--info)}
+  .msg.ok{border-color:rgba(118,185,0,.38); background:rgba(118,185,0,.09)}
+  .msg.ok .dot{background:var(--nv); box-shadow:0 0 12px var(--nv)}
+
+  /* ============ Toast ============ */
+  #toast{
+    position:fixed; left:50%; bottom:30px; z-index:90;
+    transform:translate(-50%, 18px);
+    padding:11px 22px; border-radius:13px;
+    font-size:13px; font-weight:600; letter-spacing:.3px;
+    color:#08120a;
+    background:linear-gradient(180deg, var(--nv-hi), var(--nv));
+    box-shadow:
+      inset 0 1px 0 rgba(255,255,255,.6),
+      0 16px 40px -12px rgba(118,185,0,.9);
+    opacity:0; pointer-events:none;
+    transition:opacity .22s ease, transform .22s ease;
+  }
+  #toast.show{opacity:1; transform:translate(-50%, 0)}
+
+  /* ============ 拖放提示 ============ */
+  body.dragging::after{
+    content:"松开以载入 INI 文件";
+    position:fixed; inset:0; z-index:100;
+    display:grid; place-items:center;
+    font-size:19px; font-weight:800; letter-spacing:2px; text-transform:uppercase;
+    color:var(--nv-hi);
+    background:rgba(3,5,3,.76);
+    -webkit-backdrop-filter:blur(10px);
+    backdrop-filter:blur(10px);
+    box-shadow:inset 0 0 0 3px rgba(118,185,0,.55), inset 0 0 120px rgba(118,185,0,.18);
+  }
+  html[lang="en"] body.dragging::after{content:"Drop to load the INI file"}
+
+  /* ===== XeSS 卡片：Intel 蓝主题（覆盖 GeForce 绿） ===== */
+  .card[data-sec="XeSSFG"]{
+    background:linear-gradient(148deg,
+      rgba(255,255,255,.085) 0%,
+      rgba(255,255,255,.028) 38%,
+      rgba(255,255,255,.045) 72%,
+      rgba(0,113,197,.10) 100%);
+  }
+  .card[data-sec="XeSSFG"]::after{
+    background:linear-gradient(115deg,
+      rgba(255,255,255,.18) 0%,
+      rgba(255,255,255,0) 26%,
+      rgba(255,255,255,0) 74%,
+      rgba(0,145,255,.18) 100%);
+  }
+  .card[data-sec="XeSSFG"] .sec-name{
+    color:#eaf6ff;
+    background:linear-gradient(180deg, #55BEFF, #0071C5 58%, #00559A);
+    box-shadow:0 0 20px -5px rgba(0,145,255,.95);
+  }
+  .card[data-sec="XeSSFG"] .field-head label::before{
+    background:linear-gradient(180deg, #7FD8FF, #0071C5);
+    box-shadow:0 0 12px rgba(0,145,255,.9);
+  }
+  .card[data-sec="XeSSFG"] .ctl:focus{
+    border-color:rgba(0,145,255,.9);
+    background:linear-gradient(180deg, rgba(0,0,0,.6), rgba(0,18,36,.4));
+    box-shadow:
+      0 0 0 3px rgba(0,145,255,.16),
+      inset 0 1px 0 rgba(255,255,255,.09),
+      0 0 24px -8px rgba(0,145,255,.9);
+  }
+  .card[data-sec="XeSSFG"] select.ctl{
+    background-image:
+      linear-gradient(180deg, rgba(0,0,0,.55), rgba(0,0,0,.32)),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='7' viewBox='0 0 11 7'%3E%3Cpath fill='%2300A3FF' d='M5.5 7 0 0h11z'/%3E%3C/svg%3E");
+  }
+  .card[data-sec="XeSSFG"] .help code{
+    color:#7FD4FF;
+    background:rgba(0,113,197,.14);
+    border-color:rgba(0,145,255,.28);
+  }
+
+  /* ===== RayReconstruction 卡片：光追紫青主题 ===== */
+  .card[data-sec="RayReconstruction"]{
+    background:linear-gradient(148deg,
+      rgba(255,255,255,.085) 0%,
+      rgba(255,255,255,.028) 38%,
+      rgba(255,255,255,.045) 72%,
+      rgba(139,92,246,.11) 100%);
+  }
+  .card[data-sec="RayReconstruction"]::after{
+    background:linear-gradient(115deg,
+      rgba(255,255,255,.18) 0%,
+      rgba(255,255,255,0) 26%,
+      rgba(255,255,255,0) 74%,
+      rgba(167,139,250,.18) 100%);
+  }
+  .card[data-sec="RayReconstruction"] .sec-name{
+    color:#f5f0ff;
+    background:linear-gradient(180deg, #b794f6, #7c3aed 58%, #5b21b6);
+    box-shadow:0 0 20px -5px rgba(139,92,246,.95);
+  }
+  .card[data-sec="RayReconstruction"] .field-head label::before{
+    background:linear-gradient(180deg, #c4b5fd, #7c3aed);
+    box-shadow:0 0 12px rgba(139,92,246,.9);
+  }
+  .card[data-sec="RayReconstruction"] .ctl:focus{
+    border-color:rgba(167,139,250,.9);
+    background:linear-gradient(180deg, rgba(0,0,0,.6), rgba(22,12,42,.4));
+    box-shadow:
+      0 0 0 3px rgba(139,92,246,.18),
+      inset 0 1px 0 rgba(255,255,255,.09),
+      0 0 24px -8px rgba(139,92,246,.9);
+  }
+  .card[data-sec="RayReconstruction"] select.ctl{
+    background-image:
+      linear-gradient(180deg, rgba(0,0,0,.55), rgba(0,0,0,.32)),
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='7' viewBox='0 0 11 7'%3E%3Cpath fill='%23a78bfa' d='M5.5 7 0 0h11z'/%3E%3C/svg%3E");
+  }
+  .card[data-sec="RayReconstruction"] .help code{
+    color:#d8b4fe;
+    background:rgba(139,92,246,.14);
+    border-color:rgba(167,139,250,.28);
+  }
+
+  /* ===== 非常用 / 诊断分组分隔条 ===== */
+  .group-divider{
+    display:flex; align-items:center; gap:12px;
+    margin:26px 4px 16px;
+    font-size:11.5px; font-weight:700; letter-spacing:1.1px;
+    text-transform:uppercase; color:var(--dim);
+  }
+  .group-divider::before,
+  .group-divider::after{
+    content:""; flex:1; height:1px;
+    background:linear-gradient(90deg, transparent, rgba(255,255,255,.14), transparent);
+  }
+  .card.advanced-card .sec-name{
+    color:#d4dcd2;
+    background:linear-gradient(180deg, rgba(255,255,255,.20), rgba(255,255,255,.09));
+    box-shadow:none;
+  }
+  .card.advanced-card .field-head label::before{
+    background:linear-gradient(180deg, rgba(255,255,255,.45), rgba(255,255,255,.18));
+    box-shadow:none;
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <div class="logo"><span>G</span></div>
+    <div>
+      <h1 data-i18n="brandTitle"></h1>
+      <p data-i18n="brandSub"></p>
+    </div>
+  </div>
+  <div class="actions">
+    <input type="file" id="fileInput" accept=".ini,.txt,text/plain" hidden>
+    <button class="btn" id="btnOpen" data-i18n="btnOpen"></button>
+    <button class="btn primary" id="btnDownload" data-i18n="btnDownload"></button>
+    <button class="btn" id="btnCopy" data-i18n="btnCopy"></button>
+    <button class="btn ghost" id="btnReset" data-i18n="btnReset"></button>
+    <button class="btn ghost" id="btnHelp"></button>
+    <div class="lang-switch" role="group" aria-label="Language">
+      <button class="btn lang" id="btnLangZh" type="button">中文</button>
+      <button class="btn lang" id="btnLangEn" type="button">English</button>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section id="controls"></section>
+
+  <aside class="side">
+    <div class="card glass">
+      <div class="card-head">
+        <h2 data-i18n="valTitle"></h2>
+      </div>
+      <div id="validation"></div>
+    </div>
+
+    <div class="card glass">
+      <div class="card-head">
+        <h2 data-i18n="prevTitle"></h2>
+      </div>
+      <div class="fileinfo">
+        <span class="name" id="fileName">dlssg_sm86.ini</span>
+        <span id="stat"></span>
+      </div>
+      <pre id="preview"></pre>
+    </div>
+  </aside>
+</main>
+
+<div id="toast"></div>
+
+<!-- ================= 默认 INI（与 config/dlssg_sm86.ini 保持完全同步） ================= -->
+<script type="text/plain" id="defaultIni">; DLSSG SM86 - Copy version.dll, this INI, and dlssg_sm86\ beside the game EXE (one proxy DLL only; see alternatives\README.md).
+; RTX 20 (SM75) / RTX 30 (SM86) auto-detected. Restart game after editing. Invalid values disable that feature (check log).
+; 将 version.dll、本 INI 与 dlssg_sm86\ 复制到游戏主程序旁（仅放一个代理 DLL）；修改后重启生效；填错值会停用对应功能。
+
+[General]
+; 1 = Frame Generation on, 0 = off / 1 = 开启帧生成，0 = 关闭
+Enabled=1
+
+[FrameGeneration]
+; Engine: DLSS (NVIDIA, default) | XeSS (Intel XeSS-FG, 2X-4X only, no fallback)
+Engine=DLSS
+; Generated frames per real frame: 1=2X, 2=3X, 3=4X (default), 4=5X, 5=6X (DLSS only; XeSS max 3)
+MaxGeneratedFrames=3
+
+[DLSSG]
+; Only for Engine=DLSS / 仅 Engine=DLSS 生效
+; 0=stock, 1=bit-exact accel (default), 2=tier 1 + lossy image kernels, 3=max lossy speed
+Optimized=1
+; A=default, B=UI recomposition, C=FG Lite (faster, slightly lower HUD/edge quality)
+Preset=A
+
+[XeSSFG]
+; Only for Engine=XeSS / 仅 Engine=XeSS 生效
+; Optical flow: Coarse | Middle (default) | Fine | CoarseAt4K (Coarse >= 4K, else Middle)
+FlowResolution=Middle
+; UI composition: Auto/0=off (default, interpolate full frame), 1=strict HUD-less + UI composite
+UseHudless=Auto
+
+[SuperResolution]
+; RTX 30 / 20 only. Off (default) | Auto-PERF (Performance tier) | Auto-INT8 (Precision tier)
+; Global preset override: M-PERF / L-PERF (Performance) | M-INT8 / L-INT8 (Precision) | M-FP16 / L-FP16 (baseline)
+Mode=Off
+
+[RayReconstruction]
+; RTX 30 / 20 only (driver >= 580). Off (default) | Performance (100% dense zero-flicker fast path) | Mixed (Precision high-fidelity)
+Mode=Off
+
+; --- Advanced / Diagnostics (rarely needed) / 以下为非常用与诊断项 ---
+
+[Runtime]
+; Bundled (default, dlssg_sm86\runtime\nvngx_dlssg.dll) | External | Pinned (advanced)
+Mode=Bundled
+
+[Logging]
+; Level: 0=off, 1=errors (default), 2=info, 3=trace -> <Directory>\dlssg_sm86.log
+Level=1
+Directory=dlssg_sm86\logs
+
+; More advanced / [Compatibility] / [Debug] keys (DebugHud, ToggleOfficialKey, MarkerScale, Capture, CaptureSR, FrameTiming, Router, etc.): see docs\INSTALL.md
+</script>
+
+<script>
+/* =========================================================================
+   语言：默认 English，用户选择后记住
+   ========================================================================= */
+let LANG = (() => {
+  const saved = localStorage.getItem('dlssg_lang');
+  if (saved === 'zh' || saved === 'en') return saved;
+  return 'en';
+})();
+
+/* 取文案：字符串直接返回，{zh,en} 取当前语言 */
+function L(v) {
+  return (v && typeof v === 'object') ? (v[LANG] ?? v.zh ?? '') : (v ?? '');
+}
+
+/* 静态 UI 文案 */
+const T = {
+  brandTitle: { zh: 'dlssg_sm86.ini 配置工具', en: 'dlssg_sm86.ini Configurator' },
+  brandSub:   { zh: 'DLSS-G / XeSS-FG / SR / RR · RTX 20 / 30 及以上', en: 'DLSS-G / XeSS-FG / SR / RR · RTX 20 / 30 and newer' },
+  btnOpen:    { zh: '📂 打开 INI', en: '📂 Open INI' },
+  btnDownload:{ zh: '⬇ 下载', en: '⬇ Download' },
+  btnCopy:    { zh: '⧉ 复制', en: '⧉ Copy' },
+  btnReset:   { zh: '↺ 重置', en: '↺ Reset' },
+  btnHelp:    { zh: '💡 说明', en: '💡 Help' },
+  btnHelpShow:{ zh: '💡 显示说明', en: '💡 Show help' },
+  valTitle:   { zh: '校验 <span class="subttl">/ VALIDATION</span>', en: 'Validation <span class="subttl">/ 校验</span>' },
+  prevTitle:  { zh: '实时预览 <span class="subttl">/ PREVIEW</span>', en: 'Live preview <span class="subttl">/ 实时预览</span>' },
+  lblDefault: { zh: '默认', en: 'Default' },
+  lblNoSec:   { zh: '当前引擎不使用本节', en: 'Not used by the current engine' },
+  lblCurrent: { zh: '（文件中的当前值）', en: '(current value in file)' },
+  lblLines:   { zh: ' 行', en: ' lines' },
+  divAdv:     { zh: '非常用 · 运行库 / 日志 / 调试', en: 'Advanced · Runtime / Logging / Debug' },
+  toastLoaded:{ zh: '已载入 ', en: 'Loaded ' },
+  toastDown:  { zh: '已下载 ', en: 'Downloaded ' },
+  toastCopy:  { zh: '已复制到剪贴板', en: 'Copied to clipboard' },
+  toastReset: { zh: '已恢复到载入时的内容', en: 'Reverted to the loaded content' }
+};
+
+/* =========================================================================
+   字段定义（核心功能在前，运行库 / 日志 / 调试等非常用项在后）
+   ========================================================================= */
+const SECTIONS = [
+  {
+    sec: 'General',
+    title: { zh: '常规', en: 'General' },
+    desc: {
+      zh: '帧生成总开关（不影响系统代理转发，也不影响下方的超分与光线重建）。',
+      en: 'Master switch for frame generation (does not affect proxy forwarding, Super Resolution, or Ray Reconstruction).'
+    },
+    fields: [{
+      key: 'Enabled',
+      label: { zh: '帧生成开关', en: 'Frame generation' },
+      type: 'select', def: '1',
+      options: [
+        ['1', { zh: '1 · 开启（默认）', en: '1 · On (default)' }],
+        ['0', { zh: '0 · 关闭（游戏自带 DLSS-G 原样加载）', en: '0 · Off (game’s own DLSS-G loads unchanged)' }]
+      ],
+      help: {
+        zh: '<b>1</b> = 开启帧生成；<b>0</b> = 关闭帧生成（RTX 20 / 30 上不会插帧）。',
+        en: '<b>1</b> = enable frame generation; <b>0</b> = disable frame generation.'
+      }
+    }]
+  },
+  {
+    sec: 'FrameGeneration',
+    title: { zh: '帧生成', en: 'Frame Generation' },
+    desc: {
+      zh: '选择插帧引擎（DLSS / XeSS）与目标倍率。',
+      en: 'Choose the frame-generation engine (DLSS / XeSS) and target multiplier.'
+    },
+    fields: [
+      {
+        key: 'Engine',
+        label: { zh: '插帧引擎', en: 'Engine' },
+        type: 'select', def: 'DLSS',
+        options: [
+          ['DLSS', { zh: 'DLSS · NVIDIA DLSS-G（SM86/SM75 内核，默认）', en: 'DLSS · NVIDIA DLSS-G (SM86/SM75 kernels, default)' }],
+          ['XeSS', { zh: 'XeSS · Intel XeSS-FG（2X / 3X / 4X，不退回 DLSS）', en: 'XeSS · Intel XeSS-FG (2X / 3X / 4X, no DLSS fallback)' }]
+        ],
+        help: {
+          zh: '<b>DLSS</b>（默认）= NVIDIA DLSS-G，最高 6X。<b>XeSS</b> = Intel XeSS-FG（<code>xefg_kernels.dll</code>，1=model 18，2/3=model 15），最高 4X；遇到不支持的 RGBA16F 后缓冲直接拒绝，不退回 DLSS。',
+          en: '<b>DLSS</b> (default) = NVIDIA DLSS-G, up to 6X. <b>XeSS</b> = Intel XeSS-FG (<code>xefg_kernels.dll</code>, 1=model 18, 2/3=model 15), up to 4X; unsupported RGBA16F back buffers are refused without falling back to DLSS.'
+        }
+      },
+      {
+        key: 'MaxGeneratedFrames',
+        label: { zh: '每帧生成帧数', en: 'Generated frames per real frame' },
+        type: 'select', def: '3',
+        options: [
+          ['1', { zh: '1 · 2X', en: '1 · 2X' }],
+          ['2', { zh: '2 · 3X', en: '2 · 3X' }],
+          ['3', { zh: '3 · 4X（默认）', en: '3 · 4X (default)' }],
+          ['4', { zh: '4 · 5X（仅 DLSS）', en: '4 · 5X (DLSS only)' }],
+          ['5', { zh: '5 · 6X（仅 DLSS，310.9.16 上限）', en: '5 · 6X (DLSS only, 310.9.16 max)' }]
+        ],
+        help: {
+          zh: '要求项（非提示）：原样上报给游戏，游戏菜单可选更低。超出引擎或游戏插件上限时会停用插帧并记录 <code>max_generated_frames_unsupported</code>。',
+          en: 'Hard requirement advertised to the game (the game menu may pick less). Exceeding the engine or plugin limit disables FG with <code>max_generated_frames_unsupported</code>.'
+        }
+      }
+    ]
+  },
+  {
+    sec: 'DLSSG',
+    title: { zh: 'DLSS 专用', en: 'DLSS only' },
+    desc: {
+      zh: '仅在 Engine=DLSS 时生效。',
+      en: 'Active only when Engine=DLSS.'
+    },
+    fields: [
+      {
+        key: 'Optimized',
+        label: { zh: '一致性档位', en: 'Consistency tier' },
+        type: 'select', def: '1',
+        options: [
+          ['0', { zh: '0 · 原厂数值（最保守，无加速）', en: '0 · Stock numerics (no acceleration)' }],
+          ['1', { zh: '1 · 逐位一致加速（默认，与官方画质完全相同）', en: '1 · Bit-exact acceleration (default, identical to official)' }],
+          ['2', { zh: '2 · 档位 1 + 有损图像内核（更快，PSNR 44–53 dB）', en: '2 · Tier 1 + lossy image kernels (faster, 44–53 dB PSNR)' }],
+          ['3', { zh: '3 · 全部有损加速（最快）', en: '3 · Maximum lossy acceleration (fastest)' }]
+        ],
+        help: {
+          zh: '数字越大越快：<b>0/1</b> 与官方逐位一致；<b>2/3</b> 启用有损加速，不再逐位一致。',
+          en: 'Higher is faster: <b>0/1</b> are bit-identical to official; <b>2/3</b> add lossy speedups.'
+        }
+      },
+      {
+        key: 'Preset',
+        label: { zh: '渲染预设', en: 'Render preset' },
+        type: 'select', def: 'A',
+        options: [
+          ['A', { zh: 'A · 默认（标准质量，不开 UI 重组与 FG Lite）', en: 'A · Default (standard quality)' }],
+          ['B', { zh: 'B · UI 重组（游戏提供无 HUD 画面与 UI 平面时生效）', en: 'B · UI recomposition (when game supplies HUD-less + UI)' }],
+          ['C', { zh: 'C · 轻量插帧 FG Lite（单帧 GPU 耗时约省 32–54%）', en: 'C · FG Lite (~32–54% less GPU time per generated frame)' }]
+        ],
+        help: {
+          zh: '固定执行这里指定的预设，不受游戏或驱动配置覆盖。<b>C</b> 明显更快，HUD 与遮挡边缘画质略低。',
+          en: 'Always runs the selected preset regardless of game/driver requests. <b>C</b> is much faster with slightly lower HUD/occlusion edge quality.'
+        }
+      }
+    ]
+  },
+  {
+    sec: 'XeSSFG',
+    title: { zh: 'XeSS 专用', en: 'XeSS only' },
+    desc: {
+      zh: '仅在 Engine=XeSS 时生效（模型随 MaxGeneratedFrames 自动选择：1=model 18，2/3=model 15）。',
+      en: 'Active only when Engine=XeSS (model follows MaxGeneratedFrames: 1=model 18, 2/3=model 15).'
+    },
+    fields: [
+      {
+        key: 'FlowResolution',
+        label: { zh: '光流分辨率', en: 'Optical-flow resolution' },
+        type: 'select', def: 'Middle',
+        options: [
+          ['Coarse', { zh: 'Coarse · 粗（最快）', en: 'Coarse · Coarse (fastest)' }],
+          ['Middle', { zh: 'Middle · 中（默认）', en: 'Middle · Middle (default)' }],
+          ['Fine', { zh: 'Fine · 细（最慢）', en: 'Fine · Fine (slowest)' }],
+          ['CoarseAt4K', { zh: 'CoarseAt4K · ≥4K 用 Coarse，否则 Middle', en: 'CoarseAt4K · Coarse at ≥4K, else Middle' }]
+        ],
+        help: {
+          zh: '越细越慢。<b>CoarseAt4K</b> 在输出像素 ≥ 3840×2160 时自动切到 Coarse。',
+          en: 'Finer is slower. <b>CoarseAt4K</b> switches to Coarse at ≥ 3840×2160 total pixels.'
+        }
+      },
+      {
+        key: 'UseHudless',
+        label: { zh: 'UI 合成', en: 'UI composition' },
+        type: 'select', def: 'Auto',
+        options: [
+          ['Auto', { zh: 'Auto · 同 0：整幅画面含 UI 一起插值（默认）', en: 'Auto · Same as 0: interpolate full frame with UI (default)' }],
+          ['1', { zh: '1 · 严格合成（缺少无 HUD 画面时报错退出）', en: '1 · Strict composite (errors if HUD-less is missing)' }],
+          ['0', { zh: '0 · 不合成', en: '0 · Off' }]
+        ],
+        help: {
+          zh: '<b>Auto / 0</b>（默认）直接插值完整后缓冲；<b>1</b> 强制仅插值无 HUD 画面再叠加 UI（游戏未提供时会报错退出）。',
+          en: '<b>Auto / 0</b> (default) interpolates the full back buffer; <b>1</b> strictly composites UI over interpolated HUD-less frames.'
+        }
+      }
+    ]
+  },
+  {
+    sec: 'SuperResolution',
+    title: { zh: '超分辨率 (SR)', en: 'Super Resolution (SR)' },
+    desc: {
+      zh: 'DLSS Super Resolution 预设 M / L 加速，仅 RTX 30 / RTX 20 生效（其他显卡自动视为 Off）。',
+      en: 'DLSS Super Resolution Preset M / L acceleration — RTX 30 / RTX 20 only (auto-Off on other GPUs).'
+    },
+    fields: [
+      {
+        key: 'Mode',
+        label: { zh: '超分模式', en: 'SR mode' },
+        type: 'select', def: 'Off',
+        options: [
+          ['Off',       { zh: 'Off · 不介入（默认）', en: 'Off · Untouched (default)' }],
+          ['Auto-PERF', { zh: 'Auto-PERF · 性能档（智能按档位，约 1.57–1.77×，推荐）', en: 'Auto-PERF · Performance tier (smart auto, ~1.57–1.77×, recommended)' }],
+          ['Auto-INT8', { zh: 'Auto-INT8 · 精确档（智能按档位，高保真约 1.2–1.4×）', en: 'Auto-INT8 · Precision tier (smart auto, high-fidelity ~1.2–1.4×)' }],
+          ['M-PERF',    { zh: 'M-PERF · 性能档（全局锁定预设 M，约 1.57–1.70×）', en: 'M-PERF · Performance tier (global Preset M, ~1.57–1.70×)' }],
+          ['L-PERF',    { zh: 'L-PERF · 性能档（全局锁定预设 L，约 1.64–1.77×）', en: 'L-PERF · Performance tier (global Preset L, ~1.64–1.77×)' }],
+          ['M-INT8',    { zh: 'M-INT8 · 精确档（全局锁定预设 M，高保真约 1.3–1.4×）', en: 'M-INT8 · Precision tier (global Preset M, high-fidelity ~1.3–1.4×)' }],
+          ['L-INT8',    { zh: 'L-INT8 · 精确档（全局锁定预设 L，高保真约 1.2–1.35×）', en: 'L-INT8 · Precision tier (global Preset L, high-fidelity ~1.2–1.35×)' }],
+          ['M-FP16',    { zh: 'M-FP16 · 预设 M，NVIDIA 官方 FP16 对照', en: 'M-FP16 · Preset M, official NVIDIA FP16 baseline' }],
+          ['L-FP16',    { zh: 'L-FP16 · 预设 L，NVIDIA 官方 FP16 对照', en: 'L-FP16 · Preset L, official NVIDIA FP16 baseline' }]
+        ],
+        help: {
+          zh: '<b>性能档（Auto-PERF）</b> = 首选：DLAA / 质量 / 平衡保持游戏原生，性能与超级性能档自动启用 RTX 30 2:4 硬件稀疏加速（RTX 20 自动走稠密对等版），兼顾速度与远景清晰。<br><b>精确档（Auto-INT8）</b> = 高保真 INT8，画质几乎与官方无差别。<br><b>M-* / L-*</b> = 全局锁定预设 M 或 L；<b>*-FP16</b> = 官方基线对照。',
+          en: '<b>Performance (Auto-PERF)</b> = recommended: keeps DLAA / Quality / Balanced Native and accelerates Performance & UltraPerformance with RTX 30 2:4 hardware sparsity (100% dense parity on RTX 20).<br><b>Precision (Auto-INT8)</b> = near-lossless INT8.<br><b>M-* / L-*</b> = global preset lock; <b>*-FP16</b> = official FP16 reference.'
+        }
+      }
+    ]
+  },
+  {
+    sec: 'RayReconstruction',
+    title: { zh: '光线重建 (RR)', en: 'Ray Reconstruction (RR)' },
+    desc: {
+      zh: 'DLSS Ray Reconstruction（预设 F）加速，仅 RTX 30 / RTX 20 生效，需 NVIDIA 驱动 ≥ 580。',
+      en: 'DLSS Ray Reconstruction (Preset F) acceleration — RTX 30 / RTX 20 only, requires driver ≥ 580.'
+    },
+    fields: [
+      {
+        key: 'Mode',
+        label: { zh: '光线重建模式', en: 'RR mode' },
+        type: 'select', def: 'Off',
+        options: [
+          ['Off',         { zh: 'Off · 不介入（默认）', en: 'Off · Untouched (default)' }],
+          ['Performance', { zh: 'Performance · 性能档（约 1.41–1.42×，100% 稠密零闪烁零糊，推荐）', en: 'Performance · Performance tier (~1.41–1.42×, 100% dense, zero-flicker, recommended)' }],
+          ['Mixed',       { zh: 'Mixed · 精确档（约 1.34–1.36×，高保真混合 INT8）', en: 'Mixed · Precision tier (~1.34–1.36×, high-fidelity mixed INT8)' }]
+        ],
+        help: {
+          zh: '<b>Off</b>（默认）= 不拦截 <code>nvngx_dlssd.dll</code>，零开销。<br><b>Performance（性能档）</b> = 推荐：100% 稠密零稀疏、零 FFN 通道裁剪高精度架构（优化编码入口与 4 候选 12-tap 八边形后滤波），彻底消除皮肤/高光闪烁与远景毛玻璃糊。<br><b>Mixed（精确档）</b> = 最高画质一致度的高保真混合 INT8。',
+          en: '<b>Off</b> (default) = <code>nvngx_dlssd.dll</code> untouched, zero overhead.<br><b>Performance</b> = recommended: 100% dense zero-sparsity, zero-FFN-pruning pipeline with fused-KVPool prologue and 4-candidate 12-tap octagon DFN — zero skin/specular fireflies and zero distant frosted-glass blur.<br><b>Mixed (Precision)</b> = maximum-fidelity mixed INT8.'
+        }
+      }
+    ]
+  },
+  {
+    sec: 'Runtime',
+    advanced: true,
+    title: { zh: '运行库来源', en: 'Runtime source' },
+    desc: {
+      zh: '非常用项：正常使用保持 Bundled 即可。',
+      en: 'Rarely needed: keep Bundled for normal use.'
+    },
+    fields: [
+      {
+        key: 'Mode',
+        label: { zh: '运行库模式', en: 'Runtime mode' },
+        type: 'select', def: 'Bundled',
+        options: [
+          ['Bundled',  { zh: 'Bundled · 随包 310.9.16（默认）', en: 'Bundled · Packaged 310.9.16 (default)' }],
+          ['External', { zh: 'External · 外部运行库（进阶）', en: 'External · External runtime (advanced)' }],
+          ['Pinned',   { zh: 'Pinned · 固定路径运行库（进阶）', en: 'Pinned · Pinned path (advanced)' }]
+        ],
+        help: {
+          zh: '<b>Bundled</b>（默认）加载 <code>dlssg_sm86\\runtime\\nvngx_dlssg.dll</code>。运行库缺失或校验失败时会关闭帧生成并记一条错误。',
+          en: '<b>Bundled</b> (default) loads <code>dlssg_sm86\\runtime\\nvngx_dlssg.dll</code>. Missing or mismatched files disable FG with an error.'
+        }
+      },
+      {
+        key: 'Path',
+        label: { zh: '运行库路径', en: 'Runtime path' },
+        type: 'text', def: '', omitWhenEmpty: true,
+        visible: () => state['Runtime.Mode'] !== 'Bundled',
+        help: {
+          zh: '仅 External / Pinned 时使用，填写运行库完整路径；留空则不写入。',
+          en: 'Used only with External / Pinned; full path to runtime DLL. Leave empty to omit.'
+        }
+      }
+    ]
+  },
+  {
+    sec: 'Logging',
+    advanced: true,
+    title: { zh: '日志', en: 'Logging' },
+    desc: {
+      zh: '排查问题时再调高日志级别；所有模块统一追加写入 Directory\\dlssg_sm86.log。',
+      en: 'Raise level only when troubleshooting; all modules append to Directory\\dlssg_sm86.log.'
+    },
+    fields: [
+      {
+        key: 'Level',
+        label: { zh: '日志级别', en: 'Log level' },
+        type: 'select', def: '1',
+        options: [
+          ['0', { zh: '0 · 关闭', en: '0 · Off' }],
+          ['1', { zh: '1 · 仅错误（E，默认）', en: '1 · Errors only (E, default)' }],
+          ['2', { zh: '2 · 配置与能力（I）', en: '2 · Config & capability (I)' }],
+          ['3', { zh: '3 · 内核与 Evaluate 追踪（D）', en: '3 · Kernel & Evaluate trace (D)' }]
+        ],
+        help: {
+          zh: '平时保持 <b>1</b>；反馈问题时改为 <b>2</b>；仅深度排查时开 <b>3</b>。',
+          en: 'Keep <b>1</b> normally; use <b>2</b> for bug reports; <b>3</b> only for deep tracing.'
+        }
+      },
+      {
+        key: 'Directory',
+        label: { zh: '日志目录', en: 'Log directory' },
+        type: 'text', def: 'dlssg_sm86\\logs',
+        help: {
+          zh: '相对渲染 EXE 所在目录，默认 <code>dlssg_sm86\\logs</code>。',
+          en: 'Relative to the game EXE folder. Default <code>dlssg_sm86\\logs</code>.'
+        }
+      },
+      {
+        key: 'FrameTiming',
+        label: { zh: '帧耗时统计', en: 'Frame timing log' },
+        type: 'select', def: '0', omitWhenDefault: true,
+        options: [
+          ['0', { zh: '0 · 关闭（默认，不写入 INI）', en: '0 · Off (default, omitted from INI)' }],
+          ['1', { zh: '1 · 开启每秒帧耗时统计日志', en: '1 · Log per-second frame timing stats' }]
+        ],
+        help: {
+          zh: '可选诊断键：设为 <b>0</b> 时不写入 INI，设为 <b>1</b> 时每秒往日志写入真实帧与生成帧耗时统计。',
+          en: 'Optional diagnostic key: omitted when <b>0</b>; logs per-second real/generated frame timings when <b>1</b>.'
+        }
+      }
+    ]
+  },
+  {
+    sec: 'Debug',
+    advanced: true,
+    title: { zh: '调试', en: 'Debug' },
+    desc: {
+      zh: '非常用调试开关：全部保持默认（0）时不会写入 INI。',
+      en: 'Rarely needed debug switches: omitted from the INI while at default (0).'
+    },
+    fields: [
+      {
+        key: 'DebugHud',
+        label: { zh: '统一调试 HUD（模式 / 耗时 / 帧标记）', en: 'Unified Debug HUD (mode / ms / frame cadence)' },
+        type: 'select', def: '0', omitWhenDefault: true,
+        options: [
+          ['0', { zh: '0 · 关闭（默认，不写入 INI，零开销）', en: '0 · Off (default, omitted, zero overhead)' }],
+          ['1', { zh: '1 · 开启（SR/RR 模式与 GPU ms + DL/XE 耗时 + [RL][G1].. 帧节奏）', en: '1 · On (SR/RR mode & GPU ms + DL/XE ms + [RL][G1].. cadence)' }]
+        ],
+        help: {
+          zh: '单开关统一控制左上角 HUD：第 1 行显示当前 SR / RR 模式与毫秒，第 2 行固定显示 <code>DL/XE N.NMS</code> 与 <code>[RL] [G1] [G2] [G3]</code> 帧节奏条。',
+          en: 'Single switch for the corner HUD: Row 0 shows active SR / RR mode & GPU ms; Row 1 shows fixed-width <code>DL/XE N.NMS</code> + <code>[RL] [G1] [G2] [G3]</code> frame cadence strip.'
+        }
+      },
+      {
+        key: 'ToggleOfficialKey',
+        label: { zh: '热切官方 FP16 热键', en: 'Live Official FP16 toggle key' },
+        type: 'text', def: '', omitWhenEmpty: true,
+        help: {
+          zh: '游戏内免重启在帧边界实时切换「加速 INT8 ↔ 官方 FP16」（例如 <code>F9</code> / <code>Insert</code>；留空关闭，支持 <code>F1..F24</code>、字母数字或 VK 码）。',
+          en: 'Frame-boundary hot-switch in-game between accelerated INT8 and Official FP16 (e.g. <code>F9</code> / <code>Insert</code>; leave empty for off; supports <code>F1..F24</code>, letters/digits, or VK code).'
+        }
+      },
+      {
+        key: 'MarkerScale',
+        label: { zh: 'HUD 缩放倍率', en: 'HUD scale' },
+        type: 'select', def: '3', omitWhenDefault: true,
+        options: [
+          ['1', { zh: '1 · 极小', en: '1 · Tiny' }],
+          ['2', { zh: '2 · 紧凑', en: '2 · Compact' }],
+          ['3', { zh: '3 · 默认（1.5× 清晰大字，不写入 INI）', en: '3 · Default (1.5x crisp readable, omitted)' }],
+          ['4', { zh: '4 · 放大（高分屏 4K/5K）', en: '4 · Large (high-DPI 4K/5K)' }],
+          ['5', { zh: '5', en: '5' }],
+          ['6', { zh: '6', en: '6' }],
+          ['7', { zh: '7', en: '7' }],
+          ['8', { zh: '8 · 最大', en: '8 · Maximum' }]
+        ],
+        help: {
+          zh: '调整左上角 HUD 与帧节奏条缩放（<code>1–8</code>，默认 <code>3</code>）。',
+          en: 'Corner HUD & cadence strip scale factor (<code>1–8</code>, default <code>3</code>).'
+        }
+      },
+      {
+        key: 'Capture',
+        label: { zh: 'DLSS-G 抓帧数', en: 'DLSS-G capture frames' },
+        type: 'text', def: '0', omitWhenDefault: true,
+        help: {
+          zh: 'DLSS-G 最小可复现离线回放抓帧（<b>0</b> = 关闭，不写入 INI；默认启用 mip-0 裁剪、跨帧去重与无损 <code>.bin.zlib</code> 压缩）。详见 <code>docs\\CAPTURE.md</code>。',
+          en: 'Minimal reproducible DLSS-G offline replay capture count (<b>0</b> = off, omitted; defaults to mip-0 crop, cross-frame dedup & lossless <code>.bin.zlib</code>). See <code>docs\\CAPTURE.md</code>.'
+        }
+      },
+      {
+        key: 'CaptureSR',
+        label: { zh: 'DLSS 超分 (SR) 抓帧数', en: 'DLSS SR capture frames' },
+        type: 'text', def: '0', omitWhenDefault: true,
+        help: {
+          zh: 'DLSS 超分（feature 1）最小可复现抓帧（<b>0</b> = 关闭，不写入 INI；默认仅录输入、子矩形裁剪、跨帧去重与无损 <code>.bin.zlib</code> 压缩）。详见 <code>docs\\CAPTURE_SR.md</code>。',
+          en: 'Minimal reproducible DLSS Super Resolution (feature 1) capture count (<b>0</b> = off, omitted; defaults to inputs-only, subrect crop, dedup & lossless <code>.bin.zlib</code>). See <code>docs\\CAPTURE_SR.md</code>.'
+        }
+      },
+      {
+        key: 'CaptureRR',
+        label: { zh: '光线重建 (RR) 抓帧数', en: 'DLSS RR capture frames' },
+        type: 'text', def: '0', omitWhenDefault: true,
+        help: {
+          zh: 'DLSS 光线重建（feature 13）最小可复现抓帧（<b>0</b> = 关闭，不写入 INI；自动切换为 feature 13 并写入 <code>dlssg_sm86\\capture_rr</code>，默认无损 <code>.bin.zlib</code> 压缩）。',
+          en: 'Minimal reproducible DLSS Ray Reconstruction (feature 13) capture count (<b>0</b> = off, omitted; automatically selects feature 13 and writes to <code>dlssg_sm86\\capture_rr</code> with lossless <code>.bin.zlib</code>).'
+        }
+      }
+    ]
+  }
+];
+
+/* =========================================================================
+   状态与解析
+   ========================================================================= */
+const DEFAULT_INI = document.getElementById('defaultIni').textContent;
+
+let state = {};
+let sourceLines = [];
+let originalText = '';
+let baseName = 'dlssg_sm86.ini';
+
+function parseIni(text) {
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const values = {}, present = {};
+  let cur = null;
+  lines.forEach((line, i) => {
+    const t = line.trim();
+    if (!t || t[0] === ';' || t[0] === '#') return;
+    const m = t.match(/^\[([^\]]+)\]$/);
+    if (m) { cur = m[1].trim(); return; }
+    const eq = line.indexOf('=');
+    if (eq < 0 || cur === null) return;
+    const id = cur + '.' + line.slice(0, eq).trim();
+    values[id] = line.slice(eq + 1).trim();
+    present[id] = i;
+  });
+  return { lines, values, present };
+}
+
+function insertKey(lines, sec, key, val) {
+  let header = -1, cur = null;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t.startsWith('[') && t.endsWith(']')) {
+      cur = t.slice(1, -1).trim();
+      if (cur === sec) header = i;
+    }
+  }
+  if (header === -1) {
+    // Keep feature sections ahead of [Runtime]/[Logging]/[Debug] when upgrading older INIs
+    if (sec === 'RayReconstruction' || sec === 'SuperResolution') {
+      let before = -1;
+      for (let i = 0; i < lines.length; i++) {
+        const m = lines[i].trim().match(/^\[(Runtime|Logging|Debug)\]$/);
+        if (m) { before = i; break; }
+      }
+      if (before !== -1) {
+        lines.splice(before, 0, '[' + sec + ']', key + '=' + val, '');
+        return;
+      }
+    }
+    if (lines.length && lines[lines.length - 1].trim() !== '') lines.push('');
+    lines.push('[' + sec + ']', key + '=' + val);
+    return;
+  }
+  let end = lines.length, lastKey = -1;
+  for (let i = header + 1; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (t.startsWith('[') && t.endsWith(']')) { end = i; break; }
+    if (t && t[0] !== ';' && t[0] !== '#' && lines[i].indexOf('=') >= 0) lastKey = i;
+  }
+  if (lastKey !== -1) {
+    lines.splice(lastKey + 1, 0, key + '=' + val);
+    return;
+  }
+  let at = end;
+  while (at > header + 1 && lines[at - 1].trim() === '') at--;
+  lines.splice(at, 0, key + '=' + val);
+}
+
+function buildIni() {
+  const lines = sourceLines.slice();
+
+  const present = {};
+  let cur = null;
+  for (let i = 0; i < lines.length; i++) {
+    const t = lines[i].trim();
+    if (!t || t[0] === ';' || t[0] === '#') continue;
+    const m = t.match(/^\[([^\]]+)\]$/);
+    if (m) { cur = m[1].trim(); continue; }
+    const eq = lines[i].indexOf('=');
+    if (eq < 0 || cur === null) continue;
+    present[cur + '.' + lines[i].slice(0, eq).trim()] = i;
+  }
+
+  const adds = [];
+  for (const s of SECTIONS) {
+    for (const f of s.fields) {
+      const id = s.sec + '.' + f.key;
+      const val = state[id];
+      if (val === undefined) continue;
+
+      if (present[id] !== undefined) {
+        const i = present[id], line = lines[i];
+        const eq = line.indexOf('=');
+        const ws = line.slice(eq + 1).match(/^[ \t]*/)[0];
+        lines[i] = line.slice(0, eq + 1) + ws + val;
+      } else {
+        if (f.omitWhenEmpty && val === '') continue;
+        if (f.omitWhenDefault && (val === '' || val === f.def)) continue;
+        if (f.visible && !f.visible()) continue;
+        if (val === f.def) continue;
+        adds.push({ sec: s.sec, key: f.key, val });
+      }
+    }
+  }
+
+  for (const a of adds) insertKey(lines, a.sec, a.key, a.val);
+
+  while (lines.length && lines[lines.length - 1].trim() === '') lines.pop();
+  return lines.join('\n') + '\n';
+}
+
+/* =========================================================================
+   渲染
+   ========================================================================= */
+function render() {
+  const root = document.getElementById('controls');
+  root.innerHTML = '';
+  let advDividerShown = false;
+
+  for (const s of SECTIONS) {
+    if (s.advanced && !advDividerShown) {
+      advDividerShown = true;
+      const div = document.createElement('div');
+      div.className = 'group-divider';
+      div.textContent = L(T.divAdv);
+      root.appendChild(div);
+    }
+    const card = document.createElement('section');
+    card.className = 'card glass' + (s.advanced ? ' advanced-card' : '');
+    card.dataset.sec = s.sec;
+
+    const head = document.createElement('div');
+    head.className = 'card-head';
+    head.innerHTML =
+      `<h2><span class="sec-name">[${s.sec}]</span>${L(s.title)}` +
+      `<span class="badge-off">${L(T.lblNoSec)}</span></h2>` +
+      (s.desc ? `<p class="card-desc">${L(s.desc)}</p>` : '');
+    card.appendChild(head);
+
+    const body = document.createElement('div');
+    body.className = 'fields';
+    for (const f of s.fields) body.appendChild(renderField(s, f));
+    card.appendChild(body);
+    root.appendChild(card);
+  }
+}
+
+function renderField(sec, f) {
+  const id = sec.sec + '.' + f.key;
+
+  const wrap = document.createElement('div');
+  wrap.className = 'field';
+  wrap.dataset.id = id;
+
+  const head = document.createElement('div');
+  head.className = 'field-head';
+  head.innerHTML =
+    `<label for="f-${id}">${L(f.label)}<code>${f.key}</code></label>` +
+    `<span class="def">${L(T.lblDefault)} ${f.def === '' ? '—' : f.def}</span>`;
+  wrap.appendChild(head);
+
+  let ctl;
+  if (f.type === 'select') {
+    ctl = document.createElement('select');
+    ctl.className = 'ctl';
+    ctl.id = 'f-' + id;
+    let hasVal = false;
+    for (const [v, t] of f.options) {
+      const o = document.createElement('option');
+      o.value = v;
+      o.textContent = L(t);
+      ctl.appendChild(o);
+      if (v === state[id]) hasVal = true;
+    }
+    if (!hasVal && state[id] !== undefined) {
+      const o = document.createElement('option');
+      o.value = state[id];
+      o.textContent = state[id] + ' ' + L(T.lblCurrent);
+      ctl.appendChild(o);
+    }
+    ctl.value = state[id];
+    ctl.addEventListener('change', () => { state[id] = ctl.value; refresh(); });
+  } else {
+    ctl = document.createElement('input');
+    ctl.type = 'text';
+    ctl.className = 'ctl';
+    ctl.id = 'f-' + id;
+    ctl.spellcheck = false;
+    ctl.value = state[id] ?? '';
+    ctl.addEventListener('input', () => { state[id] = ctl.value; refresh(); });
+  }
+  wrap.appendChild(ctl);
+
+  if (f.help) {
+    const p = document.createElement('p');
+    p.className = 'help';
+    p.innerHTML = L(f.help);
+    wrap.appendChild(p);
+  }
+  return wrap;
+}
+
+/* =========================================================================
+   动态状态
+   ========================================================================= */
+function updateDynamic() {
+  const eng = state['FrameGeneration.Engine'];
+  document.querySelectorAll('.card[data-sec]').forEach(el => {
+    const sec = el.dataset.sec;
+    let muted = false;
+    if (sec === 'DLSSG' && eng !== 'DLSS') muted = true;
+    if (sec === 'XeSSFG' && eng !== 'XeSS') muted = true;
+    el.classList.toggle('muted', muted);
+  });
+
+  const pathField = document.querySelector('.field[data-id="Runtime.Path"]');
+  if (pathField) pathField.hidden = (state['Runtime.Mode'] === 'Bundled');
+}
+
+/* =========================================================================
+   校验
+   ========================================================================= */
+function esc(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function updateValidation() {
+  const box = document.getElementById('validation');
+  const items = [];
+
+  const eng = state['FrameGeneration.Engine'];
+  const mgfStr = String(state['FrameGeneration.MaxGeneratedFrames'] ?? '');
+  const mgf = /^\d+$/.test(mgfStr) ? parseInt(mgfStr, 10) : NaN;
+
+  if (!Number.isInteger(mgf) || mgf < 1 || mgf > 5) {
+    items.push(['err', L({
+      zh: `<b>MaxGeneratedFrames = ${esc(mgfStr) || '(空)'}</b> 无效：必须是 1–5 的整数。<br>值写错或越界<b>不会被换成默认值</b>——日志记一条 <code>configuration_invalid</code>，帧生成不启用。`,
+      en: `<b>MaxGeneratedFrames = ${esc(mgfStr) || '(empty)'}</b> is invalid: it must be an integer from 1 to 5.<br>An invalid or out-of-range value is <b>never replaced by a default</b> — the log gets one <code>configuration_invalid</code> and frame generation is not enabled.`
+    })]);
+  } else if (eng === 'XeSS' && mgf > 3) {
+    items.push(['err', L({
+      zh: `Engine=XeSS 只支持 <b>2X / 3X / 4X</b>（MaxGeneratedFrames 1–3），当前为 ${mgf}：帧生成不会启用，日志会记 <code>max_generated_frames_unsupported</code>。`,
+      en: `Engine=XeSS supports <b>2X / 3X / 4X</b> (MaxGeneratedFrames 1–3) only; currently ${mgf}. Frame generation will not be enabled and the log will record <code>max_generated_frames_unsupported</code>.`
+    })]);
+  } else if (eng === 'DLSS' && mgf === 5) {
+    items.push(['info', L({
+      zh: '6X 是随包运行库 310.9.16 支持的上限。',
+      en: '6X is the most the bundled runtime 310.9.16 supports.'
+    })]);
+  }
+
+  const legacyModel = sourceLines.some(l => /^\s*Model\s*=/i.test(l));
+  if (legacyModel) {
+    items.push(['warn', L({
+      zh: '文件里还有 <code>Model=</code> 键：该键已于 2026-10-26 删除、不再读取，建议手动删掉（工具只修改已知键，不会自动删除它）。',
+      en: 'The file still contains a <code>Model=</code> key: it was removed on 2026-10-26 and is no longer read; delete it manually (this tool only edits known keys and will not remove it).'
+    })]);
+  }
+
+  if (state['Runtime.Mode'] !== 'Bundled' && !state['Runtime.Path']) {
+    items.push(['warn', L({
+      zh: 'Runtime.Mode 不是 Bundled，但 Path 为空：运行库无法使用时会关闭帧生成并记一条错误。',
+      en: 'Runtime.Mode is not Bundled but Path is empty: the runtime will be unusable, frame generation will be turned off and one error logged.'
+    })]);
+  }
+
+  if (state['General.Enabled'] !== '1') {
+    items.push(['info', L({
+      zh: 'Enabled=0：帧生成关闭（不影响超分与光线重建）。',
+      en: 'Enabled=0: frame generation is off (does not affect Super Resolution or Ray Reconstruction).'
+    })]);
+  }
+  const srMode = String(state['SuperResolution.Mode'] ?? 'Off');
+  const srValid = new Set(['off', 'auto-perf', 'auto-int8', 'm-int8', 'l-int8', 'm-perf', 'l-perf', 'm-fp16', 'l-fp16']);
+  if (!srValid.has(srMode.toLowerCase())) {
+    items.push(['err', L({
+      zh: `<b>SuperResolution.Mode = ${esc(srMode)}</b> 无效：仅支持 Off / Auto-PERF / Auto-INT8 / M-PERF / L-PERF / M-INT8 / L-INT8 / M-FP16 / L-FP16。`,
+      en: `<b>SuperResolution.Mode = ${esc(srMode)}</b> is invalid: allowed values are Off, Auto-PERF, Auto-INT8, M-PERF, L-PERF, M-INT8, L-INT8, M-FP16, L-FP16.`
+    })]);
+  } else if (srMode.toLowerCase() !== 'off') {
+    const low = srMode.toLowerCase();
+    const isPerf = low.endsWith('-perf');
+    const isAuto = low.startsWith('auto-');
+    items.push(['info', L(isAuto ? {
+      zh: `超分 <b>${esc(srMode)}</b>（仅 RTX 30 / 20）：启用${isPerf ? '性能档' : '精确档'}（智能按档位：DLAA/质量/平衡保持原生，性能/超级性能自动加速）。`,
+      en: `Super Resolution <b>${esc(srMode)}</b> (RTX 30 / 20 only): ${isPerf ? 'Performance' : 'Precision'} tier (smart auto: keeps DLAA/Quality/Balanced Native, accelerates Performance & UltraPerformance).`
+    } : isPerf ? {
+      zh: `超分 <b>${esc(srMode)}</b>（仅 RTX 30 / 20）：启用性能档并全局固定预设（追求最高画质一致度可选精确档 Auto-INT8 / M-INT8 / L-INT8）。`,
+      en: `Super Resolution <b>${esc(srMode)}</b> (RTX 30 / 20 only): Performance tier with global preset lock (use Auto-INT8 / M-INT8 / L-INT8 for Precision tier).`
+    } : {
+      zh: `超分 <b>${esc(srMode)}</b>（仅 RTX 30 / 20）：全局固定预设 M / L，在质量 / 平衡 / DLAA 档上可能比原生预设 K 更慢（推荐用 Auto-INT8 / Auto-PERF）。`,
+      en: `Super Resolution <b>${esc(srMode)}</b> (RTX 30 / 20 only): pins preset M / L globally; consider Auto-INT8 / Auto-PERF to keep upper tiers Native.`
+    })]);
+  }
+  const rrMode = String(state['RayReconstruction.Mode'] ?? 'Off');
+  const rrValid = new Set(['off', 'mixed', 'performance']);
+  if (!rrValid.has(rrMode.toLowerCase())) {
+    items.push(['err', L({
+      zh: `<b>RayReconstruction.Mode = ${esc(rrMode)}</b> 无效：仅支持 Off / Performance / Mixed。`,
+      en: `<b>RayReconstruction.Mode = ${esc(rrMode)}</b> is invalid: allowed values are Off, Performance, or Mixed.`
+    })]);
+  } else if (rrMode.toLowerCase() !== 'off') {
+    const isPerf = rrMode.toLowerCase() === 'performance';
+    items.push(['info', L(isPerf ? {
+      zh: '光线重建 <b>Performance</b>（仅 RTX 30 / 20，需驱动 ≥ 580）：启用性能档（约 1.41–1.42×，100% 稠密零闪烁，保留远景清晰度与抗鬼影）。',
+      en: 'Ray Reconstruction <b>Performance</b> (RTX 30 / 20 only, driver ≥ 580): Performance tier (~1.41–1.42×, 100% dense zero-flicker, crisp distant detail & anti-ghosting).'
+    } : {
+      zh: '光线重建 <b>Mixed</b>（仅 RTX 30 / 20，需驱动 ≥ 580）：启用精确档（高保真混合 INT8，画质几乎无损）。',
+      en: 'Ray Reconstruction <b>Mixed</b> (RTX 30 / 20 only, driver ≥ 580): Precision tier (high-fidelity mixed INT8).'
+    })]);
+  }
+  for (const dk of ['Debug.Capture', 'Debug.CaptureSR', 'Debug.CaptureRR']) {
+    const raw = String(state[dk] ?? '0').trim();
+    if (raw !== '' && !/^\d+$/.test(raw)) {
+      items.push(['err', L({
+        zh: `<b>${dk} = ${esc(raw)}</b> 无效：必须是非负整数（0 为关闭）。`,
+        en: `<b>${dk} = ${esc(raw)}</b> is invalid: must be a non-negative integer (0 = off).`
+      })]);
+    }
+  }
+  const cSr = parseInt(state['Debug.CaptureSR'] || '0', 10) || 0;
+  const cRr = parseInt(state['Debug.CaptureRR'] || '0', 10) || 0;
+  if (cSr > 0 && cRr > 0) {
+    items.push(['warn', L({
+      zh: '同时设置了 <code>CaptureSR</code> 与 <code>CaptureRR</code>：二者共用会话，<code>CaptureSR</code> 优先。建议一次只开启其中一个。',
+      en: 'Both <code>CaptureSR</code> and <code>CaptureRR</code> are set: they share one session and <code>CaptureSR</code> takes precedence. Enable only one at a time.'
+    })]);
+  }
+  if (state['Logging.Level'] === '3') {
+    items.push(['info', L({
+      zh: '日志级别 3 会记录内核与 Evaluate 追踪，日志文件增长较快。',
+      en: 'Log level 3 records kernel and Evaluate traces; the log file grows quickly.'
+    })]);
+  }
+
+  box.innerHTML = items.length
+    ? items.map(([lv, t]) =>
+        `<div class="msg ${lv}"><span class="dot"></span><div>${t}</div></div>`).join('')
+    : `<div class="msg ok"><span class="dot"></span><div>${
+        L({ zh: '未发现配置问题。', en: 'No configuration issues found.' })
+      }</div></div>`;
+}
+
+/* =========================================================================
+   刷新
+   ========================================================================= */
+function refresh() {
+  const ini = buildIni();
+  document.getElementById('preview').textContent = ini;
+  document.getElementById('stat').textContent =
+    '· ' + ini.split('\n').length + L(T.lblLines);
+  updateDynamic();
+  updateValidation();
+}
+
+/* =========================================================================
+   静态文案 / 语言按钮
+   ========================================================================= */
+function applyStatic() {
+  document.documentElement.lang = LANG === 'zh' ? 'zh-CN' : 'en';
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const k = el.dataset.i18n;
+    if (T[k]) el.innerHTML = L(T[k]);
+  });
+  document.getElementById('btnLangZh').classList.toggle('active', LANG === 'zh');
+  document.getElementById('btnLangEn').classList.toggle('active', LANG === 'en');
+  const hidden = document.body.classList.contains('hide-help');
+  document.getElementById('btnHelp').innerHTML = L(hidden ? T.btnHelpShow : T.btnHelp);
+}
+
+function setLang(l) {
+  if (l === LANG) return;
+  LANG = l;
+  localStorage.setItem('dlssg_lang', l);
+  applyStatic();
+  render();
+  refresh();
+}
+
+/* =========================================================================
+   载入 / 导出
+   ========================================================================= */
+function applyText(text, name) {
+  originalText = text.replace(/\r\n?/g, '\n');
+  if (name) baseName = name;
+  const p = parseIni(originalText);
+  sourceLines = p.lines;
+
+  state = {};
+  for (const s of SECTIONS) {
+    for (const f of s.fields) {
+      const id = s.sec + '.' + f.key;
+      state[id] = (p.values[id] !== undefined) ? p.values[id] : f.def;
+    }
+  }
+  document.getElementById('fileName').textContent = baseName;
+  render();
+  refresh();
+}
+
+function readFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    applyText(String(reader.result), file.name);
+    showToast(L(T.toastLoaded) + file.name);
+  };
+  reader.readAsText(file, 'utf-8');
+}
+
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(t._t);
+  t._t = setTimeout(() => t.classList.remove('show'), 1900);
+}
+
+function download() {
+  const text = document.getElementById('preview').textContent;
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = baseName || 'dlssg_sm86.ini';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  showToast(L(T.toastDown) + a.download);
+}
+
+async function copyIni() {
+  const text = document.getElementById('preview').textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(L(T.toastCopy));
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    showToast(L(T.toastCopy));
+  }
+}
+
+/* =========================================================================
+   事件绑定
+   ========================================================================= */
+document.getElementById('btnOpen').addEventListener('click', () =>
+  document.getElementById('fileInput').click());
+
+document.getElementById('fileInput').addEventListener('change', e => {
+  const f = e.target.files[0];
+  if (f) readFile(f);
+  e.target.value = '';
+});
+
+document.getElementById('btnDownload').addEventListener('click', download);
+document.getElementById('btnCopy').addEventListener('click', copyIni);
+
+document.getElementById('btnReset').addEventListener('click', () => {
+  applyText(originalText, baseName);
+  showToast(L(T.toastReset));
+});
+
+document.getElementById('btnHelp').addEventListener('click', () => {
+  document.body.classList.toggle('hide-help');
+  const hidden = document.body.classList.contains('hide-help');
+  document.getElementById('btnHelp').innerHTML = L(hidden ? T.btnHelpShow : T.btnHelp);
+});
+
+document.getElementById('btnLangZh').addEventListener('click', () => setLang('zh'));
+document.getElementById('btnLangEn').addEventListener('click', () => setLang('en'));
+
+/* 拖放载入 */
+let dragDepth = 0;
+document.addEventListener('dragenter', e => {
+  if (e.dataTransfer && Array.from(e.dataTransfer.types).includes('Files')) {
+    dragDepth++; document.body.classList.add('dragging');
+  }
+});
+document.addEventListener('dragover', e => e.preventDefault());
+document.addEventListener('dragleave', () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) document.body.classList.remove('dragging');
+});
+document.addEventListener('drop', e => {
+  e.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove('dragging');
+  const f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f) readFile(f);
+});
+
+/* 启动 */
+applyStatic();
+applyText(DEFAULT_INI, 'dlssg_sm86.ini');
+</script>
+</body>
+</html>

@@ -15,7 +15,7 @@
 [![Platform](https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-blue.svg)](https://microsoft.com)
 [![Python](https://img.shields.io/badge/Python-3.14+-green.svg)](https://python.org)
 [![Qt](https://img.shields.io/badge/GUI-PySide6%20%2F%20Fluent%20Design%20(Win11)-orange.svg)](https://www.qt.io)
-[![Release](https://img.shields.io/badge/Release-v4.2.3-brightgreen.svg)](https://github.com/Iridescent10-art/DM-Toolbox/releases)
+[![Release](https://img.shields.io/badge/Release-v4.3.0-brightgreen.svg)](https://github.com/Iridescent10-art/DM-Toolbox/releases)
 
 </div>
 
@@ -57,10 +57,10 @@
 
 - **DLSS Swapper 风格 2:3 海报墙与双注入详情弹窗**：统一整合游戏扫描、拖拽添加（`.exe` / 主目录 / `.lnk`）与双栏详情弹窗；注入/还原全部异步后台执行并带进度条反馈与异常自动回滚保护。
 - **四核心插帧架构 (20/30 系原生首选 · 40/50 系原生解锁 · 全显卡跨卡转译 · ReShade 插件)**：
-  - **🔥 模式 C (`dlssg_for_sm86` 原生插帧 · `0.4.2` · RTX 20/30 系首选推荐)**：专为 NVIDIA Turing / Ampere 深度研发的原生 DLSS-G 插帧核心！不挂钩 `IDXGISwapChain::Present`，天生具备与 DLSS 5（ReShade 6.8）零冲突共存基因，出厂默认 Model C / 3X~4X 低开销调优，严格三件套安全注入。
-  - **模式 A (`dashdogy / MFG-Unlocker` · `v1.7.2`)**：原生支持 NVIDIA RTX 40 / 50 全系列显卡与独立 `XeMFG`（收拢于 `RTXMFG-XeSS/`），支持 2X / 3X / 4X / 6X / Dynamic 倍率（`Backspace` 呼出菜单）。
-  - **模式 B (`OptiScaler` 跨架构转译 · `nightly-20261129`)**：将游戏内原生 DLSS 桥接至 Intel XeFG / AMD FSR 3.1，支持全显卡架构，并在详情弹窗与预设弹窗支持独立快捷键热读写（默认 `Insert`）。
-  - **模式 D (`MFGAdaUnlock-RenoDX` · `1.12.1`)**：通过 `renodx-mfgunlock.addon64` 与 ReShade 底座共享 `dxgi.dll`，在共存状态下实现顺畅的多帧解锁协同。
+  - **🔥 模式 C (`dlssg_for_sm86` 原生插帧 · `0.4.3-bugfix2` · RTX 20/30 系首选推荐)**：专为 NVIDIA Turing / Ampere 深度研发的原生 DLSS-G 插帧核心！不挂钩 `IDXGISwapChain::Present`，天生具备与 DLSS 5（ReShade 6.9.1）零冲突共存基因，出厂默认 Model C / 3X~4X 低开销调优，严格三件套安全注入。
+  - **模式 A (`dashdogy / MFG-Unlocker` · `v1.8.2`)**：原生支持 NVIDIA RTX 40 / 50 全系列显卡与独立 `XeMFG`（收拢于 `RTXMFG-XeSS/`），支持 2X / 3X / 4X / 6X / Dynamic 倍率（`Backspace` 呼出菜单）。
+  - **模式 B (`OptiScaler` 跨架构转译 · `nightly-20261229`)**：将游戏内原生 DLSS 桥接至 Intel XeFG / AMD FSR 3.1，支持全显卡架构，并在详情弹窗与预设弹窗支持独立快捷键热读写（默认 `Insert`）。
+  - **模式 D (`MFGAdaUnlock-RenoDX` · `2.1.1`)**：通过 `renodx-mfgunlock.addon64` 与 ReShade 底座共享 `dxgi.dll`，在共存状态下实现顺畅的多帧解锁协同。
 - **重构 Fluent 2 双栏参数预设弹窗 (`OptiScalerPresetDialog`) & 一键云端全量同步**：
   - 全透明毛玻璃卡片 + 双栏紧凑表单，支持四引擎模式实时切换、INI 正反向双向监听同步，以及多通道组件一键检查与并发测速同步。
 
@@ -99,7 +99,7 @@
 
 - **三底座自由切换与 5 通道云端更新**：
   - **模式 A = SF PLUS `4.2.0`** 原生底座（`renodx-dlss.addon64` + `ShortFusePlus-Panel.addon64` + `nvngx_dlssnr.dll` + `nvngx_dlssnr_real.dll`）；
-  - **模式 B = DLSS5 NR `v15.3.0`** 扩展底座（`dlss5-nr.addon64` + `dlss5-nr.addon32` + `dlss5-nr-host` 宿主）；
+  - **模式 B = DLSS5 NR `v15.6.84`** 扩展底座（`dlss5-nr.addon64` + `dlss5-nr.addon32` + `dlss5-nr-host` 宿主）；
   - **模式 C = GITC Uplift `2.1.0`** 全 API 底座（`gitc-uplift.addon64` / `.addon32` + `gitc-uplift-helper64.exe`）。
   - 云端同步页全面扩展为 5 大独立更新通道（3 套底座 + RTX 50 / RTX 20·30·40 双架构 `nvngx_dlssnr.dll` `310.9.16`），支持一键全量更新与本地导入。
 - **纯 Python PE 图形接口探针 + 代理槽位隔离 (`graphics_probe.py`)**：
@@ -135,10 +135,10 @@
 ## 📦 安装与下载
 
 ### 方式一：下载 Windows 独立安装包 (推荐)
-直接在 [Releases 页面](https://github.com/Iridescent10-art/DM-Toolbox/releases) 下载最新版的 `DM-BOX.exe`：
-- **零环境依赖**：内置专属优化版绿色 Python 3.14 运行时环境，无需安装 Python。
-- **标准安装体验**：默认安装至 `C:\Program Files\DMBOX`，提供桌面快捷方式创建选项。
-- **原生极速启动**：安装后由原生编译的 `DMBOX.exe` 直接拉起，自带管理员授权。
+直接在 [Releases 页面](https://github.com/Iridescent10-art/DM-Toolbox/releases) 按需选择以下两个版本之一：
+- **`DM-BOX.exe`（完整版 · 开箱即用）**：内置全部功能模块与双架构 DLSS 5 神经重构模型（RTX 20/30/40 与 RTX 50 `nvngx_dlssnr.dll`，约占 517 MB），安装后无需联网即可直接注入 DLSS 5。
+- **`DM-BOX-Lite.exe`（精简版 · 轻量下载）**：不含两个大型 DLSS 5 神经重构模型运行库，安装包大幅瘦身；如使用 DLSS 5 模块，只需在「DLSS 5 神经重构 → 云端更新」中点击对应显卡架构的 **「检查」→「应用/下载」** 即可按需在线获取（增量更新也会自动跳过模型包）。
+- **零环境依赖 & 极速启动**：两个版本均内置专属优化版绿色 Python 3.14 运行时，默认安装至 `C:\Program Files\DMBOX`，安装后由原生编译的 `DMBOX.exe` 直接拉起并自带管理员授权。
 
 ### 方式二：从源码运行与二次开发
 1. 克隆本仓库：
@@ -160,8 +160,13 @@
 
 ## 🔨 本地构建安装包
 
-如果您修改了代码并希望重新制作单文件安装包：
-直接双击根目录下的 **`一键打包制作安装包.bat`**，即可自动调用 Inno Setup 编译器在 `dist_setup/` 下生成最新的高压缩安装程序。
+如果您修改了代码并希望重新制作安装包：
+直接双击根目录下的 **`一键打包制作安装包.bat`**（或执行 `python build_installer.py`），即可自动调用 Inno Setup 编译器在 `dist_setup/` 下同时生成：
+- `dist_setup/DM-BOX.exe`（完整版，内置双架构 DLSS 5 模型）
+- `dist_setup/DM-BOX-Lite.exe`（精简版，排除 `apps/app6_dlss5/assets/runtimes/*.dll`，支持按需在线下载）
+- `dist_setup/update-manifest.json` 与 `dist_setup/DM-BOX-*.zip`（供应用内增量热更新上传的清单与分片包）
+
+也可通过参数单独构建某一个版本：`python build_installer.py --variant full` 或 `python build_installer.py --variant lite`。
 
 ---
 

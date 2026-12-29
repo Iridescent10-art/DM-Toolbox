@@ -1728,7 +1728,7 @@ class ComponentUpdater:
             # 2. Fall back to embedded_components
             emb = self._find_embedded_dir()
             if emb:
-                for _v in ("v0.4.2", "v0.4.0"):
+                for _v in ("v0.4.3-bugfix2", "v0.4.2", "v0.4.0"):
                     cand = emb / "dlssg_sm86" / _v
                     if cand.exists():
                         return str(cand)
@@ -1755,9 +1755,9 @@ class ComponentUpdater:
 
         Multi-tier discovery with auto-caching:
 
-        1. Local cache directory (cache_dir / reshade / 6.8.0 / ReShade64.dll or any cached version)
+        1. Local cache directory (cache_dir / reshade / 6.9.1 / ReShade64.dll or any cached version)
 
-        2. Embedded components directory (embedded_components / reshade / 6.8.0 / ReShade64.dll)
+        2. Embedded components directory (embedded_components / reshade / 6.9.1 / ReShade64.dll)
 
         3. Auto-extraction from system %LocalAppData%\\RHI cache
 
@@ -1765,13 +1765,13 @@ class ComponentUpdater:
 
         """
 
-        # Tier 1: Local cache
+        # Tier 1: Local cache (prefer highest version folder)
 
         reshade_cache = self.cache_dir / "reshade"
 
         if reshade_cache.exists():
 
-            for f in reshade_cache.rglob("ReShade64.dll"):
+            for f in sorted(reshade_cache.rglob("ReShade64.dll"), reverse=True):
 
                 if f.is_file() and f.stat().st_size > 4 * 1024 * 1024:
 
@@ -1785,11 +1785,11 @@ class ComponentUpdater:
 
         if emb and emb.exists():
 
-            for ef in emb.rglob("ReShade64.dll"):
+            for ef in sorted(emb.rglob("ReShade64.dll"), reverse=True):
 
                 if ef.is_file() and ef.stat().st_size > 4 * 1024 * 1024:
 
-                    dest = self.cache_dir / "reshade" / "6.8.0" / "ReShade64.dll"
+                    dest = self.cache_dir / "reshade" / "6.9.1" / "ReShade64.dll"
 
                     try:
 
@@ -1825,7 +1825,7 @@ class ComponentUpdater:
 
                 if cand.exists() and cand.stat().st_size > 4 * 1024 * 1024:
 
-                    dest = self.cache_dir / "reshade" / "6.8.0" / "ReShade64.dll"
+                    dest = self.cache_dir / "reshade" / "6.9.1" / "ReShade64.dll"
 
                     try:
 
@@ -1835,7 +1835,7 @@ class ComponentUpdater:
 
                         if emb and emb.exists():
 
-                            emb_dest = emb / "reshade" / "6.8.0" / "ReShade64.dll"
+                            emb_dest = emb / "reshade" / "6.9.1" / "ReShade64.dll"
 
                             emb_dest.parent.mkdir(parents=True, exist_ok=True)
 

@@ -4,7 +4,7 @@ App 6 Fluent Page: DLSS 5 神经重构 (dlss5_page)
 ===============================================
 完整保留 apps.app6_dlss5.engine 全部业务逻辑与边界保护：
 - 与 app2_mfg 共享游戏库（GameCacheManager）并双向同步选中与状态
-- 多底座切换（模式 A SF PLUS 4.2.0 / 模式 B DLSS5 NR v15.3.0 / 模式 C GITC Uplift）
+- 多底座切换（模式 A SF PLUS 4.2.0 / 模式 B DLSS5 NR v15.6.84 / 模式 C GITC Uplift）
 - 代理槽位选择（auto / dxgi.dll / d3d12.dll / d3d11.dll / ReShade64.dll 延时挂载监听）
 - 纯净插件默认注入（不写入自定义预设，仅配置简体中文面板与快捷键）
 - 离线挂钩模式控制台（之后 Upscaled / 呈现 Present / 之前 Before，免启动游戏即时改写）
@@ -363,7 +363,7 @@ class DLSS5ModulePage(DMModulePage):
         )
         self.card_mode.comboBox.setMinimumWidth(340)
         self.card_mode.comboBox.addItem("模式 A · SF PLUS 4.2.0 (renodx-dlss.addon64)", userData="MODE_A")
-        self.card_mode.comboBox.addItem("模式 B (默认) · DLSS5 NR v15.3.0 (Lecram 64位宿主)", userData="MODE_B")
+        self.card_mode.comboBox.addItem("模式 B (默认) · DLSS5 NR v15.6.84 (Lecram 64位宿主)", userData="MODE_B")
         self.card_mode.comboBox.addItem("模式 C · GITC Uplift 2.1.0 (全 API 通用)", userData="MODE_C")
         self.card_mode.comboBox.setCurrentIndex(1)
         self.card_mode.comboBox.currentIndexChanged.connect(self._on_mode_changed)
@@ -1333,6 +1333,7 @@ class DLSS5ModulePage(DMModulePage):
         active_tag = local_data.get("active_tag", "builtin")
         local_tags = {it["tag"] for it in local_items}
         remote_items = self._remote_catalogs.get(channel, [])
+        row = self._cloud_rows.get(channel)
 
         combo.blockSignals(True)
         combo.clear()
@@ -1344,12 +1345,28 @@ class DLSS5ModulePage(DMModulePage):
             if tag in local_tags:
                 continue
             combo.addItem(f"[云端] {tag}", userData={"kind": "remote", "tag": tag, "release": rel})
+        if combo.count() == 0:
+            combo.addItem("[精简版 · 未内置模型，点击「检查」或「应用/下载」在线获取]", userData=None)
+        matched = False
         for idx in range(combo.count()):
             d = combo.itemData(idx)
-            if isinstance(d, dict) and d.get("tag") == active_tag:
+            if isinstance(d, dict) and active_tag and d.get("tag") == active_tag:
                 combo.setCurrentIndex(idx)
+                matched = True
                 break
+        if not matched and combo.count() > 0:
+            combo.setCurrentIndex(0)
         combo.blockSignals(False)
+
+        if row is not None and not self._is_cloud_downloading():
+            cur_st = row["status"].text()
+            if not local_items:
+                if remote_items:
+                    row["status"].setText(f"可下载 {remote_items[0].get('tag_name', '')}")
+                elif cur_st in ("本地就绪", ""):
+                    row["status"].setText("未下载 (精简版)")
+            elif cur_st == "未下载 (精简版)":
+                row["status"].setText("本地就绪")
 
     def _refresh_cloud_combos(self) -> None:
         if not self._cloud_rows:
@@ -1375,7 +1392,11 @@ class DLSS5ModulePage(DMModulePage):
             self._refresh_cloud_combos()
             if row is not None:
                 newest = rels[0] if rels else {}
-                row["status"].setText(f"新版 {newest.get('tag_name')}" if newest.get("is_newer") else "已是最新")
+                has_local = bool(self.model_updater.get_local_versions(channel).get("versions"))
+                if not has_local and newest:
+                    row["status"].setText(f"可下载 {newest.get('tag_name')}")
+                else:
+                    row["status"].setText(f"新版 {newest.get('tag_name')}" if newest.get("is_newer") else "已是最新")
             if not self._batch_running:
                 self.show_success("云端版本已刷新", f"{channel} 共检索到 {len(rels)} 个版本。")
         else:
@@ -1534,7 +1555,16 @@ class DLSS5ModulePage(DMModulePage):
             failed: list = []
             cancelled = False
             try:
+                preferred_nr = self._current_nr_channel()
                 channels = [ch for ch, _t in CLOUD_CHANNEL_ROWS]
+                # 精简版下「一键全部更新」自动跳过与本机显卡不匹配的未安装模型，避免白下 260 MB
+                active_channels = []
+                for ch in channels:
+                    if ch in ("NR_RTX50", "NR_RTX20_30_40") and ch != preferred_nr:
+                        if not self.model_updater.get_local_versions(ch).get("versions"):
+                            continue
+                    active_channels.append(ch)
+                channels = active_channels
                 missing = [ch for ch in channels if ch not in cache]
 
                 def _fetch(ch):

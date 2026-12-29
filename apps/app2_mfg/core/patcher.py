@@ -53,7 +53,7 @@ def ensure_mode_a_xess_runtimes(
                 xess_src_dir = cand
                 break
         if xess_src_dir is None:
-            xess_src_dir = opti_emb_root / "nightly-20261129" / "OptiScaler"
+            xess_src_dir = opti_emb_root / "nightly-20261229" / "OptiScaler"
 
     if not xess_src_dir.exists():
         return False
@@ -1236,10 +1236,10 @@ class PatchEngine:
         os.makedirs(plugins_dir, exist_ok=True)
         dst_asi = os.path.join(plugins_dir, "MFGUnlocker.asi")
 
-        # Prefer the latest cached MFGUnlocker.dll (v1.7.2+), falling back to embedded v1.7.2 / v1.6.1
+        # Prefer the latest cached MFGUnlocker.dll (v1.8.2+), falling back to embedded v1.8.2 / v1.7.2 / v1.6.1
         mfg_dll_path = self.updater.get_latest_cached_file(BackendType.STANDALONE)
         if not mfg_dll_path or not os.path.exists(mfg_dll_path):
-            for _v_tag in ("v1.7.2", "v1.6.1"):
+            for _v_tag in ("v1.8.2", "v1.7.2", "v1.6.1"):
                 _emb_mfg = ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "dashdogy" / _v_tag / "MFGUnlocker.dll"
                 if _emb_mfg.exists():
                     mfg_dll_path = str(_emb_mfg)
@@ -1420,7 +1420,7 @@ class PatchEngine:
         """
         source_dir = self.updater.get_latest_cached_dir(BackendType.DLSSG_SM86)
         if not source_dir or not os.path.exists(source_dir):
-            for _v in ("v0.4.2", "v0.4.0"):
+            for _v in ("v0.4.3-bugfix2", "v0.4.2", "v0.4.0"):
                 emb = ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "dlssg_sm86" / _v
                 if emb.exists():
                     source_dir = str(emb)

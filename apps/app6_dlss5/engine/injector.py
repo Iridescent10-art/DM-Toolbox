@@ -6,7 +6,7 @@ Dedicated, rock-solid one-click injector for DLSS 5 (RenoDX DLSS-NR & ReShade Ad
 Reuses Game Recognition and RHI modules directly from App 2 (app2_mfg).
 Coexists with Mode A/B/C/D frame generation through the shared
 `apps/app2_mfg/core/coexistence.py` router instead of overwriting their proxy slots.
-Defaults to RenoDX DLSS 5 (SF PLUS 4.2.0) for Mode A and DLSS5 NR v15.3.0 for Mode B.
+Defaults to RenoDX DLSS 5 (SF PLUS 4.2.0) for Mode A and DLSS5 NR v15.6.84 for Mode B.
 """
 
 import os
@@ -36,11 +36,11 @@ DLSS5_ENGINE_MODES = {
     },
     "MODE_B": {
         "key": "MODE_B",
-        "title": "模式 B · DLSS5 NR v15.3.0 (Lecram) 扩展底座",
-        "short_name": "模式 B (DLSS5 NR v15.3.0 扩展底座)",
+        "title": "模式 B · DLSS5 NR v15.6.84 (Lecram) 扩展底座",
+        "short_name": "模式 B (DLSS5 NR v15.6.84 扩展底座)",
         "addon_file": "dlss5-nr.addon64",
         "badge": "可选扩展",
-        "desc": "DLSS5 NR v15.3.0 · 64 位宿主架构（dlss5-nr-host）· 原生默认参数 · 预设库 / 对比 / 多 pass",
+        "desc": "DLSS5 NR v15.6.84 · 64 位宿主架构（dlss5-nr-host）· 原生默认参数 · 预设库 / 对比 / 多 pass",
         "ini_section": "RenoDX DLSS5",
         "features": ["NR host (64-bit)", "Preset library", "Compare / Studio", "Pass & hook settings"]
     },
@@ -724,10 +724,10 @@ def scan_plugin_source_assets(source_dir: Optional[Path] = None, mode: str = "MO
         use_cached_overrides = (source_dir is None)
 
     result["mode_a_version"] = "SF PLUS 4.2.0 (内置)"
-    result["mode_b_version"] = "v15.3.0 (内置)"
+    result["mode_b_version"] = "v15.6.84 (内置)"
     result["mode_c_version"] = "2.1.0 (内置)"
-    result["nr_50_version"] = "310.9.16 (内置)"
-    result["nr_20_30_40_version"] = "310.9.16 (内置)"
+    result["nr_50_version"] = "未安装 (精简版)"
+    result["nr_20_30_40_version"] = "未安装 (精简版)"
 
     if use_cached_overrides:
         try:
@@ -838,6 +838,11 @@ def scan_plugin_source_assets(source_dir: Optional[Path] = None, mode: str = "MO
         cand = LOCAL_ASSETS_DIR / "runtimes" / "nvngx_dlssnr_rtx20_30_40.dll"
         result["nr_20_30_40_path"] = str(cand)
         result["nr_20_30_40_size_mb"] = round(cand.stat().st_size / (1024 * 1024), 2)
+
+    if result["nr_50_path"]:
+        result["nr_50_version"] = "310.9.16 (内置)"
+    if result["nr_20_30_40_path"]:
+        result["nr_20_30_40_version"] = "310.9.16 (内置)"
 
     if use_cached_overrides:
         try:
@@ -967,7 +972,7 @@ def check_game_dlss5_status(target_dir: str) -> Dict[str, Any]:
         mode_status_display = "🟢 已注入 DLSS 5 [模式 A · SF PLUS 4.2.0 原生底座]"
     elif has_mode_b and not has_mode_a:
         detected_mode = "MODE_B"
-        mode_status_display = "🔵 已注入 DLSS 5 [模式 B · DLSS5 NR v15.3.0 扩展底座]"
+        mode_status_display = "🔵 已注入 DLSS 5 [模式 B · DLSS5 NR v15.6.84 扩展底座]"
     elif has_mode_a and has_mode_b:
         detected_mode = "MODE_A"
         mode_status_display = "⚠检测到双底座冲突 (模式 A + 模式 B)，建议重新一键注入整理"
@@ -1511,7 +1516,7 @@ class DLSS5Injector:
             "1": "之前 (Before · 原生渲染阶段)"
         }
         lbl = label_map.get(str(hook_point), f"模式 {hook_point}")
-        return True, f"已成功将当前游戏的 DLSS 5 挂钩模式修改为【{lbl}】！\n\n已无缝同步至模式 A (SF PLUS 4.2.0 原生底座) 与模式 B (DLSS5 NR v15.3.0 扩展底座) 配置文件，无需启动游戏即可生效。"
+        return True, f"已成功将当前游戏的 DLSS 5 挂钩模式修改为【{lbl}】！\n\n已无缝同步至模式 A (SF PLUS 4.2.0 原生底座) 与模式 B (DLSS5 NR v15.6.84 扩展底座) 配置文件，无需启动游戏即可生效。"
 
     @staticmethod
     def inject(
@@ -1717,7 +1722,11 @@ class DLSS5Injector:
                 nr_src = assets.get("nr_50_path")
                 arch_label = "RTX 50 系列模型 (回退兼容)"
             else:
-                return False, f"插件包中未找到神经重构模型 (nvngx_dlssnr.dll)！\n请确认插件目录中包含模型文件。"
+                return False, (
+                    f"当前未安装神经重构模型运行库 ({arch_label} / nvngx_dlssnr.dll)！\n\n"
+                    "若您使用的是精简版 (DM-BOX-Lite)，请前往顶部【云端更新】页签，\n"
+                    "点击对应显卡架构行的【检查】→【应用/下载】一键在线获取模型后再注入。"
+                )
 
         # 4. Prepare backup folder
         backup_dir = td / DLSS5_BACKUP_DIRNAME
@@ -2991,7 +3000,7 @@ class DLSS5DelayedInjector:
 
                 time.sleep(0.3)
                 if cls.is_module_loaded(pid, dll_name):
-                    return True, f"🎉 成功向游戏主进程 (PID: {pid}) 注入底座模块: {dll_name}！\n\n游戏内按【Home】键即可呼出 NR 面板（v15.3.0 的 ReShade 菜单为 Shift+Home） / RenoDX 简体中文控制面板！"
+                    return True, f"🎉 成功向游戏主进程 (PID: {pid}) 注入底座模块: {dll_name}！\n\n游戏内按【Home】键即可呼出 NR 面板（v15.6.84 的 ReShade 菜单为 Shift+Home） / RenoDX 简体中文控制面板！"
                 return True, f"远程加载指令已执行 (返回地址: 0x{exit_code.value:X})。"
             finally:
                 cls._k32.VirtualFreeEx(h_process, remote_mem, 0, cls.MEM_RELEASE)

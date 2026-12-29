@@ -1,55 +1,52 @@
 {
   "dashdogy": {
-    "latest_tag": "v1.7.2",
+    "latest_tag": "v1.8.2",
     "cached_versions": {
-      "v1.7.2": {
+      "v1.8.2": {
         "file": "MFGUnlocker.dll",
         "path": "",
-        "sha256": "a9b1c01727fa72763bef8f604e44ec165ce1c98272de00719572b766a11cf28f"
+        "sha256": "b61d7f8441a369b2b2c795b73ed4a17d2ca379ed26ab48f45bd31c50a442089a"
       }
     }
   },
   "optiscaler": {
-    "latest_tag": "nightly-20261129",
+    "latest_tag": "nightly-20261229",
     "cached_versions": {
-      "nightly-20261129": {
+      "nightly-20261229": {
         "file": "OptiScaler.dll",
         "path": "",
         "dir": "",
-        "sha256": "41714652dd165428f3ab52dd845abab6befda06287508d1d5e16def13986a098"
+        "sha256": "7cb8b416d6dc4fab92845f2ff236f496e4eaa6852d37d9e305c5958f9f107c69"
       }
     }
   },
   "reshade": {
-    "latest_tag": "6.8.0",
+    "latest_tag": "6.9.1",
     "cached_versions": {
-      "6.8.0": {
+      "6.9.1": {
         "file": "ReShade64.dll",
         "path": "",
-        "sha256": "0cee63f9c9f13f3ac909c5b4903f4dbb4b719a7ab3b4f13b0deaf83c814b94f7"
+        "sha256": "df86e94e6ed75c8cc19866a33064ca6467e6122f8bcdb595f8d234241540852b"
       }
     }
   },
   "dlssg_sm86": {
-    "latest_tag": "0.4.2",
+    "latest_tag": "0.4.3-bugfix2",
     "cached_versions": {
-      "v0.4.0": {
-        "dir": "dlssg_sm86/v0.4.0",
-        "file": "version.dll"
-      },
-      "0.4.2": {
-        "dir": "dlssg_sm86/v0.4.2",
-        "file": "version.dll"
+      "0.4.3-bugfix2": {
+        "dir": "dlssg_sm86/v0.4.3-bugfix2",
+        "file": "version.dll",
+        "sha256": "898190fe1521027cd6b3a2a881a2558a993be7dbf9c94ec90c6128e36f634a56"
       }
     }
   },
   "mavismmg": {
-    "latest_tag": "1.12.1",
+    "latest_tag": "2.1.1",
     "cached_versions": {
-      "1.12.1": {
+      "2.1.1": {
         "file": "renodx-mfgunlock.addon64",
-        "dir": "mavismmg/1.12.1",
-        "sha256": "fc5afd831c1fea5b6c0ecc7a47b0a14b37d78a0f0eecbbfba72459f14a061977"
+        "dir": "mavismmg/2.1.1",
+        "sha256": "a1dcce16fad1a1abab30256109b55304cda0eb1ea44b5a898078b321814f3dc4"
       }
     }
   }

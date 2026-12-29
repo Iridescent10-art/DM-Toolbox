@@ -355,7 +355,7 @@ class IniConfigManager:
             asi_path = plugins_dir / "MFGUnlocker.asi"
             mfg_dll = updater.get_latest_cached_file(BackendType.STANDALONE)
             if not mfg_dll or not os.path.exists(mfg_dll):
-                for v_tag in ["v1.7.2", "v1.7.1", "v1.7.0", "v1.6.1"]:
+                for v_tag in ["v1.8.2", "v1.7.2", "v1.7.1", "v1.7.0", "v1.6.1"]:
                     emb_mfg = Path(__file__).resolve().parent.parent / "embedded_components" / "dashdogy" / v_tag / "MFGUnlocker.dll"
                     if emb_mfg.exists():
                         mfg_dll = str(emb_mfg)

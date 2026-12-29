@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 MANIFEST_FILENAME = "update-manifest.json"
+LITE_MARKER_REL = "apps/app6_dlss5/assets/runtimes/.lite_edition"
 SCHEMA_VERSION = 1
 
 PACK_FILENAMES: Dict[str, str] = {
@@ -78,7 +79,22 @@ def should_ignore_rel_path(rel_path: str) -> bool:
         return True
     if low.startswith("apps/app5_jxr/输出/") or low.startswith("apps/app5_jxr/output/") or low.startswith("apps/app5_jxr/outputs/"):
         return True
+    if low == LITE_MARKER_REL:
+        return True
     return False
+
+
+def is_lite_install(app_dir: Path) -> bool:
+    """Detect whether `app_dir` is a DM-BOX-Lite installation (without bundled DLSS 5 NR runtime DLLs)."""
+    root = Path(app_dir)
+    if (root / LITE_MARKER_REL).is_file():
+        return True
+    if not is_packaged_install(root):
+        return False
+    rt_dir = root / "apps" / "app6_dlss5" / "assets" / "runtimes"
+    has_50 = (rt_dir / "nvngx_dlssnr_rtx50.dll").is_file()
+    has_40 = (rt_dir / "nvngx_dlssnr_rtx20_30_40.dll").is_file()
+    return not has_50 and not has_40
 
 
 def assign_update_pack(rel_path: str, size_bytes: int = 0) -> str:
@@ -271,6 +287,7 @@ def plan_incremental_update(
     needed_pack_keys: set[str] = set()
     remote_paths: set[str] = set()
     unchanged_count = 0
+    lite_mode = is_lite_install(app_dir)
 
     for entry in remote_files:
         if not isinstance(entry, dict):
@@ -282,6 +299,12 @@ def plan_incremental_update(
         expected_size = int(entry.get("size") or 0)
         expected_sha = (entry.get("sha256") or "").lower()
         pack_key = entry.get("pack") or assign_update_pack(rel, expected_size)
+
+        # 精简版安装不包含 517 MB 的内置 DLSS 5 模型运行库；增量更新时跳过 app6-runtimes 分片，
+        # 避免每次小更新都把 360 MB 运行库强行拉给精简版用户。
+        if lite_mode and pack_key == "app6-runtimes":
+            unchanged_count += 1
+            continue
 
         target = _safe_rel_target(app_dir, rel)
         if target is None:

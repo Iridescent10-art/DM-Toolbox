@@ -90,6 +90,29 @@ class _AppUpdateSignalBus(QObject):
 APP_UPDATE_SIGNAL = _AppUpdateSignalBus()
 
 
+def select_preferred_installer_asset(assets: list, lite_install: bool) -> Optional[Dict[str, Any]]:
+    """从 Release 资产列表中按安装形态挑选匹配的安装包 (.exe)。
+    - 精简版优先匹配名称包含 'lite' 的 .exe（如 DM-BOX-Lite.exe）；
+    - 完整版优先匹配 DM-BOX.exe，其次匹配名称不含 'lite' 的 .exe；
+    - 若目标版本未分包，则回退到唯一的 .exe 资产。
+    """
+    exe_assets = [a for a in (assets or []) if str(a.get("name") or "").lower().endswith(".exe")]
+    if not exe_assets:
+        return None
+    if lite_install:
+        hit = next((a for a in exe_assets if "lite" in str(a.get("name") or "").lower()), None)
+        if hit is not None:
+            return hit
+    else:
+        hit = next((a for a in exe_assets if str(a.get("name") or "").lower() == "dm-box.exe"), None)
+        if hit is not None:
+            return hit
+        hit = next((a for a in exe_assets if "lite" not in str(a.get("name") or "").lower()), None)
+        if hit is not None:
+            return hit
+    return exe_assets[0]
+
+
 def get_mirror_display_name(mirror_id: str) -> str:
     """Map internal mirror IDs (`direct`, `ghproxy_com`, ...) to readable display labels."""
     if mirror_id in MIRROR_DISPLAY_NAMES:
@@ -1214,16 +1237,15 @@ class AppUpdateDialog(FrostedMessageBoxBase):
             pub_at = pub_at.replace("T", " ").replace("Z", "")
         self.lbl_rel_date.setText(f"发布时间: <b>{pub_at}</b>")
 
-        # Find DM-BOX.exe and update-manifest.json assets
+        # Find preferred installer (.exe: Lite install -> DM-BOX-Lite.exe, Full -> DM-BOX.exe) and update-manifest.json
+        from common.incremental_updater import is_lite_install
         assets = release.get("assets", [])
-        installer_asset = None
-        manifest_asset = None
-        for a in assets:
-            a_name = a.get("name", "").lower()
-            if installer_asset is None and a_name.endswith(".exe"):
-                installer_asset = a
-            elif a_name == MANIFEST_FILENAME:
-                manifest_asset = a
+        installer_asset = select_preferred_installer_asset(assets, is_lite_install(APP_ROOT))
+
+        manifest_asset = next(
+            (a for a in assets if a.get("name", "").lower() == MANIFEST_FILENAME),
+            None,
+        )
 
         self.selected_asset = installer_asset
         self.selected_manifest_asset = manifest_asset
@@ -1327,7 +1349,8 @@ class AppUpdateDialog(FrostedMessageBoxBase):
         tag = self.selected_release.get("tag_name", "update")
         target_dir = CACHE_ROOT / "updates"
         target_dir.mkdir(parents=True, exist_ok=True)
-        dest_path = str(target_dir / f"DM-BOX-{tag}.exe")
+        asset_stem = Path(self.selected_asset.get("name") or "DM-BOX.exe").stem or "DM-BOX"
+        dest_path = str(target_dir / f"{asset_stem}-{tag}.exe")
         expected_sz = int(self.selected_asset.get("size") or 0)
 
         # Switch UI to downloading state

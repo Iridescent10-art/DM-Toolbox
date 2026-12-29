@@ -245,6 +245,10 @@ def find_reshade_framework_dll() -> Optional[str]:
 
     candidates = [
 
+        ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "reshade" / "6.9.1" / "ReShade64.dll",
+
+        ROOT_DIR / "defaults" / "app2_mfg" / "embedded_components" / "reshade" / "6.9.1" / "ReShade64.dll",
+
         ROOT_DIR / "apps" / "app2_mfg" / "embedded_components" / "reshade" / "6.8.0" / "ReShade64.dll",
 
         ROOT_DIR / "defaults" / "app2_mfg" / "embedded_components" / "reshade" / "6.8.0" / "ReShade64.dll",
@@ -254,6 +258,8 @@ def find_reshade_framework_dll() -> Optional[str]:
     appdata = os.environ.get("APPDATA", "")
 
     if appdata:
+
+        candidates.append(Path(appdata) / "ToolboxMaster" / "cache" / "app2_mfg" / "reshade" / "6.9.1" / "ReShade64.dll")
 
         candidates.append(Path(appdata) / "ToolboxMaster" / "cache" / "app2_mfg" / "reshade" / "6.8.0" / "ReShade64.dll")
 

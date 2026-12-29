@@ -19,7 +19,22 @@ from common.incremental_updater import build_manifest_and_packs
 ROOT_DIR = Path(__file__).resolve().parent
 PYTHON_SYS_DIR = Path(os.environ.get("LOCALAPPDATA")) / "Programs" / "Python" / "Python314"
 CSC_PATH = Path(r"C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe")
-ISCC_PATH = Path(r"C:\Users\17547\AppData\Local\Programs\Inno Setup 6\ISCC.exe")
+def _find_iscc() -> Path:
+    candidates = [
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "Inno Setup 6" / "ISCC.exe",
+        Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
+        Path(r"C:\Program Files\Inno Setup 6\ISCC.exe"),
+    ]
+    which = shutil.which("ISCC") or shutil.which("iscc")
+    if which:
+        candidates.insert(0, Path(which))
+    for p in candidates:
+        if p and p.exists():
+            return p
+    return candidates[0]
+
+
+ISCC_PATH = _find_iscc()
 
 DIST_DIR = ROOT_DIR / "dist" / "DMBOX"
 SETUP_OUTPUT_DIR = ROOT_DIR / "dist_setup"
@@ -392,14 +407,34 @@ def step3b_build_incremental_artifacts():
     print(f" -> update-manifest.json 生成完成 (共索引 {len(manifest.get('files', []))} 个文件)")
 
 
-def step4_build_inno_installer():
+def _render_inno_iss(
+    *,
+    output_base_filename: str,
+    edition_label: str,
+    exclude_dlss5_runtimes: bool,
+    lite_marker_dir: Path | None = None,
+) -> str:
     cpu_count = os.cpu_count() or 8
-    print(f"[5/6] 正在配置 Inno Setup 安装包制作脚本 (启用全部 {cpu_count} 核心多线程极速压缩)...")
-    SETUP_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    iss_file = ROOT_DIR / "dist" / "DMBOX_Setup.iss"
     icon_path = ROOT_DIR / "common" / "assets" / "app_icon.ico"
+    title_suffix = f" ({edition_label})" if edition_label else ""
+    files_lines = []
+    if exclude_dlss5_runtimes:
+        files_lines.append(
+            f'Source: "{str(DIST_DIR)}\\*"; Excludes: "apps\\app6_dlss5\\assets\\runtimes\\*.dll"; '
+            'DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs'
+        )
+        if lite_marker_dir is not None:
+            files_lines.append(
+                f'Source: "{str(lite_marker_dir)}\\.lite_edition"; '
+                'DestDir: "{app}\\apps\\app6_dlss5\\assets\\runtimes"; Flags: ignoreversion'
+            )
+    else:
+        files_lines.append(
+            f'Source: "{str(DIST_DIR)}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs'
+        )
+    files_block = "\n".join(files_lines)
 
-    iss_content = f"""[Setup]
+    return f"""[Setup]
 ; 基本应用信息
 AppName=DM工具箱
 AppVersion={APP_VERSION}
@@ -409,7 +444,7 @@ AppSupportURL=https://github.com/Iridescent10-art/DM-Toolbox
 AppUpdatesURL=https://github.com/Iridescent10-art/DM-Toolbox/releases
 VersionInfoVersion={_four_part_version(APP_VERSION)}
 VersionInfoCompany=DM Studio
-VersionInfoDescription=DM工具箱 安装向导
+VersionInfoDescription=DM工具箱{title_suffix} 安装向导
 VersionInfoProductName=DM工具箱
 VersionInfoProductVersion={_four_part_version(APP_VERSION)}
 VersionInfoCopyright=Copyright (C) 2026 DM Studio
@@ -417,7 +452,7 @@ DefaultDirName={{autopf}}\\DMBOX
 DefaultGroupName=DM工具箱
 AllowNoIcons=yes
 OutputDir={str(SETUP_OUTPUT_DIR)}
-OutputBaseFilename=DM-BOX
+OutputBaseFilename={output_base_filename}
 SetupIconFile={str(icon_path)}
 Compression=lzma2/ultra64
 SolidCompression=yes
@@ -438,13 +473,13 @@ CloseApplicationsFilter=*.exe
 Name: "chinesesimplified"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
-SetupAppTitle=DM工具箱 安装向导
-SetupWindowTitle=安装 - DM工具箱
-SelectDirLabel3=安装程序将把 DM工具箱 安装到以下文件夹：
+SetupAppTitle=DM工具箱{title_suffix} 安装向导
+SetupWindowTitle=安装 - DM工具箱{title_suffix}
+SelectDirLabel3=安装程序将把 DM工具箱{title_suffix} 安装到以下文件夹：
 SelectDirBrowseLabel=点击“下一步”继续。如果要安装到其他文件夹，请点击“浏览”。
 SelectTasksLabel2=请勾选您希望安装程序执行的附加任务，然后点击“下一步”：
-FinishedHeadingLabel=DM工具箱 安装向导已完成
-FinishedLabel=安装程序已在您的计算机上安装完成 DM工具箱。\\n\\n点击“完成”即可立即体验。
+FinishedHeadingLabel=DM工具箱{title_suffix} 安装向导已完成
+FinishedLabel=安装程序已在您的计算机上安装完成 DM工具箱{title_suffix}。\\n\\n点击“完成”即可立即体验。
 ClickFinish=点击“完成”退出安装向导。
 
 [CustomMessages]
@@ -456,8 +491,8 @@ chinesesimplified.LaunchProgram=立即运行 DM工具箱
 Name: "desktopicon"; Description: "{{cm:CreateDesktopIcon}}"; GroupDescription: "{{cm:AdditionalIcons}}"; Flags: checkedonce
 
 [Files]
-; 打包 dist/DMBOX 下的所有资源文件
-Source: "{str(DIST_DIR)}\\*"; DestDir: "{{app}}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; 打包 dist/DMBOX 下的资源文件
+{files_block}
 
 [Icons]
 ; 开始菜单与桌面快捷方式
@@ -530,33 +565,74 @@ begin
   end;
 end;
 """
-    iss_file.write_text(iss_content, encoding="utf-8-sig")
-    print(" -> ISS 脚本配置完成，正在通过 Inno Setup 高效压缩打包...")
 
-    cmd = [str(ISCC_PATH), str(iss_file)]
-    res = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
-    if res.returncode != 0:
-        raise RuntimeError(f"ISCC 打包失败: {res.stderr}\n{res.stdout}")
 
-    out_installer = SETUP_OUTPUT_DIR / "DM-BOX.exe"
-    if out_installer.exists():
+def step4_build_inno_installer(variants: tuple[str, ...] = ("full", "lite")):
+    cpu_count = os.cpu_count() or 8
+    print(f"[5/6] 正在配置 Inno Setup 双版本安装包构建 (启用全部 {cpu_count} 核心多线程极速压缩)...")
+    SETUP_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    lite_marker_dir = ROOT_DIR / "dist" / "_lite_marker"
+    lite_marker_dir.mkdir(parents=True, exist_ok=True)
+    (lite_marker_dir / ".lite_edition").write_text(
+        f"edition=lite\nversion={APP_VERSION}\n",
+        encoding="utf-8",
+    )
+
+    specs = {
+        "full": ("DM-BOX", "", False, ROOT_DIR / "dist" / "DMBOX_Setup.iss"),
+        "lite": ("DM-BOX-Lite", "精简版·按需下载模型", True, ROOT_DIR / "dist" / "DMBOX_Setup_Lite.iss"),
+    }
+
+    built_outputs = []
+    for key in variants:
+        out_base, label, excl_rt, iss_file = specs[key]
+        iss_content = _render_inno_iss(
+            output_base_filename=out_base,
+            edition_label=label,
+            exclude_dlss5_runtimes=excl_rt,
+            lite_marker_dir=lite_marker_dir if excl_rt else None,
+        )
+        iss_file.write_text(iss_content, encoding="utf-8-sig")
+        print(f" -> 正在编译 [{key.upper()}] {out_base}.exe ...")
+        res = subprocess.run([str(ISCC_PATH), str(iss_file)], capture_output=True, text=True, errors="replace")
+        if res.returncode != 0:
+            raise RuntimeError(f"ISCC 打包 ({out_base}) 失败: {res.stderr}\n{res.stdout}")
+        out_installer = SETUP_OUTPUT_DIR / f"{out_base}.exe"
+        if not out_installer.exists():
+            raise RuntimeError(f"未在输出目录检测到安装包: {out_installer}")
         mb = out_installer.stat().st_size / (1024 * 1024)
-        print(f"[6/6] [OK] 安装包打包成功！输出路径:\n{out_installer}\n安装包体积: {mb:.2f} MB (高密度 LZMA2 极速压缩)")
-    else:
-        print("[!] 未在输出目录检测到安装包文件，请检查编译输出。")
+        built_outputs.append((key, out_installer, mb))
+        print(f"    [OK] {out_installer.name}: {mb:.2f} MB")
+
+    print("[6/6] [OK] 双版本安装包构建全部完成:")
+    for key, path, mb in built_outputs:
+        desc = "完整版 (内置双架构 DLSS 5 模型)" if key == "full" else "精简版 (不含 DLSS 5 模型，可软件内按需下载)"
+        print(f"  - {path} ({mb:.2f} MB) — {desc}")
 
 
 def main():
+    import argparse
+    parser = argparse.ArgumentParser(description="DM工具箱 双版本 (完整版 + 精简版) 一键打包程序")
+    parser.add_argument(
+        "--variant",
+        choices=("both", "full", "lite"),
+        default="both",
+        help="选择打包版本：both=完整版+精简版(默认), full=仅完整版, lite=仅精简版",
+    )
+    args = parser.parse_args()
+    variants = ("full", "lite") if args.variant == "both" else (args.variant,)
+
     print("==================================================")
-    print("      DM工具箱 一键式全资源安装包构建程序         ")
+    print("      DM工具箱 一键式全资源/精简版双安装包构建     ")
     print("==================================================")
     step1_compile_native_launcher()
     step2_assemble_staging_tree()
     step3_validate_runtime()
     step3b_build_incremental_artifacts()
-    step4_build_inno_installer()
+    step4_build_inno_installer(variants=variants)
     print("==================================================")
-    print("构建全部顺利完成！您可以直接将安装包分享给好友安装使用。")
+    print("构建全部顺利完成！dist_setup/ 中已输出对应版本安装包与增量补丁。")
 
 
 if __name__ == "__main__":

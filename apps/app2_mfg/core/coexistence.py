@@ -567,7 +567,7 @@ def ensure_ngx_core(
 
 
 def _find_dashdogy_source() -> Optional[str]:
-    """Locate the bundled MFGUnlocker.dll (v1.7.2+) to deploy Mode A proxy."""
+    """Locate the bundled MFGUnlocker.dll (v1.8.2+) to deploy Mode A proxy."""
     try:
         from core.updater import ComponentUpdater
         from core.models import BackendType
@@ -579,6 +579,7 @@ def _find_dashdogy_source() -> Optional[str]:
     root = Path(__file__).resolve().parent.parent.parent.parent
     dash_root = root / "apps" / "app2_mfg" / "embedded_components" / "dashdogy"
     for cand in [
+        dash_root / "v1.8.2" / "MFGUnlocker.dll",
         dash_root / "v1.7.2" / "MFGUnlocker.dll",
         dash_root / "v1.7.1" / "MFGUnlocker.dll",
     ]:

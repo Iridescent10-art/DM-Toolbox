@@ -6,7 +6,7 @@ Brings multi-channel online upgrade, version switching, SHA-256 provenance
 deduplication, and local PE addon/runtime import to app6_dlss5:
 
   - MODE_A (shortfuse): RankFTW/rhi-repo (renodx-dlss-SF-*) + built-in SF PLUS 4.2.0
-  - MODE_B (lecram):    zexprokk/zexpro-addons (lecram-v*) + built-in DLSS5 NR v15.3.0
+  - MODE_B (lecram):    zexprokk/zexpro-addons (lecram-v*) + built-in DLSS5 NR v15.6.84
   - MODE_C (uplift):    ghostinthecamera/GITC-Uplift (v*) + built-in GITC Uplift 2.1.0
   - NR_RTX50 (dlssnr):  RankFTW/rhi-repo (dlssnr-*-nvidia) + built-in 310.9.16 runtimes
 
@@ -55,7 +55,7 @@ DLSS5_CHANNEL_SPECS: Dict[str, Dict[str, Any]] = {
         "title": "模式 B · Lecram (DLSS5 NR) 底座",
         "repo": "zexprokk/zexpro-addons",
         "tag_prefix": "lecram-v",
-        "builtin_version": "15.3.0",
+        "builtin_version": "15.6.84",
         "builtin_tag": "builtin",
         "asset_kind": "addon64",
     },
@@ -149,8 +149,8 @@ class DLSS5ModelUpdater:
             if p.exists():
                 return {
                     "tag": "builtin",
-                    "version": "15.3.0",
-                    "label": "DLSS5 NR v15.3.0 (随包内置)",
+                    "version": "15.6.84",
+                    "label": "DLSS5 NR v15.6.84 (随包内置)",
                     "file": p.name,
                     "path": str(p),
                     "dir": str(p.parent),
@@ -235,12 +235,19 @@ class DLSS5ModelUpdater:
         cached_items.sort(key=lambda x: parse_version_key(x["version"]), reverse=True)
         items.extend(cached_items)
 
-        # Resolve active item safely (fallback to builtin if active_tag file vanished)
+        # Resolve active item safely (fallback to builtin, else first cached item for Lite edition)
         active_item = next((it for it in items if it.get("is_active")), None)
-        if active_item is None and b_info is not None:
-            b_info["is_active"] = True
-            active_tag = "builtin"
-            active_item = b_info
+        if active_item is None:
+            if b_info is not None:
+                b_info["is_active"] = True
+                active_tag = "builtin"
+                active_item = b_info
+            elif cached_items:
+                cached_items[0]["is_active"] = True
+                active_tag = cached_items[0]["tag"]
+                active_item = cached_items[0]
+            else:
+                active_tag = ""
 
         return {
             "active_tag": active_tag,
@@ -250,10 +257,11 @@ class DLSS5ModelUpdater:
         }
 
     def get_active_override(self, channel: str) -> Optional[Dict[str, Any]]:
-        """Return active cached item ONLY when user switched away from builtin."""
+        """Return active cached item when user switched away from builtin (or on Lite edition without builtin)."""
         data = self.get_local_versions(channel)
-        if data["active_tag"] != "builtin" and data.get("active_item"):
-            return data["active_item"]
+        item = data.get("active_item")
+        if item and not item.get("builtin", False):
+            return item
         return None
 
     def set_active_version(self, channel: str, tag: str) -> Tuple[bool, str]:
@@ -311,9 +319,11 @@ class DLSS5ModelUpdater:
             return False, [], err
 
         local_data = self.get_local_versions(channel)
-        local_tags = {it["tag"] for it in local_data["versions"]}
-        local_shas = {it.get("sha256", "").lower() for it in local_data["versions"] if it.get("sha256")}
-        active_ver = local_data.get("active_version") or spec.get("builtin_version", "")
+        local_items = local_data["versions"]
+        has_local = bool(local_items)
+        local_tags = {it["tag"] for it in local_items}
+        local_shas = {it.get("sha256", "").lower() for it in local_items if it.get("sha256")}
+        active_ver = (local_data.get("active_version") or "") if has_local else ""
 
         enriched: List[Dict[str, Any]] = []
         for r in rels:
@@ -332,10 +342,10 @@ class DLSS5ModelUpdater:
             sha = (asset.get("sha256") or "").lower()
             same_sha = bool(sha and sha in local_shas)
             is_cached = (tag in local_tags) or same_sha
-            # Avoid false update when local version is newer (e.g. builtin 15.1.0 vs older dev)
-            # or when ShortFuse SHA matches local file.
-            newer = (not same_sha) and is_newer_version(ver, active_ver)
-            if channel == "MODE_A" and local_data["active_tag"] == "builtin":
+            # Avoid false update when local version is newer (e.g. builtin vs older dev)
+            # or when ShortFuse SHA matches local file; on Lite edition (no local model), always mark downloadable.
+            newer = (not has_local) or ((not same_sha) and is_newer_version(ver, active_ver))
+            if channel == "MODE_A" and has_local and local_data["active_tag"] == "builtin":
                 # Built-in is SF PLUS 4.2.0; standard ShortFuse tags use YY.MMDD.build
                 # Only treat as newer if its date > 26.1025.0409 or user explicitly inspects list
                 newer = (not same_sha) and is_newer_version(ver, "26.1025.0409")
@@ -597,7 +607,7 @@ def seed_lecram_xefg_libs(runtime_root: Optional[Path] = None) -> List[str]:
     rt.mkdir(parents=True, exist_ok=True)
     opti_emb = Path(__file__).resolve().parent.parent.parent / "app2_mfg" / "embedded_components" / "optiscaler"
     cand_optis = sorted(opti_emb.glob("*/OptiScaler"), reverse=True) if opti_emb.is_dir() else []
-    opti_src = cand_optis[0] if cand_optis else (opti_emb / "nightly-20261129" / "OptiScaler")
+    opti_src = cand_optis[0] if cand_optis else (opti_emb / "nightly-20261229" / "OptiScaler")
     copied: List[str] = []
     if opti_src.is_dir():
         for name in ("libxess_fg.dll", "libxell.dll"):

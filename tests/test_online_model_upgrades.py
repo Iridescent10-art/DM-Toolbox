@@ -114,7 +114,7 @@ class TestOnlineModelUpgrades(unittest.TestCase):
             self.assertTrue(info["ok"])
             self.assertEqual(info["channel"], "lecram")
 
-        dash = ROOT_DIR / "apps/app2_mfg/embedded_components/dashdogy/v1.7.2/MFGUnlocker.dll"
+        dash = ROOT_DIR / "apps/app2_mfg/embedded_components/dashdogy/v1.8.2/MFGUnlocker.dll"
         if dash.exists():
             info = inspect_local_pe_addon(dash)
             self.assertTrue(info["ok"])
