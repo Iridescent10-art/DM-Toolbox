@@ -165,6 +165,48 @@ def test_runtime_change_and_git_repo_fallback_to_full(tmp_path: Path):
     assert "源码" in plan_git["reason"]
 
 
+def test_stale_runtime_leftover_files_do_not_break_incremental_update(tmp_path: Path):
+    """Over-the-top Inno Setup upgrades can leave obsolete files in runtime/; matching
+    local update-manifest.json runtime_hash must still allow incremental updates."""
+    app_v1 = _make_fake_dist(tmp_path / "stale_v1", code_text="v1", runtime_ver="py314-same")
+    out_v1 = tmp_path / "rel_v1"
+    build_manifest_and_packs(app_v1, out_v1, version="4.3.0")
+
+    # Simulate 2 obsolete leftover DLLs from an older Inno Setup install
+    (app_v1 / "runtime" / "tcl86t.dll").write_bytes(b"legacy-tcl")
+    (app_v1 / "runtime" / "tk86t.dll").write_bytes(b"legacy-tk")
+
+    app_v2 = _make_fake_dist(tmp_path / "stale_v2", code_text="v2-fixed", runtime_ver="py314-same")
+    out_v2 = tmp_path / "rel_v2"
+    manifest_v2 = build_manifest_and_packs(app_v2, out_v2, version="4.3.1")
+    assets_v2 = _assets_from_out_dir(out_v2, manifest_v2)
+
+    plan = plan_incremental_update(app_v1, manifest_v2, assets_v2)
+    assert plan["mode"] == "incremental", f"Expected incremental, got: {plan}"
+    assert [p["key"] for p in plan["packs_to_download"]] == ["code"]
+
+    # Real runtime change in v3 must still fall back to full installer
+    app_v3 = _make_fake_dist(tmp_path / "stale_v3", code_text="v3", runtime_ver="py315-NEW")
+    out_v3 = tmp_path / "rel_v3"
+    manifest_v3 = build_manifest_and_packs(app_v3, out_v3, version="4.4.0")
+    assets_v3 = _assets_from_out_dir(out_v3, manifest_v3)
+    plan_v3 = plan_incremental_update(app_v1, manifest_v3, assets_v3)
+    assert plan_v3["mode"] == "full"
+    assert "运行时" in plan_v3["reason"]
+
+
+def test_inno_setup_script_cleans_runtime_on_install():
+    import build_installer
+    iss = build_installer._render_inno_iss(
+        output_base_filename="DM-BOX",
+        edition_label="",
+        exclude_dlss5_runtimes=False,
+        lite_marker_dir=None,
+    )
+    assert "[InstallDelete]" in iss
+    assert 'Type: filesandordirs; Name: "{app}\\runtime"' in iss
+
+
 def test_swap_rollback_on_missing_staged_file(tmp_path: Path):
     app_dir = _make_fake_dist(tmp_path / "app_rb", code_text="ORIGINAL")
     work_dir = tmp_path / "rb_work"

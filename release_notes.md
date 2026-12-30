@@ -15,6 +15,9 @@
    - **修正 `ReShade.ini` 字体与字号配置节错位**：将 `Font`、`FontSize`、`FontScale`、`EditorFont`、`EditorFontSize` 从误写的 `[OVERLAY]` 节统一迁移至 ReShade 实际读取的 **`[STYLE]`** 节，并在 `[OVERLAY]` 显式保持 `NoFontScaling=0`（允许游戏内随时 `Ctrl + 滚轮` 微调），同步补全模式 D 的 `[INPUT] KeyOverlay` 写入。
    - **自动检测物理分辨率与 Windows DPI，规避 ReShade `6.9.1` 首帧小窗锁死 `1.0x` 缺陷**：通过 `EnumDisplaySettingsW(ENUM_CURRENT_SETTINGS)` 与系统 DPI 自动推导匹配的 `[STYLE] FontScale`（1080p→`1.0`、2K→`1.5`、4K→`2.0`、5K+→`2.5`，按 `0.25` 步进对齐），并在再次同步/注入时自动自愈已被锁死为 `1.000000` / `0.000000` 的旧配置，同时完整保留用户手动自定义过的 `FontSize` 与 `FontScale`。
    - **RHI 模板同步迁移与回归测试 (`tests/test_reshade_dpi_scaling.py`)**：补齐 `rhi_installer.py` 缺失的 `import re`，自动迁移旧版 RHI 模板的 `[OVERLAY]` 字体项至 `[STYLE]` 并按大小写无关去重。
+2. **修复覆盖升级后增量更新误判“运行时发生变化”的问题 (`common/incremental_updater.py` / `build_installer.py`)**
+   - `plan_incremental_update()` 优先比对本地随包安装的 `update-manifest.json` 中的 `runtime_hash`，避免旧版 Inno Setup 覆盖升级在 `runtime/` 留下的历史冗余文件导致误判整包升级，并显著加快更新检测速度。
+   - Inno Setup 安装脚本新增 `[InstallDelete] Type: filesandordirs; Name: "{app}\runtime"`，覆盖安装时自动清空旧版 `runtime/` 历史残留。
 
 ---
 

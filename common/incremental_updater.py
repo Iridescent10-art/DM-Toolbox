@@ -279,9 +279,27 @@ def plan_incremental_update(
         return {"mode": "full", "reason": "未检测到便携运行时目录，将使用完整安装包"}
 
     remote_rt_hash = (remote_manifest.get("runtime_hash") or "").lower()
-    local_rt_hash = compute_runtime_hash(app_dir / "runtime")
-    if remote_rt_hash and local_rt_hash != remote_rt_hash:
-        return {"mode": "full", "reason": "Python / PySide6 运行时发生变化，需使用完整安装包升级"}
+    if remote_rt_hash:
+        # Prefer the bundled local update-manifest.json runtime_hash when present and
+        # matching: prior Inno Setup over-the-top upgrades can leave harmless obsolete
+        # files inside `runtime/`, which would otherwise cause full-directory hashing
+        # to falsely flag an unchanged runtime as modified.
+        local_manifest = load_local_manifest(app_dir)
+        local_manifest_rt_hash = (
+            (local_manifest.get("runtime_hash") or "").lower()
+            if isinstance(local_manifest, dict)
+            else ""
+        )
+        rt_matches = bool(
+            local_manifest_rt_hash
+            and local_manifest_rt_hash == remote_rt_hash
+            and (app_dir / "runtime" / "pythonw.exe").is_file()
+        )
+        if not rt_matches:
+            local_rt_hash = compute_runtime_hash(app_dir / "runtime")
+            rt_matches = (local_rt_hash == remote_rt_hash)
+        if not rt_matches:
+            return {"mode": "full", "reason": "Python / PySide6 运行时发生变化，需使用完整安装包升级"}
 
     changed_files: List[Dict[str, Any]] = []
     needed_pack_keys: set[str] = set()

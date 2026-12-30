@@ -491,6 +491,10 @@ chinesesimplified.LaunchProgram=立即运行 DM工具箱
 [Tasks]
 Name: "desktopicon"; Description: "{{cm:CreateDesktopIcon}}"; GroupDescription: "{{cm:AdditionalIcons}}"; Flags: checkedonce
 
+[InstallDelete]
+; 覆盖升级时先清空旧版 Python/PySide6 运行时目录，杜绝历史残留文件干扰增量更新校验
+Type: filesandordirs; Name: "{{app}}\\runtime"
+
 [Files]
 ; 打包 dist/DMBOX 下的资源文件
 {files_block}
