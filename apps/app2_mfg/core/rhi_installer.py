@@ -4,6 +4,7 @@ Upstream: https://github.com/RankFTW/RHI
 """
 
 import os
+import re
 import json
 import shutil
 import subprocess
@@ -255,13 +256,16 @@ class RHIInstaller:
             if not inis_dir.exists():
                 return False
 
+            try:
+                from common.reshade_style import build_reshade_style_updates, read_reshade_section_ci
+            except Exception:
+                build_reshade_style_updates = None
+                read_reshade_section_ci = None
+
             chinese_overlay = (
                 "[OVERLAY]\n"
                 "Language=zh-CN\n"
-                "Font=C:\\Windows\\Fonts\\msyh.ttc\n"
-                "FontSize=18\n"
-                "EditorFont=C:\\Windows\\Fonts\\msyh.ttc\n"
-                "EditorFontSize=16\n"
+                "NoFontScaling=0\n"
                 "TutorialProgress=4\n"
                 "VariableListUseTabs=1"
             )
@@ -272,14 +276,48 @@ class RHIInstaller:
                     continue
                 try:
                     txt = ini_file.read_text(encoding="utf-8", errors="ignore")
-                    if "Language=zh-CN" in txt and "msyh.ttc" in txt:
+                    existing_style = (
+                        read_reshade_section_ci(ini_file, "STYLE")
+                        if read_reshade_section_ci is not None
+                        else {}
+                    )
+                    if build_reshade_style_updates is not None:
+                        style_kv = build_reshade_style_updates(existing_style)
+                    else:
+                        style_kv = {
+                            "Font": r"C:\Windows\Fonts\msyh.ttc",
+                            "FontSize": "13",
+                            "EditorFont": r"C:\Windows\Fonts\msyh.ttc",
+                            "EditorFontSize": "16",
+                        }
+
+                    has_overlay_ok = (
+                        "Language=zh-CN" in txt
+                        and "NoFontScaling=0" in txt
+                        and re.search(r"(?im)^\[OVERLAY\][^\[]*^\s*FontSize=", txt) is None
+                    )
+                    if has_overlay_ok and not style_kv:
                         continue
+
                     if "[OVERLAY]" in txt:
-                        # Replace [OVERLAY] section
                         txt = re.sub(r"\[OVERLAY\][^\r\n]*(\r?\n[^\r\n\[]+)*", lambda m: chinese_overlay, txt)
                     else:
                         txt = txt.strip() + "\n\n" + chinese_overlay
-                    ini_file.write_text(txt, encoding="utf-8")
+
+                    if style_kv:
+                        style_keys_lower = {k.lower() for k in style_kv}
+                        merged_style = {
+                            k: v for k, v in existing_style.items()
+                            if k.lower() not in style_keys_lower
+                        }
+                        merged_style.update(style_kv)
+                        style_block = "[STYLE]\n" + "\n".join(f"{k}={v}" for k, v in merged_style.items())
+                        if re.search(r"(?im)^\[STYLE\]", txt):
+                            txt = re.sub(r"(?im)^\[STYLE\][^\r\n]*(\r?\n[^\r\n\[]+)*", lambda m: style_block, txt)
+                        else:
+                            txt = txt.strip() + "\n\n" + style_block
+
+                    ini_file.write_text(txt.strip() + "\n", encoding="utf-8")
                 except Exception:
                     pass
             return True

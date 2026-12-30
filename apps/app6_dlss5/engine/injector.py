@@ -1153,14 +1153,17 @@ DEFAULT_DLSS5_INI_SECTIONS: Dict[str, Dict[str, str]] = {
     },
     "OVERLAY": {
         "Language": "zh-CN",
-        "Font": "C:\\Windows\\Fonts\\msyh.ttc",
-        "FontSize": "18",
-        "EditorFont": "C:\\Windows\\Fonts\\msyh.ttc",
-        "EditorFontSize": "16",
+        "NoFontScaling": "0",
         "TutorialProgress": "4",
         "KeyOverlay": "36,0,0,0",
         "ShowFPS": "0",
         "ShowFrameTime": "0"
+    },
+    "STYLE": {
+        "Font": "C:\\Windows\\Fonts\\msyh.ttc",
+        "FontSize": "13",
+        "EditorFont": "C:\\Windows\\Fonts\\msyh.ttc",
+        "EditorFontSize": "16"
     }
 }
 
@@ -1481,6 +1484,19 @@ def ensure_reshade_chinese_ini(
         sections["RenoDX.DLSS5"]["ReShadeMenuKey"] = key_expr
         sections.setdefault("hotkeys", {})
         sections["hotkeys"]["NRPanelKey"] = key_expr
+
+    # Compute DPI-aware [STYLE] Font / FontSize / FontScale for ReShade 6.9+,
+    # preserving any user-customized FontSize / FontScale while healing stuck 1.0x scaling on 2K/4K screens.
+    try:
+        from common.reshade_style import build_reshade_style_updates, read_reshade_section_ci
+        existing_style = read_reshade_section_ci(ini_path, "STYLE")
+        style_updates = build_reshade_style_updates(existing_style)
+        if style_updates:
+            sections["STYLE"] = style_updates
+        else:
+            sections.pop("STYLE", None)
+    except Exception:
+        pass
 
     # d3d12.dll system path & dead-lock hardening
     if proxy_choice.lower() == "d3d12.dll":

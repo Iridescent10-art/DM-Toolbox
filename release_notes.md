@@ -1,3 +1,23 @@
+# DM-Toolbox (DM工具箱) v4.3.1 · 修复 ReShade 6.9.1 / MFG Unlock 2.1.1 高分屏 DPI 缩放异常
+
+**彻底修复 `v4.3.0` 升级至 ReShade `6.9.1` 与 `MFG Unlock 2.1.1` 后，在 2K / 4K 及高 DPI 屏幕上游戏内覆盖层与面板文字/控件异常缩小为 13px 的问题。本版本与 `v4.2.x` / `v4.3.0` 共享同一运行时，已安装用户可直接增量极速热更新（仅更新极小代码分包）。**
+
+---
+
+### 安装包版本选择指南
+
+- **`DM-BOX.exe`（完整版 · 开箱即用）**：内置全部 8 大模块与双架构 DLSS 5 神经重构模型（RTX 20/30/40 与 RTX 50 `nvngx_dlssnr.dll`），无需二次联网下载即可离线注入 DLSS 5。
+- **`DM-BOX-Lite.exe`（精简版 · 轻量推荐）**：不含两个大型 DLSS 5 神经重构模型运行库，下载体积大幅瘦身；如需使用 DLSS 5 模块，在「DLSS 5 神经重构 → 云端更新」点击对应显卡架构的 **「检查」→「应用/下载」** 即可按需获取，后续增量更新也会自动跳过模型大包。
+
+### 本次更新内容
+
+1. **修复 ReShade 6.9.1 / MFG Unlock 2.1.1 高分屏 DPI 缩放异常 (`common/reshade_style.py` / `apps/app2_mfg/core/ini_sync.py` / `apps/app6_dlss5/engine/injector.py` / `apps/app2_mfg/core/rhi_installer.py`)**
+   - **修正 `ReShade.ini` 字体与字号配置节错位**：将 `Font`、`FontSize`、`FontScale`、`EditorFont`、`EditorFontSize` 从误写的 `[OVERLAY]` 节统一迁移至 ReShade 实际读取的 **`[STYLE]`** 节，并在 `[OVERLAY]` 显式保持 `NoFontScaling=0`（允许游戏内随时 `Ctrl + 滚轮` 微调），同步补全模式 D 的 `[INPUT] KeyOverlay` 写入。
+   - **自动检测物理分辨率与 Windows DPI，规避 ReShade `6.9.1` 首帧小窗锁死 `1.0x` 缺陷**：通过 `EnumDisplaySettingsW(ENUM_CURRENT_SETTINGS)` 与系统 DPI 自动推导匹配的 `[STYLE] FontScale`（1080p→`1.0`、2K→`1.5`、4K→`2.0`、5K+→`2.5`，按 `0.25` 步进对齐），并在再次同步/注入时自动自愈已被锁死为 `1.000000` / `0.000000` 的旧配置，同时完整保留用户手动自定义过的 `FontSize` 与 `FontScale`。
+   - **RHI 模板同步迁移与回归测试 (`tests/test_reshade_dpi_scaling.py`)**：补齐 `rhi_installer.py` 缺失的 `import re`，自动迁移旧版 RHI 模板的 `[OVERLAY]` 字体项至 `[STYLE]` 并按大小写无关去重。
+
+---
+
 # DM-Toolbox (DM工具箱) v4.3.0 · 显卡显存分配助手并入、MFG/DLSS 5 核心底座全面升级 & 完整版/精简版双安装包发布
 
 **新增第八大核心模块「显卡显存分配助手 (`app8_gpupref`)」实现双显卡显存智能分流与 WDDM 混合渲染精准诊断；将多帧生成（MFG）与 DLSS 5 全部内置核心插件、底座及工具更新至最新上游版本；并正式推出「完整版 (`DM-BOX.exe`) + 精简版 (`DM-BOX-Lite.exe`)」双安装包发行模式，精简版剔除约 517 MB 双架构 DLSS 5 神经重构模型，支持按需在软件内一键在线下载。本版本与 `v4.2.x` 共享同一运行时，已安装用户可直接增量极速升级。**

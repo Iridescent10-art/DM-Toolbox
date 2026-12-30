@@ -366,6 +366,7 @@ def step3_validate_runtime():
             "import common.ui_theme;"
             "import common.config_manager;"
             "import common.single_instance;"
+            "import common.reshade_style;"
             "import launcher.main; import launcher.pages.home_page; import launcher.pages.settings_page;"
             "import apps.app1_hardware.fluent_page; import apps.app2_mfg.fluent_page; import apps.app3_autohdr.fluent_page;"
             "import apps.app4_dlss.fluent_page; import apps.app5_jxr.fluent_page; import apps.app6_dlss5.fluent_page; import apps.app7_gputaskman.fluent_page; import apps.app8_gpupref.fluent_page;"

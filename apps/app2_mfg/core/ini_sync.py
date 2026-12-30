@@ -1308,11 +1308,19 @@ class IniConfigManager:
         addon_list = [] if is_fh6_dir else [addon_name]
         addon_updates = {}
         existing_key_overlay = ""
+        existing_style: Dict[str, str] = {}
         if reshade_ini.exists():
             existing_sections = cls.read_ini_sections(reshade_ini)
-            existing_overlay = existing_sections.get("OVERLAY", {})
-            existing_key_overlay = str(existing_overlay.get("KeyOverlay", "")).strip()
-            existing_addon = existing_sections.get("ADDON", {})
+            existing_sections_ci = {k.strip().upper(): v for k, v in existing_sections.items()}
+            existing_input = existing_sections_ci.get("INPUT", {})
+            existing_overlay = existing_sections_ci.get("OVERLAY", {})
+            existing_style = existing_sections_ci.get("STYLE", {})
+            existing_key_overlay = str(
+                existing_input.get("KeyOverlay")
+                or existing_overlay.get("KeyOverlay")
+                or ""
+            ).strip()
+            existing_addon = existing_sections_ci.get("ADDON", {})
             if "LoadFromDllMain" in existing_addon:
                 raw_addons = [x.strip() for x in existing_addon["LoadFromDllMain"].split(",") if x.strip()]
                 clean_addons = [x for x in raw_addons if x != "1" and "dlss" not in x.lower() and "shortfuse" not in x.lower()]
@@ -1328,16 +1336,26 @@ class IniConfigManager:
                 addon_updates["DisabledAddons"] = ",".join(clean_disabled)
         addon_updates["LoadFromDllMain"] = ",".join(addon_list)
 
+        try:
+            from common.reshade_style import build_reshade_style_updates
+            style_updates = build_reshade_style_updates(existing_style)
+        except Exception:
+            style_updates = {
+                "Font": r"C:\Windows\Fonts\msyh.ttc",
+                "FontSize": "13",
+                "EditorFont": r"C:\Windows\Fonts\msyh.ttc",
+                "EditorFontSize": "16",
+            }
+
         overlay_updates = {
             "Language": "zh-CN",
-            "Font": r"C:\Windows\Fonts\msyh.ttc",
-            "FontSize": "18",
-            "EditorFont": r"C:\Windows\Fonts\msyh.ttc",
-            "EditorFontSize": "16",
+            "NoFontScaling": "0",
             "TutorialProgress": "4",
         }
+        input_updates: Dict[str, str] = {}
         if not existing_key_overlay:
             overlay_updates["KeyOverlay"] = "36,0,0,0"
+            input_updates["KeyOverlay"] = "36,0,0,0"
 
         if is_fh6_dir:
             # Forza Horizon 6 + DLSS 5 (v15.3.0) + 模式 D (renodx-mfgunlock v1.12.1) 实机验证：
@@ -1349,6 +1367,10 @@ class IniConfigManager:
                 "ADDON": addon_updates,
                 "RenoDX.MFGUnlock": {"ForceMultiplier": str(force_mult)},
             }
+            if input_updates:
+                fh6_updates["INPUT"] = input_updates
+            if style_updates:
+                fh6_updates["STYLE"] = style_updates
             return cls.write_ini_sections(reshade_ini, fh6_updates)
 
         updates = {
@@ -1367,6 +1389,10 @@ class IniConfigManager:
             "MFG Unlock": mfg_keys,
             "MFGAdaUnlock": mfg_keys
         }
+        if input_updates:
+            updates["INPUT"] = input_updates
+        if style_updates:
+            updates["STYLE"] = style_updates
 
         return cls.write_ini_sections(reshade_ini, updates)
 
